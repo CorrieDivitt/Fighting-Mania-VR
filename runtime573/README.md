@@ -22,7 +22,7 @@ The pad model is MAME's: positions move between 50 (rest) and 150 (out) at 200 u
 ```
 cmake -S runtime573 -B build/runtime573
 cmake --build build/runtime573
-ctest --test-dir build/runtime573 --output-on-failure
+ctest --test-dir build/runtime573 -C Debug --output-on-failure
 ```
 
 The tests drive each device with the same sequences the game's own routines use (flash ID read, ADC read, lamp and motor writes, RTC set) and need no game data.

@@ -44,4 +44,4 @@ ren error.log error_old.log
 | --- | --- |
 | `cmake -S runtime573 -B build/runtime573` | Configure the 573 hardware library and its tests |
 | `cmake --build build/runtime573` | Build them |
-| `ctest --test-dir build/runtime573 --output-on-failure` | Run the unit tests |
+| `ctest --test-dir build/runtime573 -C Debug --output-on-failure` | Run the unit tests (`-C Debug` is needed with Visual Studio; use `-C Release` for a Release build) |

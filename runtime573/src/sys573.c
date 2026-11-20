@@ -284,10 +284,10 @@ static uint32_t in1(sys573 *s) {
 
 static uint16_t in2(sys573 *s) {
     uint16_t v = 0xFFFF;                              /* all active low */
-    if (s->buttons & SYS573_BTN_SELECT_L)   v &= (uint16_t)~(1u << 0);
-    if (s->buttons & SYS573_BTN_SELECT_R)   v &= (uint16_t)~(1u << 1);
-    if (s->buttons & SYS573_BTN_SKIP_CHECK) v &= (uint16_t)~(1u << 13);
-    if (s->buttons & SYS573_BTN_START)      v &= (uint16_t)~(1u << 15);
+    if (s->buttons & SYS573_BTN_SELECT_L)   v = (uint16_t)(v & ~(1u << 0));
+    if (s->buttons & SYS573_BTN_SELECT_R)   v = (uint16_t)(v & ~(1u << 1));
+    if (s->buttons & SYS573_BTN_SKIP_CHECK) v = (uint16_t)(v & ~(1u << 13));
+    if (s->buttons & SYS573_BTN_START)      v = (uint16_t)(v & ~(1u << 15));
     return v;
 }
 
