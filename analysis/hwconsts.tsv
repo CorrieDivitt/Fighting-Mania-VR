@@ -1,0 +1,112 @@
+func	addr	phys	region	insn
+8002effc	8002f0b4	1f640088	I/O board GX700-PWB(F)	ori $v0, $v0, 0x88
+80032748	80032774	1f000000	flash/pccard window	addiu $s0, $s0, 0
+80032748	8003277c	1f000000	flash/pccard window	move $a0, $s0
+80032748	80032784	1f000000	flash/pccard window	move $a1, $s0
+80051fcc	800523f8	1f3e0000	flash/pccard window	addiu $v0, $v0, 0
+80051fcc	80052528	1f400000	056879 I/O (IN0-IN3/OUT0)	addiu $s2, $v0, 0
+80051fcc	800525e8	1f3ffffe	flash/pccard window	addiu $s2, $s2, -2
+80051fcc	800525ec	1f3ffffe	flash/pccard window	move $a0, $s2
+80051fcc	80052600	1f3ffffc	flash/pccard window	addiu $s2, $s2, -2
+80051fcc	80052604	1f3ffffc	flash/pccard window	move $a0, $s2
+80051fcc	80052620	1f3ffffa	flash/pccard window	addiu $s2, $s2, -2
+80051fcc	80052624	1f3ffffa	flash/pccard window	move $a0, $s2
+80051fcc	8005262c	1f3ffff8	flash/pccard window	addiu $s2, $s2, -2
+80051fcc	8005263c	1f3ffff8	flash/pccard window	move $a0, $s2
+80051fcc	80052664	1f3ffff6	flash/pccard window	addiu $s2, $s2, -2
+80051fcc	80052668	1f3ffff6	flash/pccard window	move $a0, $s2
+80051fcc	80052690	1f3ffff4	flash/pccard window	addiu $s2, $s2, -2
+80051fcc	80052694	1f3ffff6	flash/pccard window	addiu $s2, $s2, 2
+80053aec	80054394	1f000000	flash/pccard window	addiu $s3, $v0, 0
+80053aec	800543a0	1f000000	flash/pccard window	move $a0, $s3
+80053aec	800543b0	1f000000	flash/pccard window	move $a0, $s3
+80053aec	800543e8	1f000000	flash/pccard window	move $a0, $s3
+800589c4	800589f8	1f620000	M48T58 RTC/NVRAM	addiu $v0, $v0, 0
+80058a18	80058a4c	1f620000	M48T58 RTC/NVRAM	addiu $v0, $v0, 0
+80058a6c	80058a9c	1f620000	M48T58 RTC/NVRAM	addiu $v0, $v0, 0
+80058ad8	80058aec	1f6200a0	M48T58 RTC/NVRAM	addiu $a2, $v0, 0xa0
+80058ad8	80058b04	1f6200a2	M48T58 RTC/NVRAM	addiu $a2, $a2, 2
+80058ad8	80058b58	1f6200a0	M48T58 RTC/NVRAM	addiu $v0, $v0, 0xa0
+80058ad8	80058b68	1f6200f0	M48T58 RTC/NVRAM	addiu $a2, $v0, 0x50
+80058ad8	80058b78	1f6200f2	M48T58 RTC/NVRAM	addiu $a2, $a2, 2
+80058ad8	80058b94	1f6200f0	M48T58 RTC/NVRAM	addiu $v0, $v0, 0xf0
+80058ad8	80058b98	1f620718	M48T58 RTC/NVRAM	addiu $a2, $v0, 0x628
+80058ad8	80058bb0	1f62071a	M48T58 RTC/NVRAM	addiu $a2, $a2, 2
+800592b0	80059314	1f620000	M48T58 RTC/NVRAM	addiu $v0, $v0, 0
+800592b0	80059390	1f620000	M48T58 RTC/NVRAM	addiu $v0, $v0, 0
+8006b2e4	8006b35c	1f600000	LAMPS (OUT2 port)	move $t1, $v0
+8006bac8	8006bb00	1f3fffff	flash/pccard window	ori $s0, $s0, 0xffff
+8006bac8	8006bbec	1f000000	flash/pccard window	move $a1, $s1
+8006bac8	8006bc28	1f000000	flash/pccard window	move $a1, $s1
+8006bac8	8006bc5c	1f000000	flash/pccard window	move $a1, $s1
+8006bd18	8006bdc4	1f3fffff	flash/pccard window	ori $v0, $v0, 0xffff
+8006bfa0	8006c03c	1f3fffff	flash/pccard window	ori $v0, $v0, 0xffff
+80108c10	80108c24	1f001000	flash/pccard window	ori $s0, $s0, 0x1000
+80108c10	80108c68	1f001100	flash/pccard window	addiu $a0, $s0, 0x100
+80108c10	80108c70	1f001200	flash/pccard window	addiu $a1, $s0, 0x200
+80108c10	80108cb0	1f001110	flash/pccard window	addiu $a0, $a0, 0x10
+80109774	80109798	1f000000	flash/pccard window	addiu $s0, $v0, 0
+80109774	801097b4	1f000000	flash/pccard window	move $a0, $s0
+80109774	801097bc	1f000000	flash/pccard window	move $a1, $s0
+8010980c	80109844	1f000000	flash/pccard window	addiu $s0, $s0, 0
+8010980c	8010984c	1f000000	flash/pccard window	move $a0, $s0
+80109b84	80109bc0	1f000000	flash/pccard window	addiu $s0, $s0, 0
+80109b84	80109bdc	1f000000	flash/pccard window	move $a0, $s0
+80109b84	80109be4	1f020000	flash/pccard window	addu $s0, $s0, $v0
+80109c10	80109c20	1f400000	056879 I/O (IN0-IN3/OUT0)	addiu $v1, $v1, 0
+80109cbc	80109ce4	1f3e0000	flash/pccard window	addiu $a0, $a0, 0
+80109cbc	80109cec	1f400000	056879 I/O (IN0-IN3/OUT0)	addiu $a2, $v0, 0
+80109cbc	80109cf4	1f3ffffe	flash/pccard window	addiu $a2, $a2, -2
+80109cbc	80109cfc	1f3ffffc	flash/pccard window	addiu $a2, $a2, -2
+80109cbc	80109d68	1f3ffffa	flash/pccard window	addiu $a2, $a2, -2
+80109cbc	80109d6c	1f3ffffc	flash/pccard window	addiu $a2, $a2, 2
+80109cbc	80109d70	1f3ffffa	flash/pccard window	addiu $a2, $a2, -2
+8010a008	8010a1a8	1f000000	flash/pccard window	addiu $v1, $v1, 0
+8010a008	8010a2ac	1f000000	flash/pccard window	addiu $v1, $v1, 0
+8010a008	8010a374	1f000000	flash/pccard window	addiu $v1, $v1, 0
+8010b6b8	8010b6c0	1f621398	M48T58 RTC/NVRAM	addiu $v1, $v1, 0x1398
+8010b6b8	8010b6cc	1f6213a0	M48T58 RTC/NVRAM	addiu $a0, $v1, 8
+8010b6b8	8010b6d0	1f623ff0	M48T58 RTC/NVRAM	addiu $v1, $v1, 0x2c58
+8010c8e8	8010cc0c	1f480000	ATA cs0	addiu $a2, $v0, 0
+8010ce38	8010ce8c	1f480000	ATA cs0	move $s1, $a0
+8010d074	8010d0d8	1f480000	ATA cs0	move $s1, $a0
+8010d2d0	8010d344	1f480000	ATA cs0	move $s1, $a0
+8010d2d0	8010d558	1f480000	ATA cs0	addiu $a2, $v0, 0
+8010d62c	8010d67c	1f480000	ATA cs0	move $s1, $a0
+8010d7ec	8010d858	1f480000	ATA cs0	move $s1, $a0
+8010d7ec	8010da64	1f480000	ATA cs0	addiu $a1, $v0, 0
+8010ddb4	8010de4c	1f480000	ATA cs0	move $s1, $a0
+8010e380	8010e3a0	1f480000	ATA cs0	addiu $v0, $v0, 0
+8010f1b0	8010f240	1f480000	ATA cs0	move $s1, $a0
+80110174	8011018c	1f000000	flash/pccard window	addiu $t0, $v0, 0
+8011558c	80115620	1f6a0000	security cartridge lines	move $a3, $v0
+8011558c	80115800	1f6a0000	security cartridge lines	move $s7, $a3
+8011558c	80115938	1f69ffff	JVS	addiu $a3, $s7, -1
+80117a10	80117a58	1f400000	056879 I/O (IN0-IN3/OUT0)	move $s2, $s1
+80117c5c	80117c90	1f400000	056879 I/O (IN0-IN3/OUT0)	move $a3, $a2
+80117dd4	80117ea4	1f400000	056879 I/O (IN0-IN3/OUT0)	move $a1, $v0
+80118658	801186e0	1f400000	056879 I/O (IN0-IN3/OUT0)	move $v1, $v0
+80118ab0	80118ad4	1f620000	M48T58 RTC/NVRAM	addiu $a1, $v0, 0
+80118b14	80118b18	1f620000	M48T58 RTC/NVRAM	addiu $a2, $v0, 0
+80118b74	80118bc8	1f620000	M48T58 RTC/NVRAM	addiu $a0, $v0, 0
+80118b74	80118bd4	1f620000	M48T58 RTC/NVRAM	addu $v0, $a0, $v1
+80118b74	80118be8	1f620002	M48T58 RTC/NVRAM	addu $v0, $a0, $v1
+80118b74	80118bf4	1f620000	M48T58 RTC/NVRAM	addu $v0, $a0, $v1
+80118b74	80118c18	1f620002	M48T58 RTC/NVRAM	addu $v0, $a0, $v1
+80118b74	80118c24	1f620000	M48T58 RTC/NVRAM	addu $v0, $a0, $v1
+80118b74	80118c38	1f620002	M48T58 RTC/NVRAM	addu $v0, $a0, $v1
+80118b74	80118c44	1f620000	M48T58 RTC/NVRAM	addu $v0, $a0, $v1
+80118b74	80118c60	1f620002	M48T58 RTC/NVRAM	addu $v0, $a0, $v1
+80118e64	80118f38	1f000000	flash/pccard window	addiu $a0, $a0, 0
+801191cc	80119200	1f000000	flash/pccard window	addiu $a0, $a1, 0
+801193c8	801195c0	1f000000	flash/pccard window	addiu $v0, $v0, 0
+801193c8	8011961c	1f000000	flash/pccard window	addiu $v1, $v1, 0
+801193c8	801196dc	1f000000	flash/pccard window	addiu $v1, $v1, 0
+801193c8	80119758	1f000000	flash/pccard window	addiu $v1, $v1, 0
+801193c8	801197c4	1f000000	flash/pccard window	addiu $v1, $v1, 0
+801193c8	8011980c	1f000000	flash/pccard window	addiu $v1, $v1, 0
+80119bdc	80119bec	1f000024	flash/pccard window	addiu $s1, $s0, 0x24
+80119bdc	80119bf0	1f000024	flash/pccard window	move $a0, $s1
+80119bdc	80119c18	1f000034	flash/pccard window	addiu $a1, $s1, 0x10
+80119bdc	80119c28	1f000020	flash/pccard window	addiu $s2, $s1, -4
+80119bdc	80119c48	1f000025	flash/pccard window	addu $v0, $s1, $s0

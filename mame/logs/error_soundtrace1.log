@@ -1,0 +1,80 @@
+﻿[:screen] :screen: Deprecated legacy Old Style screen configured (set_vblank_time), please use set_raw instead.
+Soft reset
+[:maincpu] ':maincpu' (9FC20EE4): unmapped program memory write to 9FC21F3C = 00000000 & FFFFFFFF
+g_bgm_state <- 0
+g_sound_enabled <- 0
+sound_init
+g_sound_enabled <- 0
+bgm_load_and_play
+g_sound_enabled <- 1
+bgm_request
+bgm_request
+bgm_request
+g_bgm_state <- 1
+bgm_request
+bgm_request
+bgm_request
+bgm_request
+bgm_request
+bgm_request
+bgm_request
+bgm_request
+bgm_request
+bgm_request
+bgm_request
+bgm_request
+bgm_request
+bgm_request
+bgm_request
+bgm_request
+bgm_request
+bgm_request
+bgm_request
+bgm_request
+bgm_request
+bgm_request
+bgm_request
+bgm_request
+bgm_request
+g_bgm_state <- 10
+bgm_request
+g_bgm_state <- 1
+bgm_request
+bgm_request
+bgm_request
+bgm_request
+bgm_request
+bgm_request
+g_bgm_state <- 1
+bgm_request
+g_bgm_state <- 1
+bgm_request
+bgm_request
+bgm_request
+g_bgm_state <- 10
+bgm_request
+bgm_request
+bgm_request
+bgm_request
+bgm_request
+bgm_request
+bgm_request
+g_bgm_state <- 1
+bgm_request
+bgm_request
+bgm_request
+bgm_request
+bgm_request
+bgm_request
+bgm_request
+bgm_request
+bgm_request
+bgm_request
+bgm_request
+bgm_request
+bgm_request
+bgm_request
+bgm_request
+bgm_request
+bgm_request
+bgm_request

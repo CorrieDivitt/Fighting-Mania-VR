@@ -1,0 +1,439 @@
+# Fighting Mania VR — Feasibility Assessment
+
+> Snapshot of the live project document (https://claude.ai/artifact/F17d2AeGAiNag9nWNvzwou), exported 2026-11-19. The live document is the one kept up to date.
+
+Nov 19, 2026 · Corrie
+
+## Verdict
+
+A VR version with virtual pads is feasible, and the pad mechanic is the easy part. The cabinet's six pads reduce to six analog position values the game reads and twelve motor signals it writes, and MAME already contains a working software model of that loop.
+
+The hard part is the runtime under the game, especially on Quest. Three findings from your files shape the plan:
+
+- **Everything needed is on the CD.** The two 16 MB and 32 MB files per region on the disc are ready-made flash images, so the arcade install step can be skipped.
+- **The game is one 1.5 MB PlayStation executable plus 2D art and ADPCM audio.** That is a small, conventional target for static recompilation.
+- **MAME marks every Fighting Mania set as not working**, but MAME 0.289 installs and plays the game with normal graphics. Sound needs two small in-memory patches for MAME's SPU gaps, described under Progress log.
+
+Scope: this is a port of the original game code, not a remake. The plan is a static recompilation of the game's executable onto a small System 573 runtime, wrapped in a VR shell, for both PCVR and Quest. MAME serves as the hardware reference and as a test bench for the pad feel before the recompilation boots.
+
+| Stage | Feasibility | Main dependency |
+| --- | --- | --- |
+| Pad test bench (MAME behind virtual pads, PCVR) | High: MAME 0.289 plays the game | MAME's "not working" flag |
+| PCVR port (recompiled) | Medium-high | 573 hardware layer for a PS1 recompiler |
+| Quest standalone port (recompiled) | Medium | Same, plus an ARM64 Android build of the runtime |
+
+## The game and the hardware
+
+Fighting Mania (Punch Mania: Hokuto no Ken in Japan) is a Konami System 573 game from March 2000; a Japan-only sequel followed in December 2000 ([Wikipedia](https://en.wikipedia.org/wiki/Fighting_Mania)).
+
+### Gameplay rules to reproduce
+
+- Six pads, three per side of a recessed monitor. A pad swings out on its hinge, and its LEDs light red at full extension.
+- Hitting a lit pad at full extension blocks and counterattacks. Early or late hits block or reduce damage without a counter. A pad that retracts unhit costs full damage.
+- Punch strength is ignored; only timing counts.
+- Harder fights add dummy pads and ordered sequences.
+- A seven-star tech meter fills from hits given and taken, then triggers a scripted special move.
+- The cabinet is about 6'2" tall, 34" wide and 4' deep, which gives the scale for a virtual one.
+
+### System 573 versus a PlayStation
+
+From the [psx-spx System 573 reference](https://github.hscsec.cn/psx-spx/psx-spx.github.io/blob/master/docs/konamisystem573.md) (first 100,000 characters read):
+
+| Area | System 573 |
+| --- | --- |
+| CPU, GPU, SPU | PlayStation chipset |
+| Main RAM / VRAM / SPU RAM | 4 MB / 2 MB / 512 KB (PS1: 2 MB / 1 MB / 512 KB) |
+| Storage | 16 MB onboard flash, two PCMCIA linear-flash slots, bank-switched at 0x1f000000 |
+| Disc | Standard ATAPI drive on IDE; no XA audio |
+| I/O | Konami 056879 ASIC at 0x1f400000 (JAMMA inputs, ADC control, security cartridge lines) |
+| Clock and saves | M48T58 RTC with 8 KB battery RAM at 0x1f620000 |
+| I/O board | Registers at 0x1f640000 |
+| BIOS | Modified Sony kernel; boots PCMCIA, then flash, then the CD's PSX.EXE |
+
+### Fighting Mania specifics
+
+From [MAME's ksys573.cpp](https://raw.githubusercontent.com/mamedev/mame/master/src/mame/konami/ksys573.cpp) and psx-spx:
+
+- **Security cartridge (GX700-PWB(J))**: X76F041 EEPROM, DS2401 serial chip, and an ADC0838 with eight 0-5 V analog inputs. Six of them are the pad position potentiometers.
+- **I/O board (GX700-PWB(F))**: optoisolated outputs. MAME maps them as below.
+- **Storage**: onboard flash plus one 32 MB PC card.
+- **Operator inputs**: Select L, Select R, Start, and a "Skip Check" button.
+
+| I/O board output | Function |
+| --- | --- |
+| 8, 11 | Select and Start button lamps |
+| 9, 10, 12 | Left bottom, middle, top pad lamps |
+| 13, 14, 15 | Right middle, top, bottom pad lamps |
+| 16-23, 26, 27, 30, 31 | A "+" and a "-" motor line for each of the six pads |
+
+The control loop is: the game drives a motor line, the pad swings, the potentiometer value changes, and the game reads it back through the ADC. A punch knocks the pad back, which the game sees as the position dropping.
+
+MAME simulates this with a position per pad moving between 50 and 150 at twice that range per second. The 50 and 150 come from the game's own built-in I/O simulation mode, per the driver comment. The speed is MAME's choice, not a measured value.
+
+## What is in tools/gamefiles
+
+The three files are a complete MAME `fghtmn` set, and every hash I checked matches MAME's listing. I decoded the CHD and the disc filesystem with my own scripts, since no MAME tools were available.
+
+### The three files
+
+| File | Contents | Notes |
+| --- | --- | --- |
+| 918xxb02.chd | CHD v4, one MODE2 data track, 123,183 frames | SHA1 8ced8952... matches MAME, which flags it BAD\_DUMP |
+| fghtmn.zip | Security cartridge EEPROMs for EAA, AAA, KAA, UAA, JAA (548 bytes each), DS2401 ID, two 2 MB flash chips | Flash chips are blank apart from a "GQ918" tag; the ID is flagged BAD\_DUMP |
+| sys573.zip | BIOS 700A01, 700B01, a Gachaga Champ variant, two H8 JVS microcontroller dumps | Standard set |
+
+The disc's volume ID is 20031202170951 and it was mastered with PRIMOSDK. That means the dump comes from a CD-R burned in December 2003, not a factory pressing, which likely explains the BAD\_DUMP flag. No CD audio tracks exist.
+
+### Files on the disc
+
+| File | Size | Role |
+| --- | --- | --- |
+| PSX.EXE | 258,048 bytes | Installer only ("GQ918 JAA INSTALL MENU"); writes the flash and initializes the cartridge |
+| MAIN.DAT, MAIN\_AA / EA / KA / UA.DAT | 16 MB each | Onboard flash image per region (MAIN.DAT is Japan) |
+| SOUND.DAT, SOUND\_AA / EA / KA / UA.DAT | 32 MB each | PC card image per region |
+
+One disc serves all five regions. SOUND\_AA, SOUND\_EA and SOUND\_UA are byte-identical; Japan and Korea have their own audio.
+
+### Inside MAIN\_EA.DAT (the English game)
+
+- **Header**: "GQ918", region "EAA", a checksum, then a standard PS-X EXE header at offset 0x24. This matches the flash-executable layout psx-spx describes, so the file can be mapped directly as flash with no install step.
+- **Executable**: loads at 0x80010000, 1,486,848 bytes, entry 0x8002CCFC. Built with Sony's 1993-1997 libraries. It holds roughly 16,800 call instructions.
+- **Regions**: EA, UA and AA share the same executable size, entry point and checksum field. Korea and Japan differ slightly.
+- **No other code files** are on the disc. Whether the executable loads code from the data area is not yet confirmed by disassembly.
+- **Asset area**: 0x200000 to 0xEB8798 holds 202 blocks, each starting "LZ1", a 3-byte big-endian size, then standard LZSS (4 KB window). They decompress to 35.4 MB.
+
+### Assets decoded so far
+
+| Kind | Count | Detail |
+| --- | --- | --- |
+| Texture bundles | 175 blocks | Named PlayStation TIM images; 421 parsed (242 unique names, 61 folders), 378 at 4-bit and 43 at 8-bit colour |
+| Small structured blocks | 25 blocks | 344 to 7,328 bytes, type tag 0x41; likely layout or sequence scripts |
+| Large table blocks | 2 blocks | About 458 KB each, beginning with an offset table; purpose unknown |
+| Audio clips | 948 | VAG ADPCM in SOUND\_EA.DAT, about 47 minutes, mostly 15 kHz; music and voice are both here |
+
+Folder names follow the cast (kenshiro, raoh, shin, souther, jagi, toki and others) plus per-fight intro folders, howto, practice, result and link. The game is 2D: opponents are large cel-style textures, and the only 3D models referenced are two test cubes in the operator menu.
+
+Most texture bundles carry further data after their named images that my parser does not yet understand. The attack patterns, meaning which pad fires when, have not been located.
+
+### Operator and debug features found in the executable
+
+- An I/O check screen with per-pad phase, angle and hit readouts, a motor test, and a calibration routine.
+- Boot-time pad initialization, with "DON'T TOUCH THE PADS" and "PAD INITIALIZE ERROR" messages. A virtual pad model has to pass this check.
+- A network check and a set of link-play screens, so two-cabinet versus exists in this version.
+
+## Toolchains and documentation
+
+MAME and psx-spx are the two references I read in full or in large part. The rest are leads from search results that I have not yet reviewed in depth.
+
+| Tool | Use for this project | Caveat |
+| --- | --- | --- |
+| [MAME ksys573.cpp](https://raw.githubusercontent.com/mamedev/mame/master/src/mame/konami/ksys573.cpp) | Reference hardware model, including the pad motor and ADC simulation; ships a pad layout with position outputs | All `fghtmn` and `pnchmn` sets carry MACHINE\_NOT\_WORKING and MACHINE\_IMPERFECT\_SOUND, with the note "artwork/network" |
+| [psx-spx System 573 page](https://github.hscsec.cn/psx-spx/psx-spx.github.io/blob/master/docs/konamisystem573.md) | Register-level hardware documentation | The analog I/O board section does not mention pad motors |
+| [PSXRecomp](https://github.com/mstan/psxrecomp) | Static recompiler: MIPS to C, linked to a PS1 runtime with GPU, SPU, GTE and a recompiled OpenBIOS | Beta; PolyForm Noncommercial licence; builds for Windows, macOS and Linux; no Android or System 573 support mentioned |
+| [RecompOne](https://github.com/flafmg/RecompOne) | Alternative PS1 static recompiler that emits C# | Not reviewed beyond its summary |
+| [OpenBIOS](https://github.com/pcsx-redux/nugget/blob/main/openbios) | Open BIOS with a System 573 board option, based on the 700B01 kernel | Lets a runtime avoid shipping Konami's BIOS |
+| 573in1 | Homebrew 573 tool and hardware abstraction library by spicyjpeg; a second reference for cartridge and flash handling | Found via a mirror only |
+| [PSn00bSDK](https://github.com/Lameguy64/PSn00bSDK), [ps1-bare-metal](https://github.com/spicyjpeg/ps1-bare-metal) | Build small test programs for a 573 runtime | PSn00bSDK's 573 support is described as preliminary |
+| Ghidra with ghidra\_psx\_ldr | Disassemble the game executable, label Sony library functions, find the pattern data ([walkthrough](https://tetracorp.github.io/tokimeki-memorial/methods/decompiling-psx-games)) | None |
+| [SK.Libretro](https://github.com/Skurdt/SK.Libretro) | Run a libretro core, including MAME, inside Unity | Last push was October 2024 |
+
+For the VR shell itself, Unity or Godot with OpenXR covers both PCVR and Quest. Godot's MIT licence is the simpler fit if GPL emulator code is linked in.
+
+## Similar projects
+
+I found no existing VR port or fan remake of Fighting Mania. The closest precedents are VR arcade cabinet simulators and recent PS1 recompilations.
+
+| Project | Why it is relevant |
+| --- | --- |
+| [WACVR](https://github.com/edmch/WACVR) and [MaiDXR](https://github.com/xiaopeng12138/MaiDXR) | Open-source VR simulators for touch-driven arcade cabinets, with near 1:1 cabinet models and the real game running behind virtual controls. The same architecture as the prototype proposed here |
+| [AGE of Joy](https://curifab.itch.io/age-of-joy) | Quest-native virtual arcade with an embedded libretro MAME core. Proves an emulator core can run inside a Quest app |
+| [EmuVR](https://www.roadtovr.com/emuvr-light-gun-update/) | PCVR emulator front end that maps VR controllers to light guns. A precedent for translating tracked motion into arcade inputs |
+| [RetroXR](https://github.com/XargonWan/RetroXR) | Libretro-based VR retro room; its related "morphing cabinet" reads MAME's hardware information to build matching controls |
+| PSXRecomp game ports (Tomba!, Mega Man X4-X6, Ape Escape and others) | Working examples of the recompile-plus-runtime approach on PS1-class code |
+| [Path of Fury](https://www.uploadvr.com/path-of-fury-episode-1-tetsuos-tower-quest-announcement/) | A commercial Quest game that cites the Fist of the North Star cabinet as inspiration. Shows the punch-timing design works in VR |
+| [arcadecontrols.com thread](https://forum.arcadecontrols.com/index.php/topic,148729.0.html) | A hobbyist's attempt to drive real motors from MAME's Punch Mania outputs. Confirms the motor-to-position-to-lamp model |
+| [arcade-projects.com thread](https://www.arcade-projects.com/threads/need-konami-573-information-have-a-punchmania-jp-version-and-looking-for-eng-version.7740/) | Cabinet owners discussing sensor calibration and installs. A source of people who can measure real pad timing |
+
+### Compared with Birdman64VR
+
+[Birdman64VR](https://github.com/CorrieDivitt/Birdman64VR) is the template. It forks Birdman64, a native port of Pilotwings 64 built on gcsmith's decompilation. It is a Rust workspace that fetches zig and builds the game on the device from the user's ROM on first launch. It targets Quest 3 standalone first, with OpenXR on PC.
+
+|  | Birdman64VR | Fighting Mania VR |
+| --- | --- | --- |
+| Starting point | Existing decompilation and native port | None; the recompiler output takes the place of a decompilation |
+| OS and hardware layer | Birdman64 replaces the N64 OS, graphics and audio | PSXRecomp's PS1 runtime plus a new 573 layer |
+| User supplies | US ROM, checked by SHA-1 | The disc CHD and cartridge dump, checked the same way; only MAIN\_xx.DAT and SOUND\_xx.DAT are needed at runtime |
+| Build on device | Decomp C compiled from the ROM | Recompiled C generated and compiled from the disc, if the recompiler can run on Quest; otherwise built on PC once |
+| VR presentation | Stereo 3D world with head tracking | The game is 2D, so a cabinet screen; the six pads are the VR feature |
+| Input | Touch controllers appear as a gamepad | Fist colliders drive the pad position model; buttons cover Select and Start |
+
+What carries over directly: the shell layout (OpenXR on both platforms, Quest APK packaging, a settings file with a VR section) and the rule that no game code or data ships with the app.
+
+## How the original code runs
+
+Static recompilation is the port itself; MAME is the reference it is checked against. A from-scratch remake is out of scope.
+
+|  | Static recompilation (the port) | MAME (reference and test bench) |
+| --- | --- | --- |
+| Role | Ships to players on PCVR and Quest | Development only: hardware reference, comparison runs, early pad tuning |
+| What runs the game | The original MIPS code translated to C, on a 573 runtime | MAME's emulation of the whole board |
+| Fidelity | Exact game logic | Exact, if MAME runs it correctly |
+| Quest | Translated C compiles for ARM64 | Not targeted |
+| Biggest unknown | 573 hardware layer: flash banking, I/O ASIC, cartridge, RTC, 4 MB RAM, 2 MB VRAM | The "not working" flag |
+| Licence | PSXRecomp is noncommercial-only | Used locally, never shipped |
+| Extras | Widescreen, higher resolution, per-layer depth become possible | None |
+
+### Why recompilation suits this game
+
+- One executable of 1.5 MB with no separate code files on the disc.
+- The disc is needed only for installation, and the flash images can be mapped directly. The runtime needs no CD-ROM or ATAPI emulation.
+- No MP3 decoder board, no FPGA and no 3D beyond a test screen. The hardware surface is far smaller than the Bemani games on the same board.
+- The pad interface is twelve output bits and six ADC channels.
+
+### What a 573 runtime must add to a PS1 recompiler
+
+1. Memory sizes: 4 MB main RAM and 2 MB VRAM.
+2. Bank-switched flash at 0x1f000000, backed by MAIN\_xx.DAT and SOUND\_xx.DAT, read-only apart from any writes the game makes.
+3. The 056879 I/O ASIC: buttons, DIP switches, coin, ADC lines.
+4. The security cartridge: X76F041 protocol, DS2401 serial, ADC0838.
+5. The RTC and battery RAM for bookkeeping and settings.
+6. The I/O board output latches for lamps and motors.
+7. The watchdog and a boot path that jumps straight to the flash executable.
+
+MAME's source documents the behaviour of every item on this list. The cartridge check can also be satisfied by loading the EEPROM dump from fghtmn.zip.
+
+## Virtual pad design
+
+The virtual pads should be a physics-free state machine that feeds the game the same six position values a real cabinet would. The game then does its own timing and judging, unmodified.
+
+### Per-pad model
+
+| Signal | Direction | Virtual equivalent |
+| --- | --- | --- |
+| Motor + / motor - | Game to pad | Swing the pad model out or in at a fixed angular speed |
+| Potentiometer via ADC | Pad to game | Report the pad's current angle, scaled to the 50-150 range MAME uses |
+| Lamp | Game to pad | Light the pad's LEDs red |
+| Punch | Player to pad | When a fist collider crosses the pad face, snap the reported position to rest |
+
+This is what MAME's driver does for a button press, so the game already accepts it.
+
+### VR-specific choices
+
+- **Hit detection**: a fist-sized collider on each hand, with a minimum approach speed along the pad's normal so resting hands do not trigger hits.
+- **Input device**: controllers give lower latency and haptics on impact. Hand tracking is closer to the gloves on the real cabinet but adds latency and loses tracking during fast punches. Support both and default to controllers.
+- **Feedback**: there is nothing to stop the fist, so use a haptic pulse, an impact sound and the pad visibly snapping back.
+- **Layout**: three pads per side of a recessed screen, built to the real cabinet's dimensions, with a height adjustment and a seated mode.
+- **Mixed reality**: a passthrough cabinet on Quest 3 costs little extra and keeps the player aware of the room while punching.
+- **Operator buttons**: Select L, Select R and Start as large virtual buttons; Test and Service in a hidden panel.
+
+### What needs measuring
+
+- The real swing time and lit window. MAME's half-second swing is an estimate.
+- The game's timing windows for a counter versus a block, to budget against tracking latency.
+- The boot calibration sequence, so the virtual pads pass it without the "Skip Check" button.
+
+## Risks and open questions
+
+| Risk | Impact | How to retire it |
+| --- | --- | --- |
+| MAME may not run the game to gameplay (retired 2026-11-19: it does, without sound) | Blocks the quick prototype and removes the reference to compare against | Run `mame fghtmn` on a current build; one hour |
+| Disc and cartridge ID are flagged as bad dumps | Possible data errors | The flash images carry checksums; verify them, and run the game's own flash check |
+| Hidden hardware dependencies in the game code | Runtime work grows | Trace hardware accesses in MAME's debugger before writing a runtime |
+| PSXRecomp's noncommercial licence and beta state | Limits distribution terms; possible tool bugs | Acceptable for a free fan release; RecompOne is the alternative |
+| Tracking latency against tight timing windows | Counters feel unfair in VR | Measure windows; add a configurable input offset |
+| Hand tracking loses fast punches | Missed hits | Default to controllers |
+| Link play and the sequel | Out of scope for a first version | Defer; the sequel needs its own dump and a second PC card |
+
+Open questions: where the attack patterns are stored, what the 25 small and 2 large non-texture blocks contain, and whether the executable writes to flash during normal play.
+
+On distribution: the game, its art and audio belong to Konami and the Fist of the North Star rights holders. A release that ships only your code and builds from each user's own dump is the lower-risk shape. I'm not a lawyer, and this is not legal advice.
+
+## Roadmap
+
+1. **Confirm the baseline.** Run the set in current MAME. Record whether it reaches gameplay, and what the I/O check screen shows as pads move.
+2. **Disassemble.** Load the executable from MAIN\_EA.DAT into Ghidra. Label the Sony library calls, find every function start, and list every hardware address the code touches. This is the seed data the recompiler needs.
+3. **Trace in MAME.** Log hardware accesses during boot, attract mode and a full fight, to confirm the list from step 2 and capture reference frames and timings.
+4. **Pad test bench (optional).** Virtual cabinet with six pads wired to MAME's pad inputs and its lamp and pad-position outputs, to tune hit detection and feedback early.
+5. **Build the 573 runtime layer.** Extend PSXRecomp's runtime (or RecompOne's) with the seven items above, loading MAIN\_xx.DAT and SOUND\_xx.DAT as flash.
+6. **Recompile and boot on PC.** Get through the boot pad check and into a fight; compare against MAME frame by frame.
+7. **PCVR port.** VR shell with the game rendering to the cabinet screen and the pads driving the ADC model directly.
+8. **Quest port.** ARM64 Android build of the same runtime inside the VR shell; passthrough mode.
+9. **Enhancements.** Layer separation for depth, higher internal resolution, region selection from the one disc. Decode asset formats only as far as these need, since the original code loads its own data.
+
+Steps 1 to 3 need no VR work and set the size of the runtime layer.
+
+## Progress log
+
+Phase 1 (MAME baseline) is complete. Phase 2 (disassembly) is under way: the pad, motor, lamp and bank-switch routines are found, every 573 hardware address is listed, and the boot card sweep turned out to be a checksum that passes. The Ghidra import with these labels is next. Tasks and status live in the [project tracker](https://claude.ai/artifact/JRFbPBZxoC7voB2aUvpeJ8).
+
+### 2026-11-19: MAME baseline
+
+- **MAME 0.289 on Windows**, installed at F:\\FightingMania\\tools\\mame. The `fghtmn` set boots, installs from the disc, and plays with normal graphics. The Japanese `pnchmn` set behaves the same.
+- **Install verified.** After MAME's install, the 16 MB onboard flash is byte-for-byte MAIN\_EA.DAT and the 32 MB PC card is byte-for-byte SOUND\_EA.DAT. The port can map those disc files directly and skip installation.
+- **No sound, in either region.** Recorded output is digital silence (every sample zero). Other MAME games have sound, so it is specific to this game.
+
+### Why there is no sound
+
+Four debugger traces (scripts `spu_watch*.txt`, logs `spu_log1-3.txt` in the MAME folder) narrowed it down:
+
+| Trace | Finding |
+| --- | --- |
+| Sound chip control | The game enables and unmutes the SPU and sets main volume to 0x0D00 |
+| Voices | All 24 voices are configured at boot with volume 0; only voice 7 is restarted, about 25 times a second, still at volume 0 (likely a timing interrupt) |
+| Streaming | Every \~0.3 s the game DMAs a 1 KB chunk from main RAM 0x8017A238 into an SPU RAM ring at 0xD000-0xFFFF; the chunks are all zeros |
+| PC card access | The game switches to card banks 16-23 (the whole 32 MB card) once at boot, then never again; attract mode reads only onboard flash banks 1 and 3 |
+
+Conclusion: the sound engine runs with nothing to play. Phase 2 ruled out a failed card check: the boot sweep of card banks 16-23 is the flash checksum, and it passes (next section). Traces 1-3 found two MAME gaps (no SPU interrupt, and SPU transfers never reported complete); two RAM patches restore all sound (below).
+
+### I/O check screen (in MAME)
+
+- The operator I/O CHECK screen lists LEFT1-3 and RIGHT1-3 with a value and a bar. Resting pads read 50; fully extended pads read 150. These are the values the virtual pads must report.
+- Pressing a pad key while a pad is at rest changes nothing, because MAME's press forces the value to 50, which is already rest.
+- In the motor test (Select L + Start), the game drives all six pads out. They rise from 50 to 150 in about half a second, which is MAME's simulated rate of roughly 200 units per second, not a measured one.
+- Pressing a pad key on an extended pad snaps its value to 50; the motor then drives it straight back out. That snap is what a hit looks like to the game.
+- At boot the game shows "DON'T TOUCH THE PADS WHEN BEING INITIALIZED" and passes with MAME's pad model. It also displays the cartridge SUB-ID as 020304050607, the placeholder value from MAME's cartridge ID file, which the game accepts.
+- Real swing speed and lit-window timing still need a cabinet or footage of one.
+
+### Decisions
+
+- **Primary target: the English version (EAA).** It uses MAIN\_EA.DAT and SOUND\_EA.DAT. The US (UAA) and Asia (AAA) versions share its program and sound data, so they come along with it.
+
+### 2026-11-19: Static analysis of the main program
+
+A capstone scan of GQ918\_EAA\_main.exe resolved 408 accesses to System 573 hardware across 2,075 called functions. The pad, motor and lamp code matches MAME's I/O board wiring bit for bit. Outputs are in F:\\FightingMania\\work\\analysis, including FM\_ApplyLabels.java, a Ghidra script that applies every name below.
+
+| Routine | Address | What it does |
+| --- | --- | --- |
+| main\_init\_and\_loop | 0x8002CDB8 | Boot steps, then the frame loop: VSync, watchdog, ADC poll, pad update, game step, lamps |
+| pad\_adc\_poll | 0x8002F0D0 | Reads the six pad positions each frame and stores 255 minus the ADC value at 0x801DAAD8 |
+| adc0838\_read\_channel | 0x8002F218 | Bit-bangs the cartridge ADC0838 through 0x1F6A0000; data comes back on 0x1F400004 bit 8 |
+| pad\_update\_and\_motor\_pwm | 0x8002F700 | Per-pad state machine (FREE, UP, DOWN, U&D, CALI), then writes the two motor bytes with a 4-step software PWM |
+| lamps\_write | 0x8002EFFC | Builds the lamp byte from flags at 0x801DAB98 and writes 0x1F640088 |
+| bank\_set\_device, bank\_set\_page | 0x8010C660, 0x8010C5D8 | Bank register bits 4-5 pick the device (0 onboard, 1 card slot 1, 2 card slot 2); bits 0-3 pick the 4 MB page. Shadow copy at 0x8038AE3A |
+| boot\_flash\_checksum | 0x800327B0 | The boot "CHECKING... %" pass over onboard pages 0-3 and card pages 0-7 |
+| find\_boot\_device | 0x80119B4C | Picks the device holding a valid PS-X EXE: card slot 2, then slot 1, then onboard |
+| sound\_init | 0x8006C790 | Boot step 4; sets the sound-enabled flag at 0x8034E278 |
+| card\_read\_clip | 0x8006BAC8 | Music loader; reads clips from card slot 1 using the offset table at 0x80145180 |
+
+**Sound finding.** The boot sweep that writes 0x50-0x57 is boot\_flash\_checksum. A failed region ends in a fatal error screen that never returns, so a game that boots has passed the card check. The card reads that would load music happen in card\_read\_clip and its two siblings, which the MAME trace never reached after boot. F:\\FightingMania\\work\\analysis\\sound\_trace.txt logs sound\_init, the music request and loader calls, and writes to the sound flags, to show where the chain stops.
+
+**Hardware addresses the code touches.** PS1 chipset registers at 0x1F801xxx are left out.
+
+| Address | Device | Use in the game |
+| --- | --- | --- |
+| 0x1F000000-0x1F3FFFFF | Flash or PC card window | Flash ID, file system, checksum, music reads |
+| 0x1F400000 | OUT0 | Lines to the main-board ADC0834 and the H8 microcontroller |
+| 0x1F400004-0x1F40000E | IN0-IN3 | Buttons, DIP switches, ADC data, card-present bits 10-11 of 0x1F400006 |
+| 0x1F480000-0x1F48000E, 0x1F4C000C | ATA | CD-ROM, used only by the installer path |
+| 0x1F500000 | Control and bank register | Bank switching and cartridge SDA direction |
+| 0x1F520000 | Unknown | Read and written by the H8/JVS code; MAME maps nothing here |
+| 0x1F560000 | ATAPI reset | Installer path |
+| 0x1F5C0000 | Watchdog | Kicked every frame |
+| 0x1F600000 | Dot-matrix display | Bit-banged, 16 rows of 64 bytes ("DOTMAT") |
+| 0x1F620000-0x1F623FFF | M48T58 RTC and NVRAM | Clock, bookkeeping, settings |
+| 0x1F640010 | I/O board 7-segment digits | Boot progress and error codes |
+| 0x1F640088 | I/O board output byte 1 | Lamps |
+| 0x1F640090, 0x1F640098 | I/O board output bytes 2 and 3 | Motors, reached through a pointer table at 0x8013C140 |
+| 0x1F680000 | JVS | Network/JVS code |
+| 0x1F6A0000 | Security cartridge lines | X76F041, DS2401 and ADC0838 |
+
+**Pad wiring.** Pad order everywhere is left top, left middle, left bottom, right top, right middle, right bottom. A lamp is lit when its bit is 0.
+
+| Pad | ADC channel | Motor port | Out bit | In bit | Lamp bit (0x1F640088) |
+| --- | --- | --- | --- | --- | --- |
+| Left top | 0 | 0x1F640090 | 0x80 | 0x01 | 0x20 |
+| Left middle | 1 | 0x1F640090 | 0x40 | 0x02 | 0x02 |
+| Left bottom | 2 | 0x1F640090 | 0x20 | 0x04 | 0x40 |
+| Right top | 3 | 0x1F640090 | 0x08 | 0x10 | 0x08 |
+| Right middle | 4 | 0x1F640098 | 0x01 | 0x08 | 0x10 |
+| Right bottom | 5 | 0x1F640098 | 0x02 | 0x04 | 0x04 |
+
+Start is lamp bit 0x01 and Select is 0x80.
+
+**Other findings for the runtime.**
+
+- The program clears RAM up to 0x803A1BC0, so it needs the full 4 MB of main RAM.
+- With DIP switch 2 on, pad\_adc\_poll skips the ADC and reads values from a table at 0x801DAD58. This looks like the game's own I/O simulation mode, which may give a simple way to run the port before the pad model exists. Not yet confirmed.
+- Lamps, motors and the dot matrix are skipped while the word at 0x801435A4 is nonzero.
+
+**Ghidra setup.** Ghidra 12.2 with JDK 25 and the ghidra\_psx\_ldr 2026.11.08 release. Import with the PSX executable loader, set main RAM to 4 MB in the loader options, and let the PsyQ signature analyzer run. The library strings date from 1998 (sys.c 1.140), so pick the closest PsyQ version if asked. Then run FM\_ApplyLabels.java.
+
+### 2026-11-19: Pad state machine and judging
+
+The counter window is the whole time a pad is fully out and lit, plus the last 1-2% of its swing. The game holds a pad out for 40 frames (about 0.67 s) on the easiest setting down to 5 frames (about 83 ms) on the hardest, taken from a table of 12 stages by 8 levels at 0x8013F848. Frame times assume 60 Hz.
+
+**How a swing works (padmode3\_attack, 0x8002FF6C).** Each pad reports a phase from 0 to 512:
+
+1. **Rising.** The motor drives out, and phase is the position as a share of full travel, 0-255. It stops after 60 frames or at 85% of travel (218).
+2. **Out and lit.** Phase is held at 256 for the hold time above.
+3. **Retracting.** The motor drives in, and phase runs 256-511 as the pad comes back. After 60 frames the pad is idle, which counts as phase 512 (no hit).
+
+**What counts as a hit.** The game compares each pad's position with the previous frame's, in the 0-255 units the I/O CHECK screen shows:
+
+- While rising or retracting, a hit is a drop of more than 10 units.
+- While out and lit, a hit is a drop of more than 15 units, or the pad pushed back below 65% of travel (166).
+- After a hit, the pad ignores further hits for 15 frames and retracts.
+
+**Judging (judge\_hit, 0x8003846C).** The phase at the moment of the hit is looked up in a table picked by stage and difficulty. In the widest table (0x8013F31C):
+
+| Phase at hit | Result code | Meaning |
+| --- | --- | --- |
+| 0-215 | 4 | Early hit while rising (inferred) |
+| 216-251 | 2 | Block |
+| 252-259 | 1 | Counter (sets the counterattack flag) |
+| 260-285 | 2 | Block |
+| 286-447 | 3 | Late block (inferred) |
+| 448 and up | 5 | Miss, full damage (inferred) |
+
+The two harder tables narrow the counter band to 253-258 and 254-257, and the early band to 0-225 and 0-235. Since phase sits at exactly 256 for the whole lit hold, any hit during the hold is a counter in every table. Result codes 1 and 2 are confirmed by the code that handles them; the names for 3, 4 and 5 are inferred.
+
+**What this means for the virtual pads.**
+
+- **A punch must make the reported position drop by more than 15 units in one sample.** MAME's snap to rest (a drop of about 100) passes every case, so the VR pad can do the same.
+- **Inherent latency.** Channels are read on alternate frames: left top, left bottom and right middle on one frame, the other three on the next. A one-sample glitch filter then delays each new value by one more read. A hit therefore registers 2-4 frames (33-67 ms) after the position changes, before any VR tracking delay.
+- **Calibration at boot (padmode4\_calibrate).** The game drives each pad out for 180 frames, then in for 60, and records both ends. It trims 10% off the out position and uses 10% and 90% of the remaining travel as thresholds. The virtual pad has to settle at both ends within those times.
+- **Motors.** After changing direction, a motor stays off for 13 frames before it can reverse.
+
+**Lead on the attack patterns.** pad\_attack\_driver (0x80038288) launches each swing when a fight control block (pointer at 0x801DAB14) asks for one. It reads the pad mode from offset 0x70 and a flag from offset 0xD0 in that block; the 0xD0 flag is possibly the dummy-pad marker. Whatever writes that block holds the attack patterns, and that is the next place to look.
+
+### 2026-11-19: Sound trace 1, the music engine stalls
+
+The music engine is asked for music but never runs. The most likely cause is that MAME never raises the SPU interrupt the engine is driven by. A second trace is under way to confirm it.
+
+| What the trace showed (error\_soundtrace1.log) | Meaning |
+| --- | --- |
+| sound\_init runs and g\_sound\_enabled becomes 1 | Sound is not switched off at boot |
+| bgm\_request is called dozens of times; g\_bgm\_state only takes the values 1 and 10 | Music is requested, but the state machine never takes its first step (it would write 2 or 3) |
+| card\_read\_clip, card\_stream\_read and card\_read\_clip2 never run | Nothing ever reads music from the card |
+
+**Why the engine would stall.** The music engine's tick (sound\_tick, 0x8006DD80) is not called from the frame loop. sound\_init uploads a 128-byte silent sample to SPU RAM 0x1700. It sets the SPU IRQ address to 0x1738 inside that sample and registers 0x8006C450 as the SPU IRQ callback. Voice 7 plays the sample (the restarts at about 25 per second seen in the first SPU logs). Each time the SPU reads 0x1738, the IRQ fires and the callback runs sound\_tick. Without the IRQ, the state machine never advances, and the SPU keeps streaming the empty buffer.
+
+**Trace 2 (sound\_trace2.txt)** logs the IRQ setup, the IRQ callback, sound\_tick and writes to the SPU IRQ address and control registers. If the setup and the IRQ address 0x2E7 (0x1738 / 8) appear but the callback never does, the fault is in MAME's SPU IRQ emulation. The game and the dump would then be fine, and the port's runtime only has to raise this interrupt when the voice reaches the address.
+
+**Watchpoint note.** In MAME's debugger, RAM watchpoints match the 0x80… addresses the game uses, not the physical ones.
+
+**Trace 2 result (error.log, 22:46).** The game sets the IRQ address to 0x2E7 and re-arms the SPU IRQ 1,842 times, but spu\_irq\_callback and sound\_tick never run once. The re-arming comes from 0x8006C364, which is called about every other frame. Each call keys on voice 7 (SpuSetKey), then resets the IRQ enable (the 0xC000 and 0xC040 control writes). So the design is one sound tick per kick, run from the interrupt. MAME's SPU does model voice IRQs, so the break is either the IRQ never being raised for this sample or the CPU never taking interrupt 9. Trace 3 (sound\_trace3.txt) logs the interrupt mask and acknowledgements to tell the two apart. The callback is registered with libetc's InterruptCallback(9, ...), so it depends on interrupt 9 being both raised and unmasked.
+
+**Trace 3 result (error.log, 23:11): MAME never raises the SPU interrupt.** The game unmasks interrupt 9: I\_MASK is written as 0x269 (bit 9 = 0x200) 4,056 times. Over 1,031 SPU kicks it acknowledged timer, controller and DMA interrupts, but never interrupt 9, and the callback never ran. The game and the dump are fine. The port's runtime has to raise the SPU IRQ when a voice reads the IRQ address, as real hardware does.
+
+**Workaround for the MAME test bench (sound\_fix\_test.txt).** At the program entry, the script patches the instruction at 0x8006C388 from `jal SpuSetIRQ` to `jal spu_irq_callback` (0x0C01B114). Each SPU kick then runs the sound tick directly from the main loop instead of from the missing interrupt. The patch is in RAM only and is not yet tested.
+
+**Workaround result (2026-11-19, tested).** The patch gives partial sound. After credits are added, the intro and the voiced cutscenes play, but the level select menu and gameplay stay silent. The kick that now calls the sound tick runs from the vblank callback (0x8002CF04) every frame. So whatever plays in level select and fights needs something the patch doesn't supply. Candidates are streamed music, which uses card\_stream\_read and a ring buffer at SPU RAM 0xD000-0xFFFF, or a second IRQ address. sound\_fix\_trace.txt keeps the patch and logs music requests, card reads, the stream state byte at 0x80144FF5 and any change of the SPU IRQ address through to a fight.
+
+**Workaround trace result (error\_soundfix1 run, 23:40).** Cutscene voices load through music states 10-13 with card\_read\_clip2, so that path works. After the cutscene, the music state goes back to 1 and stays there while requests keep coming, and nothing more is read from the card. Of state 1's two checks, the stream byte at 0x80144FF5 is clear, which leaves SpuIsTransferCompleted (0x8013A934). That function asks the BIOS (TestEvent) whether the SPU DMA transfer has finished, and in MAME it apparently never says yes. This is a second interrupt or event gap of the same kind; it is inferred, not yet traced. The log also shows MAME leaves the SPU voice current-volume registers (0x1F801E00-0x1F801E0F) unmapped; SpuGetVoiceAttr reads them for voices 2 and 3 during play. sound\_fix\_test2.txt adds a second RAM patch that makes SpuIsTransferCompleted return 1.
+
+**Result: sound fixed in MAME (2026-11-19).** With both RAM patches (sound\_fix\_test2.txt), all sound plays: attract, cutscenes, level select and fights. F:\\FightingMania\\tools\\mame\\fm\_sound.bat runs the game this way. Neither patch touches the game files.
+
+**Two requirements for the port's runtime:**
+
+1. Raise the SPU interrupt (interrupt 9) when a voice reads the SPU IRQ address. The music engine is clocked by voice 7 reaching 0x1738.
+2. Report SPU DMA transfers as complete, through the BIOS event that SpuIsTransferCompleted tests, or no music starts after a cutscene.
+
+### Notes for the 573 runtime
+
+- Bank switch register 0x1f500000: bits 0-5 select the bank, bit 6 is the security cartridge's SDA direction. The game writes 0x40-0x43 for flash and 0x50-0x57 for the card.
+- Streaming audio needs SPU DMA (channel 4), the SPU interrupt, and the PC card read path all working together.
+
+## Sources
+
+Pages read for this assessment: [MAME ksys573.cpp](https://raw.githubusercontent.com/mamedev/mame/master/src/mame/konami/ksys573.cpp), [psx-spx Konami System 573](https://github.hscsec.cn/psx-spx/psx-spx.github.io/blob/master/docs/konamisystem573.md) (partial), [PSXRecomp](https://github.com/mstan/psxrecomp), [Wikipedia: Fighting Mania](https://en.wikipedia.org/wiki/Fighting_Mania). Other links in the tables come from search results and were not read in full. File findings come from direct analysis of the three files in tools/gamefiles.

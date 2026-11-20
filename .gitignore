@@ -1,0 +1,32 @@
+# Game data and dumps: never commit
+*.chd
+*.zip
+*.DAT
+*.dat
+*.exe
+*.bin
+*.iso
+*.cue
+*.wav
+*.avi
+roms/
+gamefiles/
+
+# MAME install and runtime state
+tools/mame/
+nvram/
+cfg/
+snap/
+error.log
+
+# Ghidra projects
+*.gpr
+*.rep/
+ghidra/
+
+# Build output
+build/
+out/
+scan_out/
+*.class
+__pycache__/

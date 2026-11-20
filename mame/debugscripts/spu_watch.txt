@@ -1,0 +1,6 @@
+wpset 1f801d80,4,w,1,{logerror "SPU MAINVOL %08X\n",wpdata; g}
+wpset 1f801d84,4,w,1,{logerror "SPU REVERBVOL %08X\n",wpdata; g}
+wpset 1f801d88,4,w,1,{logerror "SPU KEYON %08X\n",wpdata; g}
+wpset 1f801daa,2,w,1,{logerror "SPU CTRL %04X\n",wpdata; g}
+wpset 1f801db0,4,w,1,{logerror "SPU CDVOL %08X\n",wpdata; g}
+g

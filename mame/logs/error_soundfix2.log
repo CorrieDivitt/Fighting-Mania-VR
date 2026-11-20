@@ -1,0 +1,993 @@
+﻿[:screen] :screen: Deprecated legacy Old Style screen configured (set_vblank_time), please use set_raw instead.
+Soft reset
+[:maincpu] ':maincpu' (9FC20EE4): unmapped program memory write to 9FC21F3C = 00000000 & FFFFFFFF
+g_stream_state <- 0
+g_bgm_state <- 0
+patched: SPU kick now calls spu_irq_callback directly
+SPU IRQADDR <- 02E7
+bgm_load_and_play
+bgm_request
+bgm_request
+bgm_request
+card_read_clip
+g_stream_state <- 1
+g_stream_state <- 0
+bgm_request
+bgm_request
+bgm_request
+card_read_clip
+g_stream_state <- 1
+g_stream_state <- 0
+bgm_request
+card_read_clip
+g_stream_state <- 1
+g_stream_state <- 0
+bgm_request
+bgm_request
+bgm_request
+bgm_request
+g_bgm_state <- 10
+bgm_request
+card_read_clip
+card_read_clip
+card_read_clip2
+card_read_clip2
+g_stream_state <- 3
+g_bgm_state <- 11
+g_stream_state <- 0
+card_read_clip2
+card_read_clip2
+g_stream_state <- 3
+g_bgm_state <- 12
+g_stream_state <- 0
+card_read_clip2
+card_read_clip2
+g_stream_state <- 3
+g_bgm_state <- 13
+g_stream_state <- 0
+g_bgm_state <- 0
+bgm_request
+g_bgm_state <- 1
+bgm_request
+bgm_request
+bgm_request
+bgm_request
+bgm_request
+bgm_request
+bgm_request
+bgm_request
+bgm_request
+bgm_request
+g_bgm_state <- 1
+bgm_request
+g_bgm_state <- 1
+bgm_request
+bgm_request
+bgm_request
+g_bgm_state <- 10
+bgm_request
+card_read_clip
+card_read_clip
+card_read_clip2
+card_read_clip2
+g_stream_state <- 3
+g_bgm_state <- 11
+g_stream_state <- 0
+card_read_clip2
+card_read_clip2
+g_stream_state <- 3
+g_bgm_state <- 12
+g_stream_state <- 0
+card_read_clip2
+card_read_clip2
+g_stream_state <- 3
+g_bgm_state <- 13
+g_stream_state <- 0
+g_bgm_state <- 0
+bgm_request
+g_bgm_state <- 1
+bgm_request
+bgm_request
+bgm_request
+bgm_request
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E00 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E00 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E04 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E04 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+bgm_request
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E08 & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E08 & FFFF0000
+[:maincpu] ':maincpu' (8013B924): unmapped program memory read from 1F801E0C & 0000FFFF
+[:maincpu] ':maincpu' (8013B930): unmapped program memory read from 1F801E0C & FFFF0000
+bgm_request
+bgm_request
+bgm_request
+g_bgm_state <- 1
+bgm_request
+bgm_request
+bgm_request
+bgm_request
+bgm_request
+bgm_request
+bgm_request
+bgm_request

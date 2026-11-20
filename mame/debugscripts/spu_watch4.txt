@@ -1,0 +1,2 @@
+wpset 1f500000,2,w,1,{logerror "BANK %04X\n",wpdata; g}
+g

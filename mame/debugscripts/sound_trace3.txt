@@ -1,0 +1,5 @@
+wpset 1f801074,4,w,1,{logerror "I_MASK <- %08X\n",wpdata; g}
+wpset 1f801070,4,w,(wpdata & 1) != 0,{logerror "I_STAT ack <- %08X\n",wpdata; g}
+bpset 8006c390,1,{logerror "spu_kick\n"; g}
+bpset 8006c450,1,{logerror "spu_irq_callback\n"; g}
+g

@@ -1,0 +1,8 @@
+bpset 8006c3a8,1,{logerror "spu_irq_setup\n"; g}
+bpset 8006c450,1,{logerror "spu_irq_callback\n"; g}
+bpset 8006dd80,1,{logerror "sound_tick\n"; g}
+bpset 8006cbf0,1,{logerror "bgm_state_machine\n"; g}
+bpset 8006bac8,1,{logerror "card_read_clip\n"; g}
+wpset 1f801da4,2,w,1,{logerror "SPU IRQADDR <- %04X\n",wpdata; g}
+wpset 1f801daa,2,w,1,{logerror "SPUCNT <- %04X\n",wpdata; g}
+g

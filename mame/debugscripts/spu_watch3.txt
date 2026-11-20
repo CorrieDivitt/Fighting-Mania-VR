@@ -1,0 +1,3 @@
+wpset 1f801c00,180,w,1,{logerror "V %X=%04X\n",wpaddr,wpdata; g}
+wpset 1f8010c8,4,w,1,{save dmabuf.bin,8017a238,400; g}
+g

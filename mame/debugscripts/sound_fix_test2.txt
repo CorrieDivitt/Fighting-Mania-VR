@@ -1,0 +1,5 @@
+bpset 8002ccfc,1,{d@8006c388=0c01b114; d@8013a934=03e00008; d@8013a938=24020001; logerror "patched: SPU kick calls callback; SpuIsTransferCompleted always 1\n"; g}
+wpset 80144fff,1,w,1,{logerror "g_bgm_state <- %X\n",wpdata; g}
+bpset 8006bd18,1,{logerror "card_stream_read\n"; g}
+bpset 8006bfa0,1,{logerror "card_read_clip2\n"; g}
+g

@@ -1,0 +1,6 @@
+wpset 1f801c70,10,w,1,{logerror "V7 %X=%08X\n",wpaddr,wpdata; g}
+wpset 1f801da4,2,w,1,{logerror "IRQADDR %04X\n",wpdata; g}
+wpset 1f801da6,2,w,1,{logerror "XFERADDR %04X\n",wpdata; g}
+wpset 1f8010c8,4,w,1,{logerror "DMA4 CHCR %08X\n",wpdata; g}
+wpset 1f8010c0,4,w,1,{logerror "DMA4 MADR %08X\n",wpdata; g}
+g

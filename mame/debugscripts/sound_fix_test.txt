@@ -1,0 +1,2 @@
+bpset 8002ccfc,1,{d@8006c388=0c01b114; logerror "patched: SPU kick now calls spu_irq_callback directly\n"; g}
+g

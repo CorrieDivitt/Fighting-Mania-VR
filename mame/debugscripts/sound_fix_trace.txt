@@ -1,0 +1,10 @@
+bpset 8002ccfc,1,{d@8006c388=0c01b114; logerror "patched: SPU kick now calls spu_irq_callback directly\n"; g}
+bpset 8006e024,1,{logerror "bgm_request\n"; g}
+bpset 8006df88,1,{logerror "bgm_load_and_play\n"; g}
+bpset 8006bac8,1,{logerror "card_read_clip\n"; g}
+bpset 8006bd18,1,{logerror "card_stream_read\n"; g}
+bpset 8006bfa0,1,{logerror "card_read_clip2\n"; g}
+wpset 80144fff,1,w,1,{logerror "g_bgm_state <- %X\n",wpdata; g}
+wpset 80144ff5,1,w,1,{logerror "g_stream_state <- %X\n",wpdata; g}
+wpset 1f801da4,2,w,1,{logerror "SPU IRQADDR <- %04X\n",wpdata; g}
+g
