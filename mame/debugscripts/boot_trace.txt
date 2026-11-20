@@ -1,0 +1,8 @@
+bpset 9fc21158,1,{logerror "BOOT jalr@9fc21158 v0=%08X a0=%08X a1=%08X ra=%08X sp=%08X\n",v0,a0,a1,ra,sp; g}
+bpset 0,1,{logerror "BOOT pc=00000000 ra=%08X\n",ra; g}
+bpset 80,1,{logerror "BOOT pc=00000080 ra=%08X\n",ra; g}
+bpset 9fc20144,1,{logerror "BOOT program ROM main\n"; g}
+bpset 80012c64,1,{logerror "BOOT GX700 CHECK start\n"; g}
+bpset 803847c0,1,{logerror "BOOT boot shell start\n"; g}
+bpset 8002ccfc,1,{logerror "BOOT game entry\n"; g}
+g
