@@ -45,3 +45,4 @@ ren error.log error_old.log
 | `cmake -S runtime573 -B build/runtime573` | Configure the 573 hardware library and its tests |
 | `cmake --build build/runtime573` | Build them |
 | `ctest --test-dir build/runtime573 -C Debug --output-on-failure` | Run the unit tests (`-C Debug` is needed with Visual Studio; use `-C Release` for a Release build) |
+| `cmake -S runtime573 -B build/runtime573 -DFM_EXE=F:/FightingMania/work/GQ918_EAA_main.exe -DFM_CART_EEPROM=F:/FightingMania/work/cart/gq918eaa.u1 -DFM_CART_ID=F:/FightingMania/work/cart/gq918eaa.u6` | Also register the test that runs the game's own hardware routines (needs files from your dump) |

@@ -65,6 +65,12 @@ typedef struct sys573_config {
     /* DIP switches 1-4, bit n set = switch n+1 ON. DIP 2 ON selects the
      * game's built-in pad simulation; DIP 4 OFF boots from flash. */
     uint8_t    dip_on;
+    /* Security cartridge (GX700-PWB(J)): the X76F041 image (548 bytes, the
+     * gqXXXxxx.u1 file) and the DS2401 serial number (8 bytes, .u6). Either
+     * may be NULL: a blank EEPROM fails the game's cartridge check. */
+    const uint8_t *cart_eeprom;
+    uint32_t       cart_eeprom_size;
+    const uint8_t *cart_id;
     /* Optional log sink for unexpected accesses. */
     void (*log)(void *user, const char *msg);
 } sys573_config;
@@ -99,6 +105,11 @@ void sys573_set_pad_pressed(sys573 *s, int pad, int pressed);
 double sys573_pad_position(sys573 *s, int pad);
 
 const sys573_outputs *sys573_get_outputs(const sys573 *s);
+
+/* Current cartridge EEPROM contents (548 bytes), for the host to persist if
+ * the game writes to it. */
+#define SYS573_CART_EEPROM_SIZE 548u
+void sys573_save_cartridge(const sys573 *s, uint8_t out[SYS573_CART_EEPROM_SIZE]);
 
 #ifdef __cplusplus
 }

@@ -186,6 +186,113 @@ static void test_rtc(void) {
     sys573_destroy(s);
 }
 
+
+/* ---- cartridge chips through the 0x1F6A0000 lines (no game data) ---- */
+
+static uint16_t g_sec;                               /* current line state */
+static void sec(sys573 *s, int bit, int v) {
+    g_sec = (uint16_t)(v ? (g_sec | (1u << bit)) : (g_sec & ~(1u << bit)));
+    w16(s, 0x1F6A0000u, g_sec);
+}
+static int in1_bit(sys573 *s, int bit) {
+    return (int)((sys573_read(s, 0x1F400004u, 4) >> bit) & 1u);
+}
+
+/* DS2401 1-wire: d4 drives the line low when set; IN1 bit 14 reads it. */
+static void ow_low(sys573 *s, uint64_t us) { sec(s, 4, 1); g_now += us; }
+static void ow_release(sys573 *s, uint64_t us) { sec(s, 4, 0); g_now += us; }
+
+static void test_ds2401(void) {
+    static const uint8_t id[8] = { 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x01 };
+    sys573_config c;
+    memset(&c, 0, sizeof c);
+    c.main_flash = g_main; c.main_flash_size = SYS573_MAIN_FLASH_SIZE;
+    c.nvram = g_nvram; c.now_us = clock_us; c.cart_id = id;
+    g_now = 0; g_sec = 0;
+    sys573 *s = sys573_create(&c);
+    w16(s, 0x1F6A0000u, 0);
+
+    ow_low(s, 500);                                   /* reset pulse */
+    ow_release(s, 60);
+    CHECK(in1_bit(s, 14) == 0);                       /* presence pulse */
+    g_now += 200;
+    CHECK(in1_bit(s, 14) == 1);
+
+    for (int i = 0; i < 8; i++) {                     /* READ ROM 0x33, LSB first */
+        if ((0x33 >> i) & 1) { ow_low(s, 5); ow_release(s, 70); }
+        else                 { ow_low(s, 70); ow_release(s, 5); }
+    }
+    uint8_t got[8] = { 0 };
+    for (int b = 0; b < 64; b++) {                    /* read slots */
+        ow_low(s, 2);
+        ow_release(s, 8);
+        if (in1_bit(s, 14)) got[b / 8] |= (uint8_t)(1u << (b % 8));
+        g_now += 60;
+    }
+    for (int i = 0; i < 8; i++) CHECK(got[i] == id[7 - i]);  /* last byte first */
+    sys573_destroy(s);
+}
+
+/* X76F041 two-wire: d0 SDA, d1 SCL, d2 CS (low = selected); IN1 bit 18 reads SDA. */
+static void x_start(sys573 *s) { sec(s, 1, 0); sec(s, 0, 1); sec(s, 1, 1); sec(s, 0, 0); sec(s, 1, 0); }
+static void x_send(sys573 *s, int byte) {
+    for (int i = 7; i >= 0; i--) { sec(s, 0, (byte >> i) & 1); sec(s, 1, 1); sec(s, 1, 0); }
+    sec(s, 0, 1); sec(s, 1, 1); sec(s, 1, 0);         /* acknowledge clock */
+}
+static int x_recv(sys573 *s) {
+    int v = 0;
+    for (int i = 0; i < 8; i++) { sec(s, 1, 1); v = (v << 1) | in1_bit(s, 18); sec(s, 1, 0); }
+    sec(s, 0, 0); sec(s, 1, 1); sec(s, 1, 0);         /* master acknowledge */
+    return v;
+}
+
+static void test_x76f041(void) {
+    static uint8_t img[SYS573_CART_EEPROM_SIZE];
+    memset(img, 0, sizeof img);
+    img[0] = 0x19; img[1] = 0x55; img[2] = 0xAA; img[3] = 0x55;   /* response to reset */
+    for (int i = 0; i < 8; i++) img[12 + i] = (uint8_t)(0xA0 + i);  /* read password */
+    img[28] = 0x44;                                   /* BCR1 low nibble: Y = reads need the password */
+    memcpy(img + 36, "GQ918EAA", 8);                  /* first data bytes */
+    sys573_config c;
+    memset(&c, 0, sizeof c);
+    c.main_flash = g_main; c.main_flash_size = SYS573_MAIN_FLASH_SIZE;
+    c.nvram = g_nvram; c.now_us = clock_us;
+    c.cart_eeprom = img; c.cart_eeprom_size = sizeof img;
+    g_now = 0; g_sec = 0;
+    sys573 *s = sys573_create(&c);
+    w16(s, 0x1F6A0000u, 0);                           /* CS low: selected */
+
+    /* Read block 0 with the read password. Ack polling is a START then 0xC0,
+     * repeated until the device acknowledges; the START also resets the byte
+     * counter, so data starts at the address sent. */
+    x_start(s);
+    x_send(s, 0x20);                                  /* READ, blocks 0-1 */
+    x_send(s, 0x00);                                  /* address 0 */
+    for (int i = 0; i < 8; i++) x_send(s, 0xA0 + i);
+    x_start(s);                                       /* ack polling: START, 0xC0 */
+    x_send(s, 0xC0);                                  /* verify: password OK */
+    char got[9] = { 0 };
+    for (int i = 0; i < 8; i++) got[i] = (char)x_recv(s);
+    CHECK(strcmp(got, "GQ918EAA") == 0);
+
+    /* Wrong password: the device NAKs (SDA stays high) and gives no data. */
+    sec(s, 0, 0); sec(s, 1, 1); sec(s, 0, 1); sec(s, 1, 0);   /* stop */
+    x_start(s);
+    x_send(s, 0x20);
+    x_send(s, 0x00);
+    for (int i = 0; i < 8; i++) x_send(s, 0x00);
+    x_start(s);
+    for (int i = 7; i >= 0; i--) { sec(s, 0, (0xC0 >> i) & 1); sec(s, 1, 1); sec(s, 1, 0); }
+    sec(s, 0, 1); sec(s, 1, 1);
+    CHECK(in1_bit(s, 18) == 1);                       /* NAK */
+    sec(s, 1, 0);
+
+    uint8_t saved[SYS573_CART_EEPROM_SIZE];
+    sys573_save_cartridge(s, saved);
+    CHECK(memcmp(saved, img, sizeof img) == 0);
+    sys573_destroy(s);
+}
+
 int main(void) {
     g_main = (uint8_t *)malloc(SYS573_MAIN_FLASH_SIZE);
     g_card = (uint8_t *)malloc(32u << 20);
@@ -199,6 +306,8 @@ int main(void) {
     test_lamps();
     test_misc_outputs();
     test_rtc();
+    test_ds2401();
+    test_x76f041();
 
     free(g_main); free(g_card);
     if (g_fail) { printf("%d check(s) failed\n", g_fail); return 1; }

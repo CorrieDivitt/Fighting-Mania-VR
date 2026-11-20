@@ -25,7 +25,7 @@ Everything 573-specific lives in this repo's `runtime573/` library, which has no
 | `0x1F620000-0x1F623FFF` | M48T58 RTC + 8 KB NVRAM (byte lanes 0 and 2) | Done: NVRAM backed by a caller buffer, clock from host time plus offset |
 | `0x1F640000-0x1F6400FF` | GX700-PWB(F) I/O board | Done: 7-segment (+0x10), output bytes (+0x80/88/90/98) decoded to lamps and motors |
 | `0x1F680000` | JVS | Reads 0 |
-| `0x1F6A0000` | Security cartridge lines | ADC0838 done (pads); DS2401 and X76F041 next |
+| `0x1F6A0000` | Security cartridge lines | Done: ADC0838 (pads), DS2401, X76F041. Verified by running the game's own cartridge and 1-wire routines (`fm_game_tests`) |
 
 ## Pads
 
@@ -38,6 +38,7 @@ Everything 573-specific lives in this repo's `runtime573/` library, which has no
 3. Report SPU DMA transfers complete through the BIOS event `SpuIsTransferCompleted` tests.
 4. Boot straight into the flash executable: load the PS-X EXE from `MAIN_xx.DAT` offset 0x24 (no 573 BIOS, no CD).
 5. The 573 GPU has 2 MB VRAM; check whether the game uses more than the PS1's 1 MB.
+6. SIO1 status (0x1F801054) must report DSR (bit 7) set: the 573 security cartridge signals its presence on that line. Without it the cartridge routine returns -12 and the game reports a cartridge error.
 
 Items 2 and 3 are PSXRecomp's own SPU and BIOS paths; check them against the game once it boots.
 
@@ -50,7 +51,7 @@ PSXRecomp's usual title layout commits the recompiled game C under `generated/` 
 | # | Milestone | Done when |
 | --- | --- | --- |
 | R1 | `runtime573` core devices with unit tests | Done 2026-11-19 |
-| R2 | DS2401 and X76F041 cartridge emulation (port of MAME's BSD-3 devices), loading the EEPROM dump from `fghtmn.zip` | Unit test reproduces the game's cartridge check sequence |
+| R2 | DS2401 and X76F041 cartridge emulation (port of MAME's BSD-3 devices), loading the EEPROM dump from `fghtmn.zip` | Done 2026-11-19: the game's own cartridge read and DS2401 read pass |
 | R3 | PSXRecomp fork: Expansion 1 hook, 4 MB RAM, flash-EXE boot | A PS1 test program still runs; the hook sees 573 accesses |
 | R4 | Recompile `GQ918_EAA_main.exe` with seeds from Ghidra | Boots to the "CHECKING..." flash checksum |
 | R5 | Through boot: RTC, cartridge, pad initialization | Attract mode runs |
@@ -59,4 +60,4 @@ PSXRecomp's usual title layout commits the recompiled game C under `generated/` 
 ## Licences
 
 - PSXRecomp: PolyForm Noncommercial 1.0.0 plus free-access permissions. The release must be free to download and play.
-- MAME devices ported into `runtime573` (ADC0838 now; DS2401 and X76F041 next) are BSD-3-Clause, copyright smf; the notice is in `runtime573/LICENSES/MAME-BSD-3-Clause.txt`.
+- MAME devices ported into `runtime573` (ADC0838, DS2401, X76F041) are BSD-3-Clause, copyright smf; the notice is in `runtime573/LICENSES/MAME-BSD-3-Clause.txt`.

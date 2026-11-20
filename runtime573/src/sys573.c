@@ -5,6 +5,8 @@
  */
 #include "sys573.h"
 #include "adc0838.h"
+#include "ds2401.h"
+#include "x76f041.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -48,6 +50,8 @@ struct sys573 {
     uint32_t buttons;
     flash_dev flash[3];      /* 0 onboard, 1 card slot 1, 2 card slot 2 */
     adc0838 adc;
+    x76f041 eeprom;
+    ds2401 serial;
     /* pads */
     double pad_pos[SYS573_PAD_COUNT];
     int pad_pressed[SYS573_PAD_COUNT];
@@ -272,8 +276,8 @@ static uint32_t in1(sys573 *s) {
     if (adc0838_do(&s->adc))   v |= 1u << 8;
     if (adc0838_sars(&s->adc)) v |= 1u << 9;
     v |= 1u << 12;                                    /* "Network?" off */
-    v |= 1u << 14;                                    /* DS2401 line idle high (R2) */
-    /* bit 18: X76F041 SDA read, 0 until R2 */
+    if (ds2401_read(&s->serial, now_us(s))) v |= 1u << 14;
+    if (x76f041_read_sda(&s->eeprom))       v |= 1u << 18;
     if (!(s->buttons & SYS573_BTN_COIN)) v |= 1u << 24;
     v |= 1u << 25;                                    /* coin 2 unused */
     if (!s->flash[1].data) v |= 1u << 26;             /* card detect: 0 = present */
@@ -314,13 +318,19 @@ static uint16_t ports_read16(sys573 *s, uint32_t off) {
 
 static void security_write(sys573 *s, uint16_t v) {
     s->security = v;
-    /* d0 ADC CS (shared with X76F041 SDA), d1 ADC CLK (X76F041 SCL),
-     * d5 ADC DI. DI first, then CS, then CLK, so a write that changes
-     * several lines latches the new DI on a clock edge. */
-    adc0838_di(&s->adc, (v >> 5) & 1);
+    /* Lines in MAME's order (d0 first), each device after the X76F041 on a
+     * shared line, as MAME's GX700-PWB(J) cartridge wires them:
+     *   d0 X76F041 SDA + ADC0838 CS     d1 X76F041 SCL + ADC0838 CLK
+     *   d2 X76F041 CS                   d3 X76F041 RST
+     *   d4 DS2401 (inverted)            d5 ADC0838 DI */
+    x76f041_write_sda(&s->eeprom, v & 1);
     adc0838_cs(&s->adc, v & 1);
+    x76f041_write_scl(&s->eeprom, (v >> 1) & 1);
     adc0838_clk(&s->adc, (v >> 1) & 1);
-    /* d2 X76F041 CS, d3 X76F041 RST, d4 DS2401: milestone R2. */
+    x76f041_write_cs(&s->eeprom, (v >> 2) & 1);
+    x76f041_write_rst(&s->eeprom, (v >> 3) & 1);
+    ds2401_write(&s->serial, now_us(s), !((v >> 4) & 1));
+    adc0838_di(&s->adc, (v >> 5) & 1);
 }
 
 /* ----------------------------------------------------- 16-bit dispatch */
@@ -407,6 +417,8 @@ void sys573_reset(sys573 *s) {
     s->security = 0;
     for (int i = 0; i < 3; i++) s->flash[i].state = FL_READ;
     adc0838_reset(&s->adc, adc_sample, s);
+    x76f041_reset(&s->eeprom);
+    ds2401_init(&s->serial, s->cfg.cart_id);
     for (int i = 0; i < SYS573_PAD_COUNT; i++) {
         s->pad_pos[i] = PAD_REST;
         s->pad_pressed[i] = 0;
@@ -422,11 +434,17 @@ void sys573_reset(sys573 *s) {
 sys573 *sys573_create(const sys573_config *cfg) {
     if (!cfg || !cfg->main_flash || cfg->main_flash_size != SYS573_MAIN_FLASH_SIZE || !cfg->nvram)
         return NULL;
+    if (cfg->cart_eeprom && cfg->cart_eeprom_size != SYS573_CART_EEPROM_SIZE)
+        return NULL;
     if (cfg->card1 && (cfg->card1_size == 0 || cfg->card1_size > SYS573_CARD_MAX_SIZE))
         return NULL;
     sys573 *s = (sys573 *)calloc(1, sizeof *s);
     if (!s) return NULL;
     s->cfg = *cfg;
+    if (!x76f041_load(&s->eeprom, cfg->cart_eeprom, cfg->cart_eeprom_size)) {
+        free(s);
+        return NULL;
+    }
     s->flash[0].data = cfg->main_flash;
     s->flash[0].size = cfg->main_flash_size;
     s->flash[1].data = cfg->card1;
@@ -453,3 +471,7 @@ double sys573_pad_position(sys573 *s, int pad) {
 }
 
 const sys573_outputs *sys573_get_outputs(const sys573 *s) { return &s->out; }
+
+void sys573_save_cartridge(const sys573 *s, uint8_t out[SYS573_CART_EEPROM_SIZE]) {
+    x76f041_save(&s->eeprom, out);
+}

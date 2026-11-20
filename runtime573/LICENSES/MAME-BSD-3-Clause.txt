@@ -1,6 +1,8 @@
 Parts of runtime573 are ported from MAME device sources:
 
   src/adc0838.c   from MAME src/devices/machine/adc083x.cpp
+  src/ds2401.c    from MAME src/devices/machine/ds2401.cpp
+  src/x76f041.c   from MAME src/devices/machine/x76f041.cpp
                   license: BSD-3-Clause, copyright-holders: smf
 
 Copyright (c) smf and MAME contributors.
