@@ -1,12 +1,6 @@
-# Fighting Mania VR runtime: psxrecomp573 + the Konami 700B01 BIOS + runtime573.
-#
-# Stage R3: boots the recompiled System 573 BIOS, which checks and loads the
-# game from the onboard flash. The game's own code is not recompiled yet (R4).
-#
-#   git submodule update --init psxrecomp
-#   psxrecomp/tools/regen_bios.sh --config bios/700B01.toml   (needs bios/700b01.22g)
-#   cmake -S port -B build/port -DCMAKE_BUILD_TYPE=Release -DFM573_DATA_DIR=<data573 folder>
-#   cmake --build build/port --target fm-runtime
+# Fighting Mania VR runtime: psxrecomp573 + the Konami 700B01 BIOS + runtime573
+# + the recompiled game. The BIOS boots the game from the onboard flash.
+# Build and run steps: port/README.md. Keyboard controls: port/fm_board.c.
 cmake_minimum_required(VERSION 3.20)
 project(fighting-mania-vr C CXX)
 include(CTest)
@@ -58,7 +52,6 @@ endif()
 psxrecomp_add_runtime_target(fm-runtime
     DEBUG_PORT 4370
     WINDOW_TITLE "Fighting Mania VR"
-    DEFAULT_BIOS_PATH "${PSXRECOMP_ROOT}/bios/700b01.22g"
     EXE_NAME "FightingManiaVR"
     PRELOADED_MODS_DIR NONE
     EXTRAS_SOURCES ${FM_RUNTIME573_SOURCES}

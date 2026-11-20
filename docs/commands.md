@@ -46,3 +46,28 @@ ren error.log error_old.log
 | `cmake --build build/runtime573` | Build them |
 | `ctest --test-dir build/runtime573 -C Debug --output-on-failure` | Run the unit tests (`-C Debug` is needed with Visual Studio; use `-C Release` for a Release build) |
 | `cmake -S runtime573 -B build/runtime573 -DFM_EXE=F:/FightingMania/work/GQ918_EAA_main.exe -DFM_CART_EEPROM=F:/FightingMania/work/cart/gq918eaa.u1 -DFM_CART_ID=F:/FightingMania/work/cart/gq918eaa.u6` | Also register the test that runs the game's own hardware routines (needs files from your dump) |
+
+## fm-runtime (the recompiled game; full steps in port/README.md)
+
+Build commands run in the MSYS2 MINGW64 shell from `/f/FightingMania/repo`.
+
+| Command | What it does |
+| --- | --- |
+| `git pull` then `git submodule update --init --recursive` | Get the latest game repo and the pinned psxrecomp573 and recomp-ui |
+| `(cd psxrecomp && tools/regen_bios.sh --config bios/700B01.toml)` | Regenerate the recompiled 700B01 BIOS C |
+| `(cd game && ../psxrecomp/recompiler/build/psxrecomp-game --config game.toml --project-root ../psxrecomp)` | Regenerate the recompiled game C (380 files in game/generated) |
+| `cmake --build build/port --target fm-runtime` | Build FightingManiaVR.exe |
+| `./build/port/FightingManiaVR.exe --bios psxrecomp/bios/700b01.22g --game game/game.toml --renderer opengl --no-launcher` | Play (keys: 5 coin, 1 start, arrows select, F2 test, W S X / O L . pads) |
+| `PSX_DEBUG_SERVER=1 ./build/port/FightingManiaVR.exe ... --headless` | Run without a window, unthrottled, with the debug server on port 4370 |
+| `FM573_SCRIPT="3400:coin,3406:-,3430:coin,3436:-,3700:start,3706:-" ./build/port/FightingManiaVR.exe ...` | Coin up and start with no keyboard (frame:inputs timeline) |
+| `python psxrecomp/tools/raw_tcp.py 4370 mod_cmd name=fm573 args=status` | Held inputs, lamps, pad positions and motors |
+| `python psxrecomp/tools/raw_tcp.py 4370 mod_cmd name=fm573 "args=tap lt 8"` | Punch the left top pad for 8 frames |
+| `python psxrecomp/tools/raw_tcp.py 4370 spu_status` | SPU state: IRQ address and flag, audio frames that were not silent |
+| `python psxrecomp/tools/raw_tcp.py 4370 audio_wav path=fight.wav count=1323000` | Save the last 30 s of SPU output as a WAV |
+| `python psxrecomp/tools/raw_tcp.py 4370 quit` | Quit; the run report psx_last_run_report.json (interp_detail = what ran interpreted) is written in the working folder |
+
+## Sound comparison in MAME
+
+| Command | What it does |
+| --- | --- |
+| `mame.exe fghtmn -bios dsem2 -window -debug -debugscript F:\FightingMania\repo\mame\debugscripts\sound_fix_test2.txt` | Fighting Mania on the 700B01 BIOS (`dsem2`, the BIOS fm-runtime uses; the default `std` is 700A01) with both sound patches, for an A/B against fm-runtime. Stock MAME is silent |

@@ -16,6 +16,29 @@
  *
  * DIP switches: $FM573_DIP (hex, bit n = switch n+1 ON), else 0x08: switch 4
  * ON = boot from flash, MAME's default ("Start Up Device").
+ *
+ * Keyboard (sampled whenever the game reads the input ports, about once a
+ * frame; ignored while the window has no keyboard focus):
+ *   5 coin, 1 start, Left/Right arrows select L/R, F2 test, 9 service
+ *   pads  left  top W / middle S / bottom X   (numpad 7 / 4 / 1)
+ *         right top O / middle L / bottom .   (numpad 9 / 6 / 3)
+ * A pad key holds that pad at rest (a punch, MAME's model) for at least
+ * FM_PAD_MIN_HOLD_MS, so a quick tap still lasts the 2-4 frames the game
+ * needs to see the drop. The lit pad lamps show in the on-screen diagnostics
+ * row, since a keyboard player has no cabinet to look at.
+ *
+ * $FM573_SCRIPT drives the same inputs from a timeline, for headless tests:
+ * "frame:token+token,frame:token,..." where each entry sets exactly the held
+ * inputs from that 60 Hz guest frame on ("-" = nothing held). Tokens: coin,
+ * start, test, service, sell, selr, lt, lm, lb, rt, rm, rb.
+ *
+ * Debug server (PSX_DEBUG_SERVER=1, port 4370), {"cmd":"mod_cmd","name":"fm573","args":...}:
+ *   "status"           held inputs, lamps, pad positions, motor directions
+ *   "lamps [index]"    lamp or motor changes from change number index (default:
+ *                      the last 48), as frame:lamps/motors
+ *                      (motors: 2 bits per pad, pad n at bit 2n, 1 = out, 2 = in)
+ *   "hold <tokens>"    hold inputs (same tokens as the script, "-" = none)
+ *   "tap <tokens> <n>" hold them for n frames, then release
  */
 #include "sys573.h"
 
@@ -24,6 +47,8 @@
 #include "psx_cycles.h"
 #include "crash_trace.h"
 #include "mod_plugins.h"
+#include "host_osd.h"
+#include "psx_sdl.h"
 
 #include <stdint.h>
 #include <stdio.h>
@@ -45,7 +70,7 @@ static uint8_t s_cart_id[8];
 static uint8_t s_h8_response[64];
 
 static void board_fatal(const char *what, const char *file) {
-    static char reason[256];
+    static char reason[1300];
     snprintf(reason, sizeof reason, "System 573 data: %s (%s)", what, file);
     psx_fatal_halt(reason);
 }
@@ -106,9 +131,261 @@ static sys573 *board_get(void) {
     return s_board;
 }
 
+/* ------------------------------------------------------------- input */
+
+#define FM_PAD_MIN_HOLD_MS 100u
+#define FM_INPUT_POLL_US   1000u
+
+enum { FM_IN_PAD0 = 1u << 16 };   /* bits 16-21: pads, below: SYS573_BTN_* */
+
+typedef struct { SDL_Scancode a, b; uint32_t bit; } fm_key;
+
+static const fm_key k_keys[] = {
+    { SDL_SCANCODE_5,     SDL_SCANCODE_UNKNOWN, SYS573_BTN_COIN },
+    { SDL_SCANCODE_1,     SDL_SCANCODE_UNKNOWN, SYS573_BTN_START },
+    { SDL_SCANCODE_LEFT,  SDL_SCANCODE_UNKNOWN, SYS573_BTN_SELECT_L },
+    { SDL_SCANCODE_RIGHT, SDL_SCANCODE_UNKNOWN, SYS573_BTN_SELECT_R },
+    { SDL_SCANCODE_F2,    SDL_SCANCODE_UNKNOWN, SYS573_BTN_TEST },
+    { SDL_SCANCODE_9,     SDL_SCANCODE_UNKNOWN, SYS573_BTN_SERVICE },
+    { SDL_SCANCODE_W,      SDL_SCANCODE_KP_7, FM_IN_PAD0 << SYS573_PAD_LEFT_TOP },
+    { SDL_SCANCODE_S,      SDL_SCANCODE_KP_4, FM_IN_PAD0 << SYS573_PAD_LEFT_MIDDLE },
+    { SDL_SCANCODE_X,      SDL_SCANCODE_KP_1, FM_IN_PAD0 << SYS573_PAD_LEFT_BOTTOM },
+    { SDL_SCANCODE_O,      SDL_SCANCODE_KP_9, FM_IN_PAD0 << SYS573_PAD_RIGHT_TOP },
+    { SDL_SCANCODE_L,      SDL_SCANCODE_KP_6, FM_IN_PAD0 << SYS573_PAD_RIGHT_MIDDLE },
+    { SDL_SCANCODE_PERIOD, SDL_SCANCODE_KP_3, FM_IN_PAD0 << SYS573_PAD_RIGHT_BOTTOM },
+};
+
+static const struct { const char *name; uint32_t bit; } k_tokens[] = {
+    { "coin", SYS573_BTN_COIN }, { "start", SYS573_BTN_START },
+    { "test", SYS573_BTN_TEST }, { "service", SYS573_BTN_SERVICE },
+    { "sell", SYS573_BTN_SELECT_L }, { "selr", SYS573_BTN_SELECT_R },
+    { "lt", FM_IN_PAD0 << 0 }, { "lm", FM_IN_PAD0 << 1 }, { "lb", FM_IN_PAD0 << 2 },
+    { "rt", FM_IN_PAD0 << 3 }, { "rm", FM_IN_PAD0 << 4 }, { "rb", FM_IN_PAD0 << 5 },
+};
+
+typedef struct { uint64_t frame; uint32_t held; } fm_script_step;
+static fm_script_step *s_script;
+static size_t s_script_n;
+static int s_script_loaded;
+
+static uint64_t s_last_poll_us = UINT64_MAX;
+static uint64_t s_pad_release_us[SYS573_PAD_COUNT];
+static int s_pad_down[SYS573_PAD_COUNT];
+static uint8_t s_last_lamps = 0xFF;
+
+/* Lamp history and debug-server state. The command callback runs on the
+ * debug-server thread: it only reads these snapshots and posts requests that
+ * input_poll (emulation thread) applies. */
+#define FM_LAMP_LOG 4096
+static struct { uint64_t frame; uint8_t lamps; uint16_t motors; } s_lamp_log[FM_LAMP_LOG];
+static uint16_t s_last_motors;
+static volatile uint32_t s_lamp_log_n;
+static volatile uint32_t s_tcp_held;
+static volatile uint64_t s_tcp_tap_frames;   /* request: frames to hold, 0 = latch */
+static volatile uint32_t s_tcp_tap_req;      /* bumped per request */
+static uint32_t s_tcp_tap_seen;
+static uint64_t s_tcp_tap_until = UINT64_MAX;
+static volatile uint32_t s_status_held;
+static volatile uint64_t s_status_frame;
+static volatile uint32_t s_status_pos[SYS573_PAD_COUNT];
+static volatile int8_t s_status_motor[SYS573_PAD_COUNT];
+
+static int parse_tokens(char *list, uint32_t *out) {
+    uint32_t held = 0;
+    for (char *tok = list; *tok;) {
+        char *plus = strchr(tok, '+');
+        if (plus) *plus = 0;
+        if (strcmp(tok, "-") != 0) {
+            size_t i;
+            for (i = 0; i < sizeof k_tokens / sizeof k_tokens[0]; i++)
+                if (strcmp(tok, k_tokens[i].name) == 0) { held |= k_tokens[i].bit; break; }
+            if (i == sizeof k_tokens / sizeof k_tokens[0])
+                return -1;
+        }
+        if (!plus) break;
+        tok = plus + 1;
+    }
+    *out = held;
+    return 0;
+}
+
+static void script_load(void) {
+    s_script_loaded = 1;
+    const char *env = getenv("FM573_SCRIPT");
+    if (!env || !*env)
+        return;
+    size_t len = strlen(env);
+    char *buf = (char *)malloc(len + 1);
+    if (!buf)
+        board_fatal("out of memory", "FM573_SCRIPT");
+    memcpy(buf, env, len + 1);
+    size_t cap = 16;
+    s_script = (fm_script_step *)calloc(cap, sizeof *s_script);
+    for (char *ent = strtok(buf, ","); ent; ent = strtok(NULL, ",")) {
+        char *colon = strchr(ent, ':');
+        if (!colon)
+            board_fatal("FM573_SCRIPT entry needs frame:inputs", ent);
+        *colon = 0;
+        fm_script_step st = { strtoull(ent, NULL, 10), 0 };
+        if (parse_tokens(colon + 1, &st.held) != 0)
+            board_fatal("FM573_SCRIPT: unknown input", colon + 1);
+        if (s_script_n == cap)
+            s_script = (fm_script_step *)realloc(s_script, (cap *= 2) * sizeof *s_script);
+        s_script[s_script_n++] = st;
+    }
+    free(buf);
+}
+
+static uint32_t input_held(uint64_t frame) {
+    uint32_t req = s_tcp_tap_req;
+    if (req != s_tcp_tap_seen) {
+        s_tcp_tap_seen = req;
+        s_tcp_tap_until = s_tcp_tap_frames ? frame + s_tcp_tap_frames : UINT64_MAX;
+    }
+    uint32_t held = frame < s_tcp_tap_until ? s_tcp_held : 0;
+    for (size_t i = 0; i < s_script_n && s_script[i].frame <= frame; i++)
+        if (i + 1 == s_script_n || s_script[i + 1].frame > frame)
+            held |= s_script[i].held;
+    if (SDL_WasInit(SDL_INIT_VIDEO) && SDL_GetKeyboardFocus()) {
+        const Uint8 *keys = SDL_GetKeyboardState(NULL);
+        if (keys)
+            for (size_t i = 0; i < sizeof k_keys / sizeof k_keys[0]; i++)
+                if (keys[k_keys[i].a] || (k_keys[i].b != SDL_SCANCODE_UNKNOWN && keys[k_keys[i].b]))
+                    held |= k_keys[i].bit;
+    }
+    return held;
+}
+
+/* Motors packed two bits per pad (pad n at bits 2n): 1 = driving out,
+ * 2 = driving in. */
+static uint16_t motors_packed(const sys573_outputs *o) {
+    uint16_t m = 0;
+    for (int i = 0; i < SYS573_PAD_COUNT; i++)
+        m |= (uint16_t)((o->motor[i] > 0 ? 1u : o->motor[i] < 0 ? 2u : 0u) << (2 * i));
+    return m;
+}
+
+static void lamps_show(sys573 *b, uint64_t frame) {
+    const sys573_outputs *o = sys573_get_outputs(b);
+    uint8_t lamps = o->lamps;
+    uint16_t motors = motors_packed(o);
+    if (lamps == s_last_lamps && motors == s_last_motors)
+        return;
+    uint32_t k = s_lamp_log_n;
+    s_lamp_log[k % FM_LAMP_LOG].frame = frame;
+    s_lamp_log[k % FM_LAMP_LOG].lamps = lamps;
+    s_lamp_log[k % FM_LAMP_LOG].motors = motors;
+    s_lamp_log_n = k + 1;
+    s_last_motors = motors;
+    if (lamps == s_last_lamps)
+        return;
+    s_last_lamps = lamps;
+    static const char *names[SYS573_PAD_COUNT] = { "LT", "LM", "LB", "RT", "RM", "RB" };
+    char line[96];
+    int n = snprintf(line, sizeof line, "Lit:");
+    for (int i = 0; i < SYS573_PAD_COUNT; i++)
+        if (lamps & (1u << i))
+            n += snprintf(line + n, sizeof line - (size_t)n, " %s", names[i]);
+    if (lamps & SYS573_LAMP_START)  n += snprintf(line + n, sizeof line - (size_t)n, " START");
+    if (lamps & SYS573_LAMP_SELECT) snprintf(line + n, sizeof line - (size_t)n, " SELECT");
+    host_osd_set_diagnostics(line, NULL);
+}
+
+static void input_poll(sys573 *b) {
+    uint64_t now = board_now_us(NULL);
+    if (s_last_poll_us != UINT64_MAX && now - s_last_poll_us < FM_INPUT_POLL_US)
+        return;
+    s_last_poll_us = now;
+    if (!s_script_loaded)
+        script_load();
+    uint64_t frame = now * 60u / 1000000u;
+    uint32_t held = input_held(frame);
+    sys573_set_buttons(b, held & 0xFFFFu);
+    for (int i = 0; i < SYS573_PAD_COUNT; i++) {
+        int key = (held & (FM_IN_PAD0 << i)) != 0;
+        if (key && !s_pad_down[i]) {
+            s_pad_down[i] = 1;
+            s_pad_release_us[i] = now + FM_PAD_MIN_HOLD_MS * 1000u;
+            sys573_set_pad_pressed(b, i, 1);
+        } else if (key) {
+            if (s_pad_release_us[i] < now) s_pad_release_us[i] = now;
+        } else if (s_pad_down[i] && now >= s_pad_release_us[i]) {
+            s_pad_down[i] = 0;
+            sys573_set_pad_pressed(b, i, 0);
+        }
+    }
+    lamps_show(b, frame);
+    s_status_held = held;
+    s_status_frame = frame;
+    const sys573_outputs *o = sys573_get_outputs(b);
+    for (int i = 0; i < SYS573_PAD_COUNT; i++) {
+        s_status_pos[i] = (uint32_t)(sys573_pad_position(b, i) + 0.5);
+        s_status_motor[i] = o->motor[i];
+    }
+}
+
+static int fm_command(const char *args, char *reply, int cap) {
+    char a[160];
+    snprintf(a, sizeof a, "%s", args ? args : "");
+    char *verb = strtok(a, " ");
+    if (!verb || strcmp(verb, "status") == 0) {
+        int n = snprintf(reply, (size_t)cap, "frame=%llu held=0x%06X lamps=0x%02X pos=",
+                         (unsigned long long)s_status_frame, (unsigned)s_status_held,
+                         (unsigned)s_last_lamps);
+        for (int i = 0; i < SYS573_PAD_COUNT && n < cap; i++)
+            n += snprintf(reply + n, (size_t)(cap - n), "%s%u", i ? "," : "", (unsigned)s_status_pos[i]);
+        if (n < cap) n += snprintf(reply + n, (size_t)(cap - n), " motor=");
+        for (int i = 0; i < SYS573_PAD_COUNT && n < cap; i++)
+            n += snprintf(reply + n, (size_t)(cap - n), "%s%d", i ? "," : "", (int)s_status_motor[i]);
+        return 0;
+    }
+    if (strcmp(verb, "lamps") == 0) {
+        uint32_t end = s_lamp_log_n, start = end > FM_LAMP_LOG ? end - FM_LAMP_LOG : 0;
+        char *from = strtok(NULL, " ");
+        if (from) {
+            uint32_t want = (uint32_t)strtoul(from, NULL, 10);
+            if (want > start) start = want < end ? want : end;
+        } else if (end - start > 48) {
+            start = end - 48;
+        }
+        int n = snprintf(reply, (size_t)cap, "changes=%u from=%u", (unsigned)end, (unsigned)start);
+        for (uint32_t i = start; i < end && n < cap; i++)
+            n += snprintf(reply + n, (size_t)(cap - n), " %llu:%02X/%03X",
+                          (unsigned long long)s_lamp_log[i % FM_LAMP_LOG].frame,
+                          (unsigned)s_lamp_log[i % FM_LAMP_LOG].lamps,
+                          (unsigned)s_lamp_log[i % FM_LAMP_LOG].motors);
+        return 0;
+    }
+    if (strcmp(verb, "hold") == 0 || strcmp(verb, "tap") == 0) {
+        char *list = strtok(NULL, " ");
+        uint32_t held;
+        if (!list || parse_tokens(list, &held) != 0) {
+            snprintf(reply, (size_t)cap, "error: unknown input");
+            return 1;
+        }
+        uint64_t frames = 0;
+        if (verb[0] == 't') {
+            char *nf = strtok(NULL, " ");
+            frames = nf ? strtoull(nf, NULL, 10) : 6;
+            if (!frames) frames = 1;
+        }
+        s_tcp_held = held;
+        s_tcp_tap_frames = frames;
+        s_tcp_tap_req = s_tcp_tap_req + 1;
+        snprintf(reply, (size_t)cap, "ok held=0x%06X frames=%llu", (unsigned)held,
+                 (unsigned long long)frames);
+        return 0;
+    }
+    snprintf(reply, (size_t)cap, "error: status | lamps | hold <inputs> | tap <inputs> [frames]");
+    return 1;
+}
+
 static uint32_t board_read(void *user, uint32_t phys, int size) {
     (void)user;
-    return sys573_read(board_get(), phys, size);
+    sys573 *b = board_get();
+    if ((phys & 0xFFFFFFF0u) == 0x1F400000u)
+        input_poll(b);
+    return sys573_read(b, phys, size);
 }
 
 static void board_write(void *user, uint32_t phys, uint32_t value, int size) {
@@ -119,5 +396,6 @@ static void board_write(void *user, uint32_t phys, uint32_t value, int size) {
 PSX_MOD_CONSTRUCTOR(fm_board_register) {
     static const psx_exp1_device dev = { board_read, board_write, NULL };
     psx_exp1_register(&dev);
+    psx_mod_register_command("fm573", fm_command);
     sio1_set_board_status(0x0085u);
 }

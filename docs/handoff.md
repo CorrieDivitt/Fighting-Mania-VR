@@ -264,7 +264,7 @@ Steps 1 to 3 need no VR work and set the size of the runtime layer.
 
 ## Progress log
 
-Phase 1 (MAME baseline) is complete. Phase 2 (disassembly) is under way: the pad, motor, lamp and bank-switch routines are found, every 573 hardware address is listed, and the boot card sweep turned out to be a checksum that passes. The Ghidra import with these labels is next. Tasks and status live in the [project tracker](https://claude.ai/artifact/JRFbPBZxoC7voB2aUvpeJ8).
+R6 (2026-11-20): the recompiled game plays full fights on PC with music; see the last two entries. Earlier: Phase 1 (MAME baseline) is complete. Phase 2 (disassembly) is under way: the pad, motor, lamp and bank-switch routines are found, every 573 hardware address is listed, and the boot card sweep turned out to be a checksum that passes. The Ghidra import with these labels is next. Tasks and status live in the [project tracker](https://claude.ai/artifact/JRFbPBZxoC7voB2aUvpeJ8).
 
 ### 2026-11-19: MAME baseline
 
@@ -428,6 +428,58 @@ The music engine is asked for music but never runs. The most likely cause is tha
 
 1. Raise the SPU interrupt (interrupt 9) when a voice reads the SPU IRQ address. The music engine is clocked by voice 7 reaching 0x1738.
 2. Report SPU DMA transfers as complete, through the BIOS event that SpuIsTransferCompleted tests, or no music starts after a cutscene.
+
+### 2026-11-20: R3-R5 in brief (details in the tracker, t509-t514)
+
+psxrecomp573 (CorrieDivitt/psxrecomp573, branch sys573) runs the recompiled 700B01 BIOS with runtime573 on Expansion 1, 4 MB RAM and 2 MB VRAM. The BIOS checks the board (GX700 CHECK), loads the game from the onboard flash and enters it at 0x8002CCFC. The game itself is recompiled from game/seeds.txt (3,438 seeds, 7,925 functions) and runs its attract mode on the software and OpenGL renderers.
+
+### 2026-11-20: R6, playable on PC with music
+
+**Result.** From a cold boot the recompiled game takes coins, starts, shows the cautions, course select and intro, and plays a full stage 1 fight against Zeed from keyboard input: lit pads, GOOD hits, combos, the special attack and Game Over all work. After the SPU DMA fix below, the fight has sound throughout (it was silent before); it has not yet been compared with MAME by ear. The operator menu (F2) works too. Tested in the cloud build (Linux, SDL2, software and OpenGL renderers, plus a real SDL window under Xvfb for the keyboard path), then built and played on Windows.
+
+**Keyboard (port/fm_board.c).** Sampled each time the game reads the I/O ports. 5 coin, 1 start, arrows Select L/R, F2 test, 9 service; pads W S X (left top, middle, bottom) and O L . (right), with numpad 7 4 1 and 9 6 3 as alternatives. A pad key holds the pad at rest for at least 0.1 s, so a quick tap still covers the game's 2-4 frame read. The lit pads show in the window's top-left corner. For tests without a keyboard: `FM573_SCRIPT` (a frame:inputs timeline) and the debug-server command `mod_cmd fm573` (status, lamp and motor log, hold, tap). Port/README.md has the table.
+
+**Boot timing to know.** The game's flash check ("CHECKING... %") ends around frame 2,800 (about 47 s at 60 Hz). Coins before the title screen are ignored. Pad calibration drives all six pads out at frame 2,452 and back in at 2,645.
+
+**Sound: SPU IRQ (t508) works; the music engine needed faster SPU DMA.**
+
+| Check | Finding |
+| --- | --- |
+| SPU IRQ at 0x1738 | psxrecomp573 raises interrupt 9 when voice 7 reads the IRQ address (10,575 SPU interrupts by frame 13,000), and the music engine's state machine advances from it. This is the part MAME gets wrong |
+| Music engine before the fix | Stuck in state 1 (g_bgm_state 0x80144FFF) exactly as in MAME: only the cutscene voices played, attract and fights were silent |
+| Cause | sound_init (frame 2,451) calls SpuWrite with no transfer callback, which clears libspu's "transfer done" flag (0x8017A1FC), then installs the stream callback 0x8006C47C a few instructions later. libspu's DMA handler (0x80138B14) delivers the HwSPU/EvSpCOMP event only when no callback is set. The SPU DMA completion has to arrive inside those few instructions; if it arrives later, the event is never delivered and SpuIsTransferCompleted never returns 1 |
+| Why it arrived late | psxrecomp573 charged 48 cycles per SPU DMA word (Beetle's figure), so 32 words finished 1,536 cycles after the kick. psx-spx gives 4 clocks per word |
+| Measured threshold | Music starts at 4, 16 and 32 cycles per word and stays stuck at 36, 40, 44 and 48 |
+| Fix | psxrecomp573 runtime/src/dma.c: `DMA_SPU_CYCLES_PER_WORD` 48 to 4 (psx-spx). Completion is still deferred, so the MMX6 boot-storm guard that motivated the delay still holds. Not yet pushed to the fork |
+| After the fix | The engine goes 1, 3, 4, 0 at boot and on every later music request. 30 s of fight audio has signal in every second (RMS 300-2,500 of 32,767), where it was all zeros before. Whether it sounds right still needs a listen next to MAME |
+
+The MAME A/B on the same 700B01 BIOS is `mame.exe fghtmn -bios dsem2` with sound_fix_test2.txt (commands.md). MAME still needs both RAM patches: its SPU IRQ gap is not in our runtime, and its DMA-complete gap is the same timing issue as above.
+
+**Interpreted code after game entry: none.** The run reports (psx_last_run_report.json, interp_detail) of two runs, one through boot, attract, coin-up, course select, the intro and a fight with 121 punches, the other through the operator menu, show 0 blocks and 0 instructions interpreted after game entry, 0 overlay-loader misses and 0 unknown dispatches. Before game entry the interpreter ran 1,681 blocks at 6 kernel-RAM addresses (the BIOS's install-at-runtime stubs, as intended), and 2 BIOS segment misses (0x9FC202A4 and 0xA0000500, one hit each). The text guard reports 14 "diverged pages" and a large native_blocked count; a byte compare of live RAM against the EXE shows every changed byte lies in the data area above 0x8013C000 (no function starts in any changed span), so no code is affected. No seeds were missing for the paths exercised. Not yet exercised: later stages, continue, the ending, the hard courses.
+
+**Next.**
+1. Done 2026-11-20: built on Windows with the cmake-clang-v1 pack and played from the keyboard; the user reports it works well. Notes for next time: `C:\Program Files\LLVM` targets the MSVC ABI (recompiler link fails with "duplicate resource: type MANIFEST", SDL3 headers do not compile), so load the pack's `env.bat` and delete build folders configured with another compiler; run `psxrecomp-bios.exe --config bios\700B01.toml` directly if `regen_bios.sh` leaves no KONAMI700B01_*.c; start the exe from the pack-loaded window, since its DLLs are not beside the exe.
+2. A/B the sound against MAME -bios dsem2 by ear, or record both (`-wavwrite` in MAME, `audio_wav` in fm-runtime).
+3. Push the dma.c change to psxrecomp573 and bump the submodule; commit fm_board.c and the docs.
+4. Play through later stages to widen interpreter coverage, then R7: the OpenXR shell.
+5. File the two PSXRecomp issues in the next entry (tracker t517).
+
+### 2026-11-20: Findings to send upstream to PSXRecomp
+
+Two R6 findings belong in the framework, mstan/psxrecomp, rather than in this game. Both are still present at upstream commit e8cae40 (2026-11-19). The plan is to file them as issues (tracker t517). Nothing from port/fm_board.c or the docs goes upstream, because the framework takes no game-specific code (CONTRIBUTING.md).
+
+**1. Windows link fails with a standalone LLVM: "duplicate resource: type MANIFEST".**
+- Repro: configure psxrecomp/recompiler with `C:\Program Files\LLVM\bin\clang++.exe` (GNU-style driver, MSVC target) and Ninja. Every object compiles, then both psxrecomp-bios.exe and psxrecomp-game.exe fail to link: `lld-link: error: duplicate resource: type MANIFEST (ID 24)/name ID 1/language 1033, in CMakeFiles/psxrecomp-game_manifest.dir/psxrecomp-game_manifest.rc.res and in psxrecomp-game.exe.manifest.res`.
+- Cause: `cmake/psx_windows_manifest.cmake` chooses the manifest method with `if(MSVC)`. That clang is not `MSVC` to CMake (it only simulates it), so the function takes the MinGW branch and adds an RT_MANIFEST resource, while CMake's MSVC-ABI link rule also passes `/MANIFEST:EMBED`.
+- Likely fix: also take the MSVC branch when `CMAKE_CXX_SIMULATE_ID STREQUAL "MSVC"`, or disable CMake's own manifest for that case. Untested: we had no Windows box to try it on, and the cmake-clang-v1 pack builds fine, so the workaround is to use the pack.
+- Related: the `runtime/runtime.cmake` SDL3 error says the compiler "searches its own sysroot, not the host's /usr/include". On Windows the real cause was the same wrong compiler; the message could name the pack's `env.bat`.
+
+**2. SPU DMA at 48 cycles per word is too slow for at least one game that works on hardware.**
+- `runtime/src/dma.c` charges `DMA_SPU_CYCLES_PER_WORD` 48 (Beetle: extra_cyc_overhead 47 + 1). psx-spx gives 4 clocks per word for DMA4.
+- Evidence: Fighting Mania's sound init calls libspu SpuWrite with no transfer callback (which clears `_spu_inTransfer`), then installs a callback a few instructions later. libspu's DMA handler delivers HwSPU/EvSpCOMP only when no callback is set, so the completion IRQ must land in that gap or SpuIsTransferCompleted never returns 1 and the music engine waits forever. Measured threshold in this runtime: music starts at 4, 16 and 32 cycles per word; stuck at 36, 40, 44 and 48. Any PS1 title using libspu the same way would hang the same way.
+- What to propose: evidence, not a constant. Our fork uses 4, but the faithful model is that the CPU stalls on RAM and I/O reads while a non-chopping DMA runs (psx-spx, "DMA Channels"). Upstream's `memory.c` already lists this as unmodeled (the "DMACycleSteal residual" comment). Let them choose between the constant and that model, and keep our fork in line with what they decide.
+
+**Not sent:** `tools/regen_bios.sh` produced no KONAMI700B01_*.c when run with the pack's busybox bash from a Command Prompt (running `psxrecomp-bios.exe --config bios\700B01.toml` directly worked). Its output was not captured, so there is nothing concrete to report yet. If it happens again, save the output and file it.
 
 ### Notes for the 573 runtime
 
