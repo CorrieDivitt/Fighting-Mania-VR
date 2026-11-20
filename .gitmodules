@@ -1,0 +1,7 @@
+[submodule "psxrecomp"]
+	path = psxrecomp
+	url = https://github.com/CorrieDivitt/psxrecomp573
+	branch = sys573
+[submodule "recomp-ui"]
+	path = recomp-ui
+	url = https://github.com/RetroPortingToolKit/recomp-ui

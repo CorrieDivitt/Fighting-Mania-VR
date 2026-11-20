@@ -1,0 +1,23 @@
+# Fighting Mania (EAA, English) - the game program the 700B01 BIOS loads from
+# the onboard flash (MAIN_EA.DAT: CRC at 0x20, PS-X EXE at 0x24).
+# The EXE is your own dump: copy work\GQ918_EAA_main.exe next to this file
+# (gitignored). Nothing here ships it, and the generated C is gitignored.
+[game]
+name = "Fighting Mania"
+id = "GQ918-EAA"
+exe = "GQ918_EAA_main.exe"
+load_address = "0x80010000"
+entry_pc = "0x8002CCFC"
+text_size = "0x0016B000"
+boot = "board"     # the BIOS loads it from the onboard flash; there is no disc
+
+[recompiler]
+seeds = "seeds.txt"
+bios_config = "../psxrecomp/bios/700B01.toml"   # the 573 BIOS this program runs on
+out_stem = "fghtmn"
+out_dir = "generated"
+strict = true
+
+[runtime]
+debug_port = 4370
+window_title = "Fighting Mania VR"

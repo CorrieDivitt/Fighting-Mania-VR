@@ -30,3 +30,5 @@ out/
 scan_out/
 *.class
 __pycache__/
+data573/
+build/

@@ -24,6 +24,7 @@ set(PSX_VRAM_2MB ON CACHE BOOL "2 MB VRAM (System 573 GPU)" FORCE)
 set(FM573_DATA_DIR "${FM_ROOT}/data573" CACHE PATH
     "Folder with main_flash.bin, card1.bin, m48t58.bin, cart_eeprom.bin, cart_id.bin")
 
+set(RECOMP_UI_ROOT "${FM_ROOT}/recomp-ui" CACHE PATH "recomp-ui checkout (root submodule)")
 include("${PSXRECOMP_ROOT}/runtime/runtime.cmake")
 
 set(FM_RUNTIME573_SOURCES
@@ -37,6 +38,23 @@ set_source_files_properties(${FM_RUNTIME573_SOURCES} PROPERTIES
     INCLUDE_DIRECTORIES "${FM_ROOT}/runtime573/include;${PSXRECOMP_ROOT}/runtime/include"
     COMPILE_DEFINITIONS "FM573_DATA_DIR=\"${FM573_DATA_DIR}\"")
 
+# R4: the recompiled game program (game/generated, from your own EXE via
+#   psxrecomp/recompiler/build/psxrecomp-game --config game/game.toml --project-root psxrecomp
+# ). Without it fm-runtime is BIOS-only and stops at the game entry 0x8002CCFC.
+file(GLOB FM_GAME_FULL "${FM_ROOT}/game/generated/GQ918_EAA_main.exe_full_*.c")
+set(FM_GAME_ARGS "")
+if(FM_GAME_FULL)
+    list(SORT FM_GAME_FULL)
+    set(FM_GAME_ARGS
+        GAME_GENERATED_FULL_C ${FM_GAME_FULL}
+        GAME_GENERATED_DISPATCH_C "${FM_ROOT}/game/generated/GQ918_EAA_main.exe_dispatch.c"
+        DEFAULT_GAME_CONFIG_PATH "${FM_ROOT}/game/game.toml")
+    list(LENGTH FM_GAME_FULL _fm_n)
+    message(STATUS "fighting-mania-vr: linking the recompiled game (${_fm_n} shards)")
+else()
+    message(STATUS "fighting-mania-vr: no game/generated - BIOS-only build")
+endif()
+
 psxrecomp_add_runtime_target(fm-runtime
     DEBUG_PORT 4370
     WINDOW_TITLE "Fighting Mania VR"
@@ -44,4 +62,5 @@ psxrecomp_add_runtime_target(fm-runtime
     EXE_NAME "FightingManiaVR"
     PRELOADED_MODS_DIR NONE
     EXTRAS_SOURCES ${FM_RUNTIME573_SOURCES}
+    ${FM_GAME_ARGS}
 )
