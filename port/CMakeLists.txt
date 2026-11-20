@@ -18,6 +18,9 @@ get_filename_component(FM_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/.." ABSOLUTE)
 set(PSXRECOMP_ROOT "${FM_ROOT}/psxrecomp" CACHE PATH "psxrecomp573 checkout")
 set(PSXRECOMP_BIOS_STEMS "KONAMI700B01" CACHE STRING
     "Recompiled BIOS stems to link: the System 573 BIOS only")
+# The 573 GPU (CXD8561Q) has 2 MB of VRAM; the BIOS's GX700 CHECK tests both
+# halves (chips 4L and 4P). Only the software renderer supports it so far.
+set(PSX_VRAM_2MB ON CACHE BOOL "2 MB VRAM (System 573 GPU)" FORCE)
 set(FM573_DATA_DIR "${FM_ROOT}/data573" CACHE PATH
     "Folder with main_flash.bin, card1.bin, m48t58.bin, cart_eeprom.bin, cart_id.bin")
 
