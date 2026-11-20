@@ -37,3 +37,11 @@ ren error.log error_old.log
 | --- | --- |
 | `pip install capstone` | One-time: the disassembler the scanner uses |
 | `python analysis\scan573.py F:\FightingMania\work\GQ918_EAA_main.exe scan_out` | Re-run the hardware-access scanner; writes `hwsummary.txt`, `hwrefs.tsv`, `hwconsts.tsv`, `funcs.txt`, `disasm.txt` |
+
+## runtime573 (run from the repo folder; needs CMake and a C compiler)
+
+| Command | What it does |
+| --- | --- |
+| `cmake -S runtime573 -B build/runtime573` | Configure the 573 hardware library and its tests |
+| `cmake --build build/runtime573` | Build them |
+| `ctest --test-dir build/runtime573 --output-on-failure` | Run the unit tests |

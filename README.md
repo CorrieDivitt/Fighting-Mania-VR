@@ -15,7 +15,7 @@ This is a **port of the original game code, not a remake**. The plan is a static
 | 2 · Disassembly | In progress: hardware map, pad/motor/lamp code, pad state machine and judging decoded; Ghidra import next |
 | 3 · MAME tracing | Not started |
 | 4 · Pad test bench | Not started (optional) |
-| 5 · 573 runtime layer | Next |
+| 5 · 573 runtime layer | In progress: core devices done (`runtime573/`), cartridge security chips next |
 | 6-9 · Recompile, PCVR, Quest, enhancements | Not started |
 
 The full findings and progress log are in [docs/handoff.md](docs/handoff.md).
@@ -28,6 +28,8 @@ The full findings and progress log are in [docs/handoff.md](docs/handoff.md).
 | `docs/commands.md` | Commands used during the project and what they do |
 | `analysis/` | Static analysis of the main executable: hardware-access scanner, Ghidra label script, results |
 | `mame/` | MAME debugger scripts, the sound-fix launcher and the trace logs from phase 1-2 |
+| `runtime573/` | C99 library for the System 573 hardware (flash banking, inputs, I/O board, RTC, pad ADC), with unit tests |
+| `docs/runtime-plan.md` | How the 573 layer plugs into PSXRecomp, and its milestones |
 
 ## Target build
 
