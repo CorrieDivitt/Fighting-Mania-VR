@@ -61,6 +61,9 @@ struct sys573 {
     int rtc_frozen;          /* R or W bit set: registers hold */
     sys573_outputs out;
     uint32_t log_count;
+    /* H8 start-up answer (MAME ksys573 h8_clk_w / h8_dN_r) */
+    uint32_t h8_index;
+    int h8_clk;
 };
 
 static void s573_log(sys573 *s, const char *fmt, uint32_t a, uint32_t b) {
@@ -273,6 +276,8 @@ static uint32_t in1(sys573 *s) {
     uint32_t v = 0;
     for (int i = 0; i < 4; i++)                       /* DIP: 0 = ON */
         if (!(s->cfg.dip_on & (1u << i))) v |= 1u << i;
+    if (s->cfg.h8_response && s->cfg.h8_response_size)
+        v |= (uint32_t)(s->cfg.h8_response[s->h8_index] & 0x0Fu) << 4;   /* H8 d0-d3 */
     if (adc0838_do(&s->adc))   v |= 1u << 8;
     if (adc0838_sars(&s->adc)) v |= 1u << 9;
     v |= 1u << 12;                                    /* "Network?" off */
@@ -350,7 +355,17 @@ static uint16_t read16(sys573 *s, uint32_t phys) {
 
 static void write16(sys573 *s, uint32_t phys, uint16_t v) {
     if (phys < 0x1F400000u) { flash_write16(s, phys - 0x1F000000u, v); return; }
-    if (phys < 0x1F400010u) return;                   /* OUT0: ADC0834 / H8 lines, unused */
+    if (phys == 0x1F400000u) {
+        /* OUT0: bits 0-2 ADC0834 (not fitted on this game), bit 8 H8 clock.
+         * A rising edge steps the H8 answer, holding on the last byte. */
+        int clk = (v >> 8) & 1;
+        if (clk != s->h8_clk) {
+            if (clk && s->h8_index + 1 < s->cfg.h8_response_size) s->h8_index++;
+            s->h8_clk = clk;
+        }
+        return;
+    }
+    if (phys < 0x1F400010u) return;                   /* OUT0 high half, IN ports */
     if (phys == 0x1F500000u) { s->control = v; return; }
     if (phys == 0x1F560000u) return;                  /* ATAPI reset */
     if (phys == 0x1F5C0000u) { s->out.watchdog_kicks++; return; }
@@ -415,6 +430,8 @@ void sys573_write(sys573 *s, uint32_t phys, uint32_t value, int size) {
 void sys573_reset(sys573 *s) {
     s->control = 0;
     s->security = 0;
+    s->h8_index = 0;
+    s->h8_clk = 0;
     for (int i = 0; i < 3; i++) s->flash[i].state = FL_READ;
     adc0838_reset(&s->adc, adc_sample, s);
     x76f041_reset(&s->eeprom);

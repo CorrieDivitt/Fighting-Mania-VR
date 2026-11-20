@@ -5,12 +5,16 @@ Inputs (all yours, never committed):
   --nvram  MAME nvram/fghtmn folder (onboard flash, PC card, M48T58 as the
            game left them after its install)
   --zip    MAME fghtmn.zip (security cartridge gq918eaa.u1 / .u6)
+  --bios-zip MAME sys573.zip (the H8 answer table for the chosen BIOS)
+  --bios   700b01 (default) or 700a01
 Output (--out folder):
   main_flash.bin  16 MiB onboard flash, 4 pages of 4 MiB
   card1.bin       32 MiB PC card in slot 1, 8 pages of 4 MiB
   cart_eeprom.bin 548 bytes X76F041 image
   cart_id.bin     8 bytes DS2401 serial
   m48t58.bin      8 KiB RTC/NVRAM
+  h8_response.bin 64 bytes: MAME's stand-in for the undumped H8 (18E)
+                  firmware, h8b01.bin for 700B01, h8a01.bin for 700A01
 
 Chip pairs. Each 4 MiB page is two 2 MiB chips on one 16-bit bus: the first
 chip of a pair holds the even bytes, the second the odd bytes. Page 0 of the
@@ -61,6 +65,8 @@ def main():
     ap.add_argument("--zip", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--set", default="gq918eaa", help="cartridge file stem")
+    ap.add_argument("--bios-zip", required=True)
+    ap.add_argument("--bios", default="700b01", choices=["700b01", "700a01"])
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
 
@@ -93,6 +99,13 @@ def main():
     open(os.path.join(a.out, "cart_eeprom.bin"), "wb").write(eeprom)
     open(os.path.join(a.out, "cart_id.bin"), "wb").write(ident)
     print("cartridge: %s.u1 / .u6 OK" % a.set)
+
+    h8_name = {"700b01": "h8b01.bin", "700a01": "h8a01.bin"}[a.bios]
+    h8 = zipfile.ZipFile(a.bios_zip).read(h8_name)
+    if len(h8) != 64:
+        sys.exit("%s: expected 64 bytes" % h8_name)
+    open(os.path.join(a.out, "h8_response.bin"), "wb").write(h8)
+    print("h8_response.bin: %s OK" % h8_name)
 
 
 if __name__ == "__main__":

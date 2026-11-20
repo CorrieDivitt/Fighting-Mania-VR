@@ -14,7 +14,8 @@
  * (set by port/CMakeLists.txt). A missing or wrong-sized file halts the
  * runtime with the reason; nothing is faked.
  *
- * DIP switches: $FM573_DIP (hex, bit n = switch n+1 ON), else 0.
+ * DIP switches: $FM573_DIP (hex, bit n = switch n+1 ON), else 0x08: switch 4
+ * ON = boot from flash, MAME's default ("Start Up Device").
  */
 #include "sys573.h"
 
@@ -41,6 +42,7 @@ static uint8_t *s_card1;
 static uint8_t s_nvram[8192];
 static uint8_t s_cart_eeprom[SYS573_CART_EEPROM_SIZE];
 static uint8_t s_cart_id[8];
+static uint8_t s_h8_response[64];
 
 static void board_fatal(const char *what, const char *file) {
     static char reason[256];
@@ -81,6 +83,7 @@ static sys573 *board_get(void) {
     load_exact(dir, "m48t58.bin", s_nvram, sizeof s_nvram);
     load_exact(dir, "cart_eeprom.bin", s_cart_eeprom, sizeof s_cart_eeprom);
     load_exact(dir, "cart_id.bin", s_cart_id, sizeof s_cart_id);
+    load_exact(dir, "h8_response.bin", s_h8_response, sizeof s_h8_response);
 
     sys573_config cfg;
     memset(&cfg, 0, sizeof cfg);
@@ -91,10 +94,12 @@ static sys573 *board_get(void) {
     cfg.nvram = s_nvram;
     cfg.now_us = board_now_us;
     const char *dip = getenv("FM573_DIP");
-    cfg.dip_on = dip ? (uint8_t)strtoul(dip, NULL, 16) : 0u;
+    cfg.dip_on = dip ? (uint8_t)strtoul(dip, NULL, 16) : 0x08u;
     cfg.cart_eeprom = s_cart_eeprom;
     cfg.cart_eeprom_size = sizeof s_cart_eeprom;
     cfg.cart_id = s_cart_id;
+    cfg.h8_response = s_h8_response;
+    cfg.h8_response_size = sizeof s_h8_response;
     s_board = sys573_create(&cfg);
     if (!s_board)
         board_fatal("sys573_create refused the configuration", dir);

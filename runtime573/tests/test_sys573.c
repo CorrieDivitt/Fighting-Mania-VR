@@ -36,6 +36,32 @@ static void bank(sys573 *s, int dev, int page) {
     w16(s, 0x1F500000u, (uint16_t)(0x40 | (dev << 4) | page));
 }
 
+static void test_h8(void) {
+    /* MAME ksys573: OUT0 bit 8 rising edges step the H8 answer, IN1 bits
+     * 4-7 read its low nibble, and it holds on the last byte. */
+    static const uint8_t resp[4] = { 0xC0, 0x05, 0x0A, 0x3F };
+    sys573_config c;
+    memset(&c, 0, sizeof c);
+    c.main_flash = g_main; c.main_flash_size = SYS573_MAIN_FLASH_SIZE;
+    c.nvram = g_nvram; c.now_us = clock_us;
+    c.h8_response = resp; c.h8_response_size = sizeof resp;
+    sys573 *s = sys573_create(&c);
+    CHECK(s != NULL);
+    CHECK((r16(s, 0x1F400004u) & 0xF0) == 0x00);          /* 0xC0: low nibble 0 */
+    w16(s, 0x1F400000u, 0x0100);                           /* rising edge */
+    CHECK((r16(s, 0x1F400004u) & 0xF0) == 0x50);
+    w16(s, 0x1F400000u, 0x0100);                           /* level, no edge */
+    CHECK((r16(s, 0x1F400004u) & 0xF0) == 0x50);
+    w16(s, 0x1F400000u, 0x0000);
+    w16(s, 0x1F400000u, 0x0100);
+    CHECK((r16(s, 0x1F400004u) & 0xF0) == 0xA0);
+    for (int i = 0; i < 6; i++) { w16(s, 0x1F400000u, 0); w16(s, 0x1F400000u, 0x0100); }
+    CHECK((r16(s, 0x1F400004u) & 0xF0) == 0xF0);          /* holds on 0x3F */
+    sys573_reset(s);
+    CHECK((r16(s, 0x1F400004u) & 0xF0) == 0x00);
+    sys573_destroy(s);
+}
+
 static void test_bank_switching(void) {
     sys573 *s = make(0);
     CHECK(s != NULL);
@@ -77,7 +103,7 @@ static void test_inputs(void) {
     sys573 *s = make(0);
     CHECK((((uint16_t)~r16(s, 0x1F400006u)) >> 10 & 3) == 1);   /* slot 1 only */
     CHECK((r16(s, 0x1F400004u) & 0x0F) == 0x0F);                 /* DIPs off */
-    CHECK((r16(s, 0x1F400004u) & 0x08) != 0);                    /* DIP4 off: flash boot */
+    CHECK((r16(s, 0x1F400004u) & 0x08) != 0);                    /* DIP4 off: CD-ROM boot (MAME default is ON = flash) */
     sys573_set_buttons(s, SYS573_BTN_START | SYS573_BTN_SELECT_L | SYS573_BTN_TEST);
     CHECK(r16(s, 0x1F400008u) == (uint16_t)(0xFFFF & ~0x8001));
     CHECK((r16(s, 0x1F40000Cu) & 0x0400) == 0);
@@ -300,6 +326,7 @@ int main(void) {
     for (uint32_t i = 0; i < (32u << 20); i++) g_card[i] = (uint8_t)(i * 13 + (i >> 22) + 1);
 
     test_bank_switching();
+    test_h8();
     test_flash_id();
     test_inputs();
     test_pads_and_adc();

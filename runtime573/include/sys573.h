@@ -63,7 +63,8 @@ typedef struct sys573_config {
     uint64_t (*now_us)(void *user);
     void      *user;
     /* DIP switches 1-4, bit n set = switch n+1 ON. DIP 2 ON selects the
-     * game's built-in pad simulation; DIP 4 OFF boots from flash. */
+     * game's built-in pad simulation; DIP 4 ON boots from flash, OFF from
+     * CD-ROM (MAME ksys573 "Start Up Device", default ON = Flash ROM). */
     uint8_t    dip_on;
     /* Security cartridge (GX700-PWB(J)): the X76F041 image (548 bytes, the
      * gqXXXxxx.u1 file) and the DS2401 serial number (8 bytes, .u6). Either
@@ -71,6 +72,13 @@ typedef struct sys573_config {
     const uint8_t *cart_eeprom;
     uint32_t       cart_eeprom_size;
     const uint8_t *cart_id;
+    /* H8/3644 microcontroller (18E) start-up answer. Its firmware is not
+     * dumped; MAME models it as this per-BIOS table (h8a01.bin for 700A01,
+     * h8b01.bin for 700B01, 64 bytes): OUT0 bit 8 rising edges step through
+     * it and IN1 bits 4-7 read the low nibble of the current byte. NULL
+     * reads 0, and the BIOS GX700 CHECK then marks 18E BAD. */
+    const uint8_t *h8_response;
+    uint32_t       h8_response_size;
     /* Optional log sink for unexpected accesses. */
     void (*log)(void *user, const char *msg);
 } sys573_config;
