@@ -8,7 +8,7 @@
 
 The BIOS boots the game from the onboard flash, as a real cabinet does. There is no disc.
 
-Status (2026-11-20): it boots, and the attract mode runs (demo fight, How to Play), headless on the software renderer. The OpenGL and Vulkan renderers do not support the 573's 2 MB VRAM yet. A 2 MB build stops if one is selected.
+Status (2026-11-20): it boots, and the attract mode runs (demo fight, How to Play) on the software and OpenGL renderers. Vulkan does not support the 573's 2 MB VRAM yet, and a 2 MB build stops if it is selected.
 
 ## What you supply (never committed)
 
@@ -44,8 +44,10 @@ cmake --build build/port --target fm-runtime
 ## Run
 
 ```bash
-./build/port/FightingManiaVR.exe --bios psxrecomp/bios/700b01.22g --game game/game.toml --renderer software
+./build/port/FightingManiaVR.exe --bios psxrecomp/bios/700b01.22g --game game/game.toml --renderer opengl --no-launcher
 ```
+
+Use `--renderer software` if OpenGL gives trouble.
 
 Add `--headless` to run without a window. Release builds open the TCP debug server on port 4370 only with `PSX_DEBUG_SERVER=1`. The environment variable `FM573_DIP` (hex) sets the DIP switches; the default `08` is switch 4 ON, which boots from flash.
 
