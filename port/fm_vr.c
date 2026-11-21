@@ -133,6 +133,7 @@ static const float k_row_h[3] = { 1.513f, 1.265f, 1.017f };   /* pad row heights
 #define GRAB_OFF       0.40f
 #define LIGHT_MAX      3.0f   /* room light level with the slider at the top */
 #define LAMP_MAX       2.0f   /* pad lamp brightness with its slider at the top */
+#define BLACKLIGHT_MAX 2.0f   /* blacklight strength with its slider at the top (1 = normal, the middle) */
 #define PAD_FACE       0.068f /* the pad's face above its back plate, where a glove meets it */
 #define PAD_RED        0.80f, 0.10f, 0.08f   /* the pads are red on the real machine */
 #define PUSH_NONE      1000.0f /* pad limit meaning "nothing in the way" (game units) */
@@ -142,6 +143,17 @@ static const float k_row_h[3] = { 1.513f, 1.265f, 1.017f };   /* pad row heights
 #define FIT_MOVE_MAX   0.12f  /* ... and metres of slide or lift */
 #define FIT_PITCH_RATE 40.0f  /* degrees per second with a stick fully over */
 #define FIT_MOVE_RATE  0.06f  /* metres per second */
+/* Highlights from the lamps (shader u_spec: strength, sharpness). */
+#define SPEC_PAINT     0.20f, 24.0f   /* the cabinet: semi-gloss paint, vinyl roll, metal */
+#define SPEC_PAD       0.55f, 48.0f   /* the pads: glossy moulded plastic */
+#define SPEC_GLOVE     0.22f, 14.0f   /* the gloves: leather (soft, broad sheen) */
+#define SPEC_CORD      0.35f, 30.0f   /* the glove cords: rubber */
+/* Glove cords: a rope of CORD_N points, from the glove holder on the panel,
+ * over the roll, hanging in front of the cabinet to the glove's cuff. */
+#define CORD_N         28
+#define CORD_R         0.0065f /* radius */
+#define CORD_LEN       1.60f  /* default length, metres (FM573_VR_CORD_LEN) */
+#define CORD_CUFF      0.110f /* palm to where the cord leaves the glove, along the glove's +z */
 
 /* ------------------------------------------------------------- GL loading */
 #define GLF(type, name) static type p_##name;
@@ -212,7 +224,14 @@ static int gl_load(void) {
  * colours scaled by u_glow (the blacklight).
  * 6: printed artwork (u_tex, RGBA): lit by the lamps like mode 0, plus u_glow
  * of its own colour (light that reaches it from nowhere in particular);
- * where alpha is under 0.5 (outside a card's rounded corners) nothing is drawn. */
+ * where alpha is under 0.5 (outside a card's rounded corners) nothing is drawn.
+ * Mode 0 also takes a highlight from each lamp (Blinn-Phong, u_spec = strength,
+ * sharpness; strength 0 = none), set per thing drawn: paint, plastic, leather.
+ * A face seen from its back is lit as if it faced the eye (nothing culls).
+ * Den (FM573_VR_ROOM, default): 7 the CRT's picture, an original little
+ * pixel scene with scanlines (unlit, u_time in seconds); 8 a wooden plank
+ * floor and 9 panelled walls with wallpaper above, made here from v_uv in
+ * metres, lit by the lamps, highlights scaled by u_spec. */
 #define MAX_LIGHTS 32
 static const char *k_vs =
     "#version 330 core\n"
@@ -227,7 +246,7 @@ static const char *k_fs =
     "in vec3 v_nrm; in vec2 v_uv; in vec3 v_col; in vec3 v_wpos; out vec4 o;\n"
     "uniform vec4 u_color; uniform int u_mode; uniform int u_linear; uniform sampler2D u_tex;\n"
     "uniform int u_nl; uniform vec4 u_lpos[32]; uniform vec3 u_lcol[32]; uniform vec4 u_ldir[32];\n"
-    "uniform vec2 u_dots; uniform vec3 u_eye; uniform vec4 u_front; uniform float u_glow;\n"
+    "uniform vec2 u_dots; uniform vec3 u_eye; uniform vec4 u_front; uniform float u_glow; uniform vec2 u_spec; uniform float u_time;\n"
     /* Room patterns (modes 4, 5): neon shapes scattered one per cell of a
      * grid, each cell's shape, colour, size, place and turn from a hash of
      * the cell; nearby cells are looked at too so shapes cross cell edges.
@@ -265,6 +284,23 @@ static const char *k_fs =
     "  if (u_mode == 1) c = texture(u_tex, v_uv).rgb * u_color.rgb;\n"
     "  else if (u_mode == 2) { c = base;\n"
     "    if (u_front.w > 0.5 && dot(u_eye - v_wpos, u_front.xyz) < 0.0) c = vec3(0.01); }\n"
+    "  else if (u_mode == 7) {\n"                                                                   /* the den's CRT */
+    "    vec2 p = floor(v_uv * vec2(160.0, 120.0)) / vec2(160.0, 120.0); float t = u_time;\n"
+    "    vec3 sky = mix(vec3(0.20, 0.42, 0.90), vec3(0.55, 0.78, 1.0), p.y);\n"
+    "    for (int i = 0; i < 3; i++) { float cx = fract(0.17 + float(i) * 0.37 + t * 0.012 * (1.0 + float(i) * 0.3)) * 1.4 - 0.2;\n"
+    "      vec2 d = (p - vec2(cx, 0.78 - float(i) * 0.09)) * vec2(1.0, 2.6);\n"
+    "      if (length(d) < 0.06 || length(d - vec2(0.05, 0.02)) < 0.05) sky = vec3(0.97); }\n"
+    "    float hill = 0.30 + 0.06 * sin(p.x * 7.0 + 1.3) + 0.03 * sin(p.x * 17.0);\n"
+    "    if (p.y < hill) sky = vec3(0.18, 0.55, 0.22) * (0.85 + 0.15 * step(0.5, fract(p.x * 12.0)));\n"
+    "    if (p.y < 0.17) sky = vec3(0.55, 0.32, 0.15) * (0.9 + 0.1 * step(0.5, fract(p.x * 20.0 + step(0.5, fract(p.y * 25.0)) * 0.5)));\n"
+    "    if (p.y < 0.19 && p.y >= 0.17) sky = vec3(0.25, 0.70, 0.25);\n"
+    "    vec2 hb = vec2(0.30 + 0.20 * sin(t * 0.6), 0.19 + abs(sin(t * 2.4)) * 0.14);\n"
+    "    if (abs(p.x - hb.x) < 0.025 && p.y > hb.y && p.y < hb.y + 0.065) sky = vec3(0.90, 0.15, 0.15);\n"
+    "    if (abs(p.x - 0.70) < 0.08 && abs(p.y - 0.46) < 0.018) sky = vec3(0.85, 0.55, 0.20);\n"
+    "    vec2 q = v_uv - 0.5; float vig = smoothstep(0.78, 0.30, length(q * vec2(1.0, 1.25)));\n"
+    "    float scan = 0.78 + 0.22 * sin(v_uv.y * 3.14159 * 240.0);\n"
+    "    float roll = 1.0 + 0.06 * smoothstep(0.06, 0.0, abs(fract(v_uv.y - t * 0.05) - 0.5));\n"
+    "    c = sky * scan * vig * roll * u_color.rgb * (0.97 + 0.03 * sin(t * 50.0)); }\n"
     "  else if (u_mode == 3) { vec2 cell = floor(v_uv * u_dots), g = fract(v_uv * u_dots) - 0.5;\n"
     "    vec2 on = texture(u_tex, (cell + 0.5) / u_dots).rg;\n"
     "    vec3 led = dot_colour(on);\n"
@@ -277,14 +313,18 @@ static const char *k_fs =
     "      vec2 n = texture(u_tex, (nc + 0.5) / u_dots).rg;\n"
     "      vec2 d = g - vec2(dx, dy);\n"
     "      c += dot_colour(n) * max(n.r, n.g) * 0.28 * exp(-4.5 * dot(d, d)); } }\n"
-    "  else { vec3 n = normalize(v_nrm); vec3 l = vec3(0.0);\n"
+    "  else { vec3 n = normalize(v_nrm); vec3 l = vec3(0.0), sp = vec3(0.0); vec3 vd = normalize(u_eye - v_wpos);\n"
+    "    if (dot(n, vd) < 0.0) n = -n;\n"
     "    for (int i = 0; i < u_nl; i++) { vec3 d = u_lpos[i].xyz - v_wpos; float r2 = dot(d, d);\n"
     "      float nl = (dot(n, d) * inversesqrt(r2 + 1e-6) + 0.3) / 1.3;\n"
     "      float reach = u_lpos[i].w;\n"
     "      float side = 1.0;\n"
     "      if (u_ldir[i].w > 0.0) side = clamp(0.5 - dot(d, u_ldir[i].xyz) / u_ldir[i].w, 0.0, 1.0)\n"
     "        * (1.0 - smoothstep(1.35 * reach, 1.75 * reach, sqrt(r2)));\n"
-    "      l += u_lcol[i] * (side * max(nl, 0.0) / (1.0 + r2 / (reach * reach))); }\n"
+    "      float att = side / (1.0 + r2 / (reach * reach));\n"
+    "      l += u_lcol[i] * (att * max(nl, 0.0));\n"
+    "      if (u_spec.x > 0.0 && dot(n, d) > 0.0) { vec3 hv = normalize(d * inversesqrt(r2 + 1e-6) + vd);\n"
+    "        sp += u_lcol[i] * (att * pow(max(dot(n, hv), 0.0), u_spec.y)); } }\n"
     "    if (u_mode == 4) {\n"                                                                   /* carpet */
     "      vec2 p = v_uv; float fib = 0.75 + 0.5 * h1(floor(p * 220.0));\n"
     "      vec3 dye = max(scatter(p, 0.42, 0.85, 0.011), scatter(p + 7.7, 0.19, 0.70, 0.007) * 0.85);\n"
@@ -304,10 +344,28 @@ static const char *k_fs =
     "                       smoothstep(fwidth(p.x) * 1.2, -fwidth(p.x) * 1.2, abs(fract(p.x * 2.0) - 0.5) * 0.5 - 0.0025) * step(2.46, y));\n"
     "      glow += vec3(0.62, 0.30, 1.0) * grid * 0.6;\n"                                    /* a thin violet line and ticks under the ceiling */
     "      c = (wall + glow * 0.35) * l + glow * u_glow * 0.45;\n"
+    "    } else if (u_mode == 8) {\n"                                                            /* den: wooden floor */
+    "      vec2 p = v_uv; float w = 0.14, len = 1.25; float row = floor(p.y / w), off = h1(vec2(row, 3.1)) * len;\n"
+    "      vec2 id = vec2(floor((p.x + off) / len), row);\n"
+    "      float tone = 0.72 + 0.38 * h1(id);\n"
+    "      float grain = 0.86 + 0.14 * sin((p.x + off) * 4.0 + h1(id + 1.7) * 20.0 + sin(fract(p.y / w) * 9.0 + h1(id) * 6.0) * 2.5);\n"
+    "      vec3 wood = vec3(0.44, 0.27, 0.15) * tone * grain * (0.94 + 0.12 * h1(floor(vec2(p.x * 80.0, p.y * 700.0))));\n"
+    "      float d = min(w * 0.5 - abs(fract(p.y / w) - 0.5) * w, len * 0.5 - abs(fract((p.x + off) / len) - 0.5) * len);\n"
+    "      wood *= mix(0.35, 1.0, smoothstep(0.0, 0.0015 + fwidth(p.y), d));\n"
+    "      c = wood * l + sp * u_spec.x;\n"
+    "    } else if (u_mode == 9) {\n"                                                            /* den: walls */
+    "      vec2 p = v_uv; vec3 c0;\n"
+    "      if (p.y < 0.92) { float bx = fract(p.x / 0.12); vec3 wd = vec3(0.30, 0.18, 0.10) * (0.85 + 0.25 * h1(vec2(floor(p.x / 0.12), 9.0)));\n"
+    "        c0 = wd * mix(0.45, 1.0, smoothstep(0.0, 0.03 + fwidth(p.x / 0.12), min(bx, 1.0 - bx))); }\n"
+    "      else if (p.y < 0.98) c0 = vec3(0.36, 0.22, 0.12) * (p.y < 0.935 ? 0.7 : 1.0);\n"
+    "      else { float st = smoothstep(0.40, 0.60, abs(fract(p.x * 5.0) - 0.5) * 2.0);\n"
+    "        c0 = mix(vec3(0.16, 0.23, 0.19), vec3(0.20, 0.28, 0.23), st);\n"
+    "        vec2 m = abs(fract(vec2(p.x * 5.0 + 0.5, p.y * 3.0)) - 0.5); if (m.x + m.y < 0.06) c0 *= 1.35; }\n"
+    "      c = c0 * l + sp * u_spec.x;\n"
     "    } else if (u_mode == 6) { vec4 t = texture(u_tex, v_uv);\n"                          /* printed art */
     "      if (t.a < 0.5) discard;\n"
     "      c = t.rgb * u_color.rgb * (l + vec3(u_glow));\n"
-    "    } else c = base * l; }\n"
+    "    } else c = base * l + sp * u_spec.x; }\n"
     "  if (u_linear != 0) c = pow(max(c, vec3(0.0)), vec3(2.2));\n"
     "  o = vec4(c, u_color.a); }\n";
 
@@ -352,7 +410,7 @@ static const float k_cube[] = {
 
 static int s_ready = -1;            /* -1 not tried, 0 failed, 1 ready */
 static GLuint s_prog;
-static GLint u_mvp, u_model, u_color, u_mode, u_linear, u_tex, u_nl, u_lpos, u_lcol, u_ldir, u_dots, u_eye, u_front, u_glow;
+static GLint u_mvp, u_model, u_color, u_mode, u_linear, u_tex, u_nl, u_lpos, u_lcol, u_ldir, u_dots, u_eye, u_front, u_glow, u_spec, u_time;
 static sys573 *s_board;
 static volatile uint32_t s_vr_pads;     /* pads a fist is on, bit = pad */
 static volatile uint32_t s_vr_touch;    /* cabinet buttons a glove is on (SYS573_BTN_*) */
@@ -373,8 +431,12 @@ static GLuint s_dot_tex;    /* the marquee's dots: SYS573_DOT_COLS x SYS573_DOT_
  * them to data573; never committed). 0 = not there: plain colours as before. */
 static GLuint s_art_topper, s_art_card;
 static fm_mesh s_topper;
+static fm_mesh s_den, s_den_glow, s_den_screen;
+static int s_room_style = 1;         /* FM573_VR_ROOM: 0 arcade, 1 den (default) */
+static float s_time;                 /* seconds, for the CRT's picture */
 static float s_topper_gain = 1.0f;   /* FM573_VR_TOPPER: 0 no topper, 1 normal, up to 2 brighter */
 static float s_card_on = 1.0f;       /* FM573_VR_CARD: 0 hides the instruction card */
+static float s_cord_on = 0.0f, s_cord_len = CORD_LEN;   /* FM573_VR_CORDS (off by default until the options menu), FM573_VR_CORD_LEN */
 static float s_topper_col[2][3];     /* average colour of the left and right halves of the topper art */
 static int s_dot_flags;     /* FM573_VR_DOT: 1 mirror left-right, 2 upside down, 4 swap red and green */
 static float s_mq_gain = 1.0f;   /* FM573_VR_MARQUEE_LIGHT */
@@ -561,6 +623,7 @@ static void settings_load(void) {
         if (!strcmp(key, "floor") && v > -1.5f && v < 1.5f) s_floor_adjust = v;
         if (!strcmp(key, "light") && v >= 0.0f && v <= LIGHT_MAX) s_light = v;
         if (!strcmp(key, "lamp") && v >= 0.0f && v <= LAMP_MAX) s_lamp = v;
+        if (!strcmp(key, "blacklight") && v >= 0.0f && v <= BLACKLIGHT_MAX) s_blacklight = v;
         if (!strcmp(key, "glove_pitch") && fabsf(v) <= FIT_PITCH_MAX) s_glove_pitch = v * 0.0174533f;
         if (!strcmp(key, "glove_fwd") && fabsf(v) <= FIT_MOVE_MAX) s_glove_fwd = v;
         if (!strcmp(key, "glove_up") && fabsf(v) <= FIT_MOVE_MAX) s_glove_up = v;
@@ -573,8 +636,8 @@ static void settings_save(void) {
     settings_path(path, sizeof path);
     FILE *f = fopen(path, "w");
     if (!f) return;
-    fprintf(f, "floor %.4f\nlight %.4f\nlamp %.4f\nglove_pitch %.2f\nglove_fwd %.4f\nglove_up %.4f\n",
-            (double)s_floor_adjust, (double)s_light, (double)s_lamp,
+    fprintf(f, "floor %.4f\nlight %.4f\nlamp %.4f\nblacklight %.4f\nglove_pitch %.2f\nglove_fwd %.4f\nglove_up %.4f\n",
+            (double)s_floor_adjust, (double)s_light, (double)s_lamp, (double)s_blacklight,
             (double)(s_glove_pitch / 0.0174533f), (double)s_glove_fwd, (double)s_glove_up);
     fclose(f);
 }
@@ -607,6 +670,8 @@ static int gl_setup(void) {
     u_eye = p_glGetUniformLocation(s_prog, "u_eye");
     u_front = p_glGetUniformLocation(s_prog, "u_front");
     u_glow = p_glGetUniformLocation(s_prog, "u_glow");
+    u_spec = p_glGetUniformLocation(s_prog, "u_spec");
+    u_time = p_glGetUniformLocation(s_prog, "u_time");
     u_dots = p_glGetUniformLocation(s_prog, "u_dots");
     mesh_upload_from(&s_cube, k_cube, sizeof k_cube / (8 * sizeof(float)), 8, 0);
     mesh_prism(&s_cyl, 24);
@@ -632,6 +697,8 @@ static int gl_setup(void) {
     fm_vbuf_free(&b);
     s_topper_gain = env_float("FM573_VR_TOPPER", 1.0f, 0.0f, 2.0f);
     s_card_on = env_float("FM573_VR_CARD", 1.0f, 0.0f, 1.0f);
+    s_cord_on = env_float("FM573_VR_CORDS", 0.0f, 0.0f, 1.0f);
+    s_cord_len = env_float("FM573_VR_CORD_LEN", CORD_LEN, 0.8f, 3.0f);
     if (s_topper_gain > 0.0f) s_art_topper = tex_load("vr_art_topper.fmt", s_topper_col);
     if (s_card_on > 0.0f) s_art_card = tex_load("vr_art_card.fmt", NULL);
     if (s_art_topper) {
@@ -640,10 +707,21 @@ static int gl_setup(void) {
         if (b.count) mesh_upload(&s_topper, b.v, b.count);
         fm_vbuf_free(&b);
     }
+    { const char *r = getenv("FM573_VR_ROOM"); s_room_style = (r && (*r == 'a' || *r == 'A' || *r == '0')) ? 0 : 1; }
     fm_vbuf_init(&b);
-    fm_model_room(&b);
+    if (s_room_style == 1) fm_model_room_den(&b); else fm_model_room(&b);
     if (b.count) mesh_upload(&s_room, b.v, b.count);
     fm_vbuf_free(&b);
+    if (s_room_style == 1) {
+        void (*const build[3])(fm_vbuf *) = { fm_model_den, fm_model_den_glow, fm_model_den_screen };
+        fm_mesh *const dst[3] = { &s_den, &s_den_glow, &s_den_screen };
+        for (int i = 0; i < 3; i++) {
+            fm_vbuf_init(&b);
+            build[i](&b);
+            if (b.count) mesh_upload(dst[i], b.v, b.count);
+            fm_vbuf_free(&b);
+        }
+    }
     fm_vbuf_init(&b);
     fm_model_room_floor(&b);
     if (b.count) mesh_upload(&s_room_floor, b.v, b.count);
@@ -663,7 +741,7 @@ static int gl_setup(void) {
     s_flex = env_float("FM573_VR_PAD_FLEX", 1.0f, 0.0f, 4.0f);
     s_dot_flags = (int)env_float("FM573_VR_DOT", 0.0f, 0.0f, 7.0f);
     s_mq_gain = env_float("FM573_VR_MARQUEE_LIGHT", 1.0f, 0.0f, 4.0f);
-    s_blacklight = env_float("FM573_VR_BLACKLIGHT", 1.0f, 0.0f, 2.0f);
+    s_blacklight = env_float("FM573_VR_BLACKLIGHT", s_blacklight, 0.0f, BLACKLIGHT_MAX);
     {
         static const uint8_t blank[SYS573_DOT_ROWS * SYS573_DOT_COLS * 4];
         glGenTextures(1, &s_dot_tex);
@@ -796,11 +874,39 @@ static const room_lamp k_room_lamps[8] = {
     {  1.25f, 1.35f, ROOM_FRONT - WALL_OFF, 2.40f, 0.66f, 0.72f, 0.95f, 0 },
 };
 
+/* The den's lamps: warm. The floor lamp in the back left corner, then the
+ * recessed pot lights (k_den_pots), each shining down only (lights_update).
+ * The TV's own light is added in lights_update. */
+#define DEN_POT_COL 0.72f, 0.62f, 0.47f
+#define DEN_POT_REACH 1.80f
+
 /* Blacklight: violet tubes along the top of every wall. Their light is what
  * makes the carpet and wall paint glow (u_glow), on whatever the room-light
  * slider says; FM573_VR_BLACKLIGHT sets how strongly (0 off .. 2). */
 
 static void draw_room(void) {
+    if (s_room_style == 1) {   /* the den */
+        /* Lamps you can see (the shade, the pot lights' lenses) go with the
+         * room-light slider, down to dark. */
+        float k = s_light > 1.3f ? 1.3f : s_light;
+        p_glUniform2f(u_spec, 0.0f, 1.0f);
+        draw_mesh(&s_room, s_cab, 1, 1, 1, 0);
+        p_glUniform1f(u_glow, s_blacklight);           /* the arcade carpet, wall to wall, glowing under the blacklight */
+        draw_mesh(&s_room_floor, s_cab, 1, 1, 1, 4);
+        p_glUniform2f(u_spec, 0.06f, 12.0f);
+        draw_mesh(&s_room_walls, s_cab, 1, 1, 1, 9);
+        if (s_blacklight > 0.0f) {                     /* one blacklight tube along the top of the back wall */
+            float t = 0.35f + 0.35f * (s_blacklight > 1.0f ? 1.0f : s_blacklight);
+            draw_box_in(s_cab, 0, ROOM_H - 0.09f, -ROOM_BACK + 0.05f, 2.0f * ROOM_HALF_W - 1.2f, 0.030f, 0.030f,
+                        0.40f * t, 0.12f * t, 1.0f * t, 2);
+        }
+        p_glUniform2f(u_spec, 0.12f, 20.0f);
+        draw_mesh(&s_den, s_cab, 1, 1, 1, 0);
+        draw_mesh(&s_den_glow, s_cab, k, k, k, 2);
+        p_glUniform1f(u_time, s_time);
+        draw_mesh(&s_den_screen, s_cab, 0.85f, 0.85f, 0.85f, 7);
+        return;
+    }
     draw_mesh(&s_room, s_cab, 1, 1, 1, 0);
     p_glUniform1f(u_glow, s_blacklight);
     draw_mesh(&s_room_floor, s_cab, 1, 1, 1, 4);
@@ -971,9 +1077,26 @@ static void marquee_lights(void) {
 /* All the lamps for this frame, in XR space, handed to the shader. */
 static void lights_update(uint8_t lamps) {
     s_nlights = 0;
-    for (int i = 0; i < 8; i++) {
-        const room_lamp *l = &k_room_lamps[i];
-        light_add(&s_cab, l->x, l->y, l->z, l->reach, l->r * s_light, l->g * s_light, l->b * s_light);
+    if (s_room_style == 0)
+        for (int i = 0; i < 8; i++) {
+            const room_lamp *l = &k_room_lamps[i];
+            light_add(&s_cab, l->x, l->y, l->z, l->reach, l->r * s_light, l->g * s_light, l->b * s_light);
+        }
+    if (s_room_style == 1) {
+        light_add(&s_cab, DEN_LAMP_X, DEN_LAMP_Y, DEN_LAMP_Z, 1.60f, 1.00f * s_light, 0.68f * s_light, 0.38f * s_light);
+        static const float pot[3] = { DEN_POT_COL };
+        for (int i = 0; i < DEN_POTS; i++) {
+            light_add(&s_cab, k_den_pots[i][0], ROOM_H - 0.04f, k_den_pots[i][1], DEN_POT_REACH,
+                      pot[0] * s_light, pot[1] * s_light, pot[2] * s_light);
+            float *d = &s_ldir[(s_nlights - 1) * 4];      /* shining down: the cabinet frame's -y */
+            d[0] = -s_cab.m[4]; d[1] = -s_cab.m[5]; d[2] = -s_cab.m[6]; d[3] = 0.10f;
+        }
+        /* The CRT's glow on the beanbag and the rug: bluish, a slight
+         * flicker, shining out of the screen only. */
+        float f = 0.92f + 0.05f * sinf(s_time * 7.3f) + 0.03f * sinf(s_time * 23.0f);
+        light_add(&s_cab, DEN_TV_FRONT_X - 0.20f, DEN_TV_Y, DEN_TV_Z, 0.90f, 0.22f * f, 0.32f * f, 0.55f * f);
+        float *d = &s_ldir[(s_nlights - 1) * 4];
+        d[0] = -s_cab.m[0]; d[1] = -s_cab.m[1]; d[2] = -s_cab.m[2]; d[3] = 0.06f;   /* the cabinet frame's -x */
     }
     /* The monitor's glow on the recess, the pads and the control panel. */
     light_add(&s_deck, 0, MONITOR_Y, -GLASS_BACK + 0.10f, 0.30f, 0.42f, 0.48f, 0.60f);
@@ -1194,26 +1317,27 @@ static void pads_touch_update(const mat4 glove[2], const int glove_ok[2], float 
  * the square of the knob's travel, so the low end is fine-grained; the lamp
  * brightness goes straight with it. Once per frame (eye 0), after the cabinet
  * frame is built. */
-static int s_slider_hand[2] = { -1, -1 };   /* the hand on each knob, or -1 */
-static float s_slider_tick[2];
+static int s_slider_hand[3] = { -1, -1, -1 };   /* the hand on each knob, or -1: room light, pad lamps, blacklight */
+static float s_slider_tick[3];
 
 static float slider_pos(int i) {            /* 0 bottom .. 1 top */
-    return i == 0 ? sqrtf(s_light / LIGHT_MAX) : s_lamp / LAMP_MAX;
+    return i == 0 ? sqrtf(s_light / LIGHT_MAX) : i == 1 ? s_lamp / LAMP_MAX : s_blacklight / BLACKLIGHT_MAX;
 }
+static float slider_x(int i) { return i == 0 ? SLIDER_X : i == 1 ? -SLIDER_X : -SLIDER_X3; }
 
 static void sliders_update(const mat4 glove[2], const int glove_ok[2]) {
-    for (int i = 0; i < 2; i++) {
-        float x = i == 0 ? SLIDER_X : -SLIDER_X;
+    for (int i = 0; i < 3; i++) {
+        float x = slider_x(i);
         float knob_y = SLIDER_Y0 + (SLIDER_Y1 - SLIDER_Y0) * slider_pos(i);
         for (int hnd = 0; hnd < 2; hnd++) {
             if (s_slider_hand[i] >= 0 && s_slider_hand[i] != hnd) continue;
-            if (s_slider_hand[i] < 0 && s_slider_hand[1 - i] == hnd) continue;   /* busy with the other knob */
+            if (s_slider_hand[i] < 0 && (s_slider_hand[(i + 1) % 3] == hnd || s_slider_hand[(i + 2) % 3] == hnd)) continue;   /* busy with another knob */
             float ball[3], c[3] = { 0, 0, 0 };
             int near_plate = 0;
             if (glove_ok[hnd]) {
                 m_point(&glove[hnd], 0, 0, GLOVE_BALL_Z, ball);
                 m_point_into(&s_cab, ball, c);
-                float reach = s_slider_hand[i] == hnd ? 0.11f : 0.08f;     /* a held knob is not dropped easily */
+                float reach = s_slider_hand[i] == hnd ? 0.11f : 0.058f;    /* a held knob is not dropped easily; the two left tracks are 0.12 m apart */
                 near_plate = fabsf(c[0] - x) < reach && c[2] > -SLIDER_DEPTH - 0.03f &&
                              c[2] < -SLIDER_DEPTH + GLOVE_BALL_R + 0.05f &&
                              c[1] > SLIDER_Y0 - 0.10f && c[1] < SLIDER_Y1 + 0.10f;
@@ -1232,7 +1356,8 @@ static void sliders_update(const mat4 glove[2], const int glove_ok[2]) {
                 float t = (c[1] - SLIDER_Y0) / (SLIDER_Y1 - SLIDER_Y0);
                 t = t < 0 ? 0.0f : t > 1 ? 1.0f : t;
                 if (i == 0) s_light = LIGHT_MAX * t * t;
-                else s_lamp = LAMP_MAX * t;
+                else if (i == 1) s_lamp = LAMP_MAX * t;
+                else s_blacklight = BLACKLIGHT_MAX * t;
                 if (fabsf(t - s_slider_tick[i]) >= 0.05f) {    /* a light tick every twentieth of the travel */
                     s_slider_tick[i] = t;
                     buzz((uint32_t)hnd, 0.25f, 15u);
@@ -1367,6 +1492,130 @@ static void glove_fit_update(const PSXModOpenXRInput *in, float dt) {
     s_fit_prev_buttons[0] = b0; s_fit_prev_buttons[1] = b1;
 }
 
+/* ----------------------------------------------------------------- cords */
+/* The real gloves are tethered to the cabinet. Each cord is a rope of
+ * CORD_N points (Verlet: each point keeps its velocity, gravity pulls it,
+ * then neighbours are pulled back to their spacing a few times over), worked
+ * in the cabinet frame. Its first point is fixed at the glove holder, its
+ * last at the glove's cuff; it lies on the panel top, drapes over the roll,
+ * hangs in front of the lower body and can lie on the floor. Nothing else
+ * stops it (the bars, the other cord, the player). Off by default (an
+ * option for the menu to come): FM573_VR_CORDS=1 shows them;
+ * FM573_VR_CORD_LEN sets the length. */
+static float s_cord[2][CORD_N][3], s_cord_prev[2][CORD_N][3];
+static int s_cord_init[2];
+
+static mat4 m_inv_rigid(mat4 a) {   /* inverse of a rotation + translation */
+    mat4 r = m_identity();
+    for (int i = 0; i < 3; i++)
+        for (int j = 0; j < 3; j++) r.m[j * 4 + i] = a.m[i * 4 + j];
+    for (int i = 0; i < 3; i++) r.m[12 + i] = -(r.m[i] * a.m[12] + r.m[4 + i] * a.m[13] + r.m[8 + i] * a.m[14]);
+    return r;
+}
+
+static void cord_anchor(int hnd, float p[3]) {
+    p[0] = (hnd ? 1.0f : -1.0f) * 0.215f; p[1] = BUTTON_Y + 0.012f; p[2] = -0.120f;   /* front of the glove holder */
+}
+
+/* Keep a point out of the cabinet: the panel top, the roll, the lower front,
+ * the floor. Cabinet frame. */
+static void cord_collide(float *q) {
+    const float r = CORD_R;
+    if (q[1] < r) q[1] = r;
+    float ax = fabsf(q[0]);
+    if (ax < 0.300f && q[2] < -(ROLL_DEPTH + 0.010f) && q[2] > -COLUMN_DEPTH && q[1] < BUTTON_Y + r && q[1] > BUTTON_Y - 0.06f)
+        q[1] = BUTTON_Y + r;                                         /* panel top */
+    if (ax < ROLL_HALF + 0.016f) {                                    /* the roll */
+        float dy = q[1] - ROLL_Y, dz = q[2] + ROLL_DEPTH, d = sqrtf(dy * dy + dz * dz), rr = ROLL_R + 0.003f + r;
+        if (d < rr && d > 1e-5f) { q[1] = ROLL_Y + dy * rr / d; q[2] = -ROLL_DEPTH + dz * rr / d; }
+    }
+    if (ax < CAB_W * 0.5f && q[1] < ROLLZONE_Y0 && q[2] < -(LOWER_DEPTH - r) && q[2] > -(LOWER_DEPTH + 0.10f))
+        q[2] = -(LOWER_DEPTH - r);                                   /* lower front */
+}
+
+static void cord_step(int hnd, const float end[3], float dt, int iters) {
+    float (*p)[3] = s_cord[hnd], (*o)[3] = s_cord_prev[hnd];
+    float a[3];
+    cord_anchor(hnd, a);
+    const float seg = s_cord_len / (float)(CORD_N - 1), damp = 0.985f, g = -9.81f * dt * dt;
+    for (int i = 1; i < CORD_N - 1; i++)
+        for (int k = 0; k < 3; k++) {
+            float v = (p[i][k] - o[i][k]) * damp;
+            o[i][k] = p[i][k];
+            p[i][k] += v + (k == 1 ? g : 0.0f);
+        }
+    for (int it = 0; it < iters; it++) {
+        memcpy(p[0], a, sizeof a);
+        memcpy(p[CORD_N - 1], end, 3 * sizeof(float));
+        for (int i = 0; i < CORD_N - 1; i++) {
+            float d[3] = { p[i + 1][0] - p[i][0], p[i + 1][1] - p[i][1], p[i + 1][2] - p[i][2] };
+            float len = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+            if (len < 1e-6f) continue;
+            float f = (len - seg) / len;
+            /* The two ends are pinned: the point next to one takes the whole correction. */
+            float wa = i == 0 ? 0.0f : 0.5f, wb = i + 1 == CORD_N - 1 ? 0.0f : 0.5f;
+            if (i == 0) wb = 1.0f;
+            if (i + 1 == CORD_N - 1) wa = 1.0f;
+            for (int k = 0; k < 3; k++) { p[i][k] += d[k] * f * wa; p[i + 1][k] -= d[k] * f * wb; }
+        }
+        for (int i = 1; i < CORD_N - 1; i++) cord_collide(p[i]);
+    }
+    memcpy(p[0], a, sizeof a);
+    memcpy(p[CORD_N - 1], end, 3 * sizeof(float));
+}
+
+/* Once a frame (eye 0): move each cord's glove end to the glove's cuff and
+ * step the rope. A glove that is not tracked leaves its cord where it was. */
+static void cords_update(const mat4 glove[2], const int glove_ok[2], float dt) {
+    if (s_cord_on <= 0.0f) return;
+    mat4 inv = m_inv_rigid(s_cab);
+    for (int h = 0; h < 2; h++) {
+        if (!glove_ok[h]) continue;
+        float w[3], end[3];
+        m_point(&glove[h], 0, 0, CORD_CUFF, w);
+        m_point(&inv, w[0], w[1], w[2], end);
+        if (!s_cord_init[h]) {
+            /* Start straight from the holder to the glove, then let it settle. */
+            float a[3];
+            cord_anchor(h, a);
+            for (int i = 0; i < CORD_N; i++)
+                for (int k = 0; k < 3; k++) s_cord[h][i][k] = s_cord_prev[h][i][k] = a[k] + (end[k] - a[k]) * (float)i / (float)(CORD_N - 1);
+            for (int n = 0; n < 240; n++) cord_step(h, end, 1.0f / 90.0f, 12);
+            s_cord_init[h] = 1;
+        }
+        /* Two substeps a frame keep fast punches from stretching it. */
+        cord_step(h, end, dt * 0.5f, 12);
+        cord_step(h, end, dt * 0.5f, 12);
+    }
+}
+
+static void cords_draw(const int glove_ok[2]) {
+    (void)glove_ok;
+    if (s_cord_on <= 0.0f) return;
+    for (int h = 0; h < 2; h++) {
+        if (!s_cord_init[h]) continue;
+        for (int i = 0; i < CORD_N - 1; i++) {
+            const float *a = s_cord[h][i], *b = s_cord[h][i + 1];
+            float z[3] = { b[0] - a[0], b[1] - a[1], b[2] - a[2] };
+            float len = sqrtf(z[0] * z[0] + z[1] * z[1] + z[2] * z[2]);
+            if (len < 1e-5f) continue;
+            for (int k = 0; k < 3; k++) z[k] /= len;
+            float t[3] = { fabsf(z[1]) < 0.9f ? 0.0f : 1.0f, fabsf(z[1]) < 0.9f ? 1.0f : 0.0f, 0.0f };
+            float x[3] = { t[1] * z[2] - t[2] * z[1], t[2] * z[0] - t[0] * z[2], t[0] * z[1] - t[1] * z[0] };
+            float xl = sqrtf(x[0] * x[0] + x[1] * x[1] + x[2] * x[2]);
+            for (int k = 0; k < 3; k++) x[k] /= xl;
+            float y[3] = { z[1] * x[2] - z[2] * x[1], z[2] * x[0] - z[0] * x[2], z[0] * x[1] - z[1] * x[0] };
+            float ext = CORD_R;   /* overlap the joints so a bend shows no gap */
+            mat4 m = m_identity();
+            for (int k = 0; k < 3; k++) {
+                m.m[k] = x[k] * CORD_R; m.m[4 + k] = y[k] * CORD_R; m.m[8 + k] = z[k] * (len + 2.0f * ext);
+                m.m[12 + k] = a[k] - z[k] * ext;
+            }
+            draw_mesh(&s_cyl, m_mul(s_cab, m), 0.035f, 0.035f, 0.038f, 0);
+        }
+    }
+}
+
 /* The cabinet's lit and moving parts; the rest is the s_cabinet mesh. */
 static void draw_cabinet_live(const PSXModOpenXRSceneEye *e, uint8_t lamps) {
     /* The picture. */
@@ -1430,15 +1679,18 @@ static void draw_cabinet_live(const PSXModOpenXRSceneEye *e, uint8_t lamps) {
     }
     /* Sliders: each knob, and a bright and a dim marker at the ends of its
      * track (white for the room lights on the right, red for the pad lamps
-     * on the left). They glow a little so they can be found in a dark room. */
-    for (int i = 0; i < 2; i++) {
-        float x = i == 0 ? SLIDER_X : -SLIDER_X, t = slider_pos(i), z = -(SLIDER_DEPTH - 0.013f);
+     * on the left, violet for the blacklight beside it). They glow a little
+     * so they can be found in a dark room. */
+    for (int i = 0; i < 3; i++) {
+        static const float knob[3][3] = { { 0.95f, 0.85f, 0.55f }, { 0.95f, 0.22f, 0.14f }, { 0.62f, 0.30f, 1.00f } };
+        static const float mark[3][3] = { { 0.85f, 0.85f, 0.75f }, { 0.85f, 0.09f, 0.05f }, { 0.55f, 0.25f, 0.95f } };
+        float x = slider_x(i), t = slider_pos(i), z = -(SLIDER_DEPTH - 0.013f);
         float k = s_slider_hand[i] >= 0 ? 1.0f : 0.55f;
-        float g = i == 0 ? 0.85f : 0.22f, b = i == 0 ? 0.55f : 0.14f;      /* knob: warm white, or red */
-        draw_box_in(s_cab, x, SLIDER_Y0 + (SLIDER_Y1 - SLIDER_Y0) * t, z, 0.058f, 0.026f, 0.026f, 0.95f * k, g * k, b * k, 2);
-        float mg = i == 0 ? 1.0f : 0.10f, mb = i == 0 ? 0.88f : 0.06f;     /* markers */
-        draw_box_in(s_cab, x, SLIDER_Y1 + 0.045f, -(SLIDER_DEPTH - 0.001f), 0.030f, 0.030f, 0.002f, 0.85f, 0.85f * mg, 0.85f * mb, 2);
-        draw_box_in(s_cab, x, SLIDER_Y0 - 0.045f, -(SLIDER_DEPTH - 0.001f), 0.014f, 0.014f, 0.002f, 0.22f, 0.22f * mg, 0.22f * mb, 2);
+        draw_box_in(s_cab, x, SLIDER_Y0 + (SLIDER_Y1 - SLIDER_Y0) * t, z, 0.058f, 0.026f, 0.026f,
+                    knob[i][0] * k, knob[i][1] * k, knob[i][2] * k, 2);
+        draw_box_in(s_cab, x, SLIDER_Y1 + 0.045f, -(SLIDER_DEPTH - 0.001f), 0.030f, 0.030f, 0.002f, mark[i][0], mark[i][1], mark[i][2], 2);
+        draw_box_in(s_cab, x, SLIDER_Y0 - 0.045f, -(SLIDER_DEPTH - 0.001f), 0.014f, 0.014f, 0.002f,
+                    mark[i][0] * 0.26f, mark[i][1] * 0.26f, mark[i][2] * 0.26f, 2);
     }
     /* Coin entry: the little lamp behind the slot. */
     draw_box_in(s_cab, -0.002f, 0.581f, -(LOWER_DEPTH + 0.006f - 0.0165f), 0.030f, 0.022f, 0.001f, 0.55f, 0.05f, 0.03f, 2);
@@ -1533,12 +1785,14 @@ static int scene_draw(const PSXModOpenXRSceneEye *e, void *user) {
             dt = dt < 0.004f ? 0.004f : dt > 0.050f ? 0.050f : dt;
         }
         s_last_time = e->predicted_time;
+        s_time = (float)fmod((double)e->predicted_time * 1e-9, 3600.0);
         glove_fit_update(&e->input, dt);
         sliders_update(glove, s_holding ? none : glove_ok);
         pads_seen_update(dt);
         s_mq_dt = dt;
         marquee_lights_update();
         pads_touch_update(glove, s_holding ? none : glove_ok, dt, lamps);
+        cords_update(glove, glove_ok, dt);
         hits_update(glove, s_holding ? none : glove_ok);
         buttons_update(&e->input, e->frame);
         /* Recentre: the left stick held in for a second (asked of the
@@ -1569,10 +1823,16 @@ static int scene_draw(const PSXModOpenXRSceneEye *e, void *user) {
     p_glUniform4f(u_front, 0, 0, 0, 0);
 
     lights_update(lamps);
+    p_glUniform2f(u_spec, 0.0f, 1.0f);
     draw_room();
+    p_glUniform2f(u_spec, SPEC_PAINT);
     draw_mesh(&s_cabinet, s_cab, 1, 1, 1, 0);
     draw_cabinet_live(e, lamps);
+    p_glUniform2f(u_spec, SPEC_PAD);
     draw_pads(lamps);
+    p_glUniform2f(u_spec, SPEC_CORD);
+    cords_draw(glove_ok);
+    p_glUniform2f(u_spec, SPEC_GLOVE);
 
     for (int hnd = 0; hnd < 2; hnd++) {
         if (!glove_ok[hnd]) continue;

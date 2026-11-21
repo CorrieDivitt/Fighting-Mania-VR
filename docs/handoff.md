@@ -692,6 +692,55 @@ User's choice for the session: improve the quality of the 3D scene and the cabin
 
 **15:45: the topper was far too large (user).** The user's photo of a real cabinet front (`work\cabinet art\cabinetfront.png`) shows the logo sign as a lit panel the full width of the cabinet's head with a red trim each side, and speakers beside it; that cabinet has no dot-matrix display, so there are two versions of the machine. The manual's "2,525 mm with the POP attached" is a different, much bigger POP. User's decision: ours keeps the dot-matrix head with its speakers AND has the sign, at the cabinet's width, on top. Now: `TOPPER_W` = CAB_W (0.87 m), art 0.81 x 0.291 m between two red trims 30 mm wide (`C_TRIM`), dark frame above and below, box from 1.925 m to 2.266 m, same depth and brackets; its two lamps at x = +/-0.22 m, reach 0.35 m, gain 0.22. Also seen in that photo, not changed yet: the roll is orange (ours black), the bar sleeves yellow, the panel under the monitor a yellow warning sticker (the instruction card stays there at the user's choice), "Watch out your head" stickers under the head.
 
+**15:26: topper and card locked in** as game repo `5a03621` (the user pushes). Then, at the user's request, more realism for the room and cabinet.
+
+### 2026-11-21 16:10: realism pass 1 (cords, highlights, photo colours, ceiling)
+
+Built and checked in preview renders (and the self-test, PASS); not yet seen on the headset (uncommitted).
+
+- **Glove cords (fm_vr.c, "cords" section).** Each glove is tethered as on the real machine (manual p.10 drawing and the user's photo show the cords). A rope of 28 points, Verlet integration with gravity, 0.985 damping, 12 constraint passes, two substeps per frame, worked in the cabinet frame. Pinned at the front of the glove holder (x +/-0.215, 12 mm above the panel, depth 0.12) and at the glove's cuff (0.11 m behind the palm along the glove's +z). It collides with the floor, the panel top, the roll (as a cylinder) and the lower front, so it lies on the panel, drapes over the roll and hangs in front of the cabinet; it does not collide with the bars, the pads or the other cord. Settled with 240 steps when a glove first appears. Drawn as overlapping cylinders 6.5 mm in radius. `FM573_VR_CORDS=0` hides them, `FM573_VR_CORD_LEN` (default 1.6 m; the real length is not known).
+- **Highlights.** Shader mode 0 now adds a Blinn-Phong highlight from each lamp, `u_spec` = (strength, sharpness), set per draw: room 0, cabinet 0.20/24 (`SPEC_PAINT`), pads 0.55/48, cords 0.35/30, gloves 0.22/14 (0.40/18 looked like plastic). A face seen from behind is now lit as if it faced the eye.
+- **Colours from the user's photo (cabinetfront.png):** roll orange (`C_ROLL`) with red end caps (`C_ROLLEND`), bar sleeves yellow (the earlier video looked orange), bar tubes black (`C_BAR`). The stud plate on the roll is gone (the manual's drawing has one, the photo's roll is plain; `arc_x` is kept, marked unused).
+- **Ceiling:** 0.61 m tiles (a few a shade darker) in a grid of light-grey T-bars 8 mm below them.
+- Not done yet, ideas for the next pass: "Watch out your head" style warning stickers (plain, no text copied), other machines or furniture in the room, a recessed light panel or two in the ceiling, worn edges/textures on the cabinet.
+
+**16:37 (user): realism pass 1 "good changes"; the shine on the pads and gloves "looked good".** The cords become an option for a menu to come, off by default. New reference photos in `work\cabinet art`: `cabinet45.png` (a cabinet from 45 degrees) and `JPcabinetfront.jpg` (a Japanese Punch Mania cabinet from the front: the dot-matrix version, like ours).
+
+### 2026-11-21 17:00: cabinet from the photos, warning stickers, the den (a cosy games room)
+
+Built and checked in preview renders (self-test PASS, arcade room still renders); not yet seen on the headset (uncommitted).
+
+- **Cords off by default** (`FM573_VR_CORDS=1` shows them). Meant for an options menu later.
+- **Cabinet from the photos (fm_vr_model.c):**
+  - side panels charcoal grey (`C_SIDE`; cabinet45.png)
+  - red T-moulding (`C_EDGE`) along each side panel's whole front outline (`edge_strip`)
+  - two recessed carry handles low on each side (positions guessed)
+  - bar sleeves orange again (the video, the JP photo and the 45 photo all show orange; one photo had yellow), now 1.64 m down to 0.90 m
+  - the roll's plate of five studs is back (JP photo and manual; cabinetfront.png has a plain roll)
+  - speaker boxes black, with square mesh grilles and the driver dimly behind, a red trim each side of each box (JP photo)
+  - plain warning stickers (`sticker()`, shapes only, no text copied): a red "watch your head" label under each speaker box, and a white caution sticker with a yellow band above the monitor
+- **The den (default room; `FM573_VR_ROOM=arcade` brings back the neon arcade with its tiled ceiling).** User's request: cosy, a personal space, a retro game station with a CRT TV and a beanbag. All original shapes; no real console, TV, game or poster copied. Layout constants `DEN_*` in fm_vr_model.h.
+  - Floor: wooden planks 0.14 m wide (shader mode 8).
+  - Walls: wood panelling to 0.92 m, a chair rail, striped green wallpaper above (mode 9). Flat warm ceiling, wooden skirting and cornice (`fm_model_room_den`).
+  - Right wall: a low walnut TV stand with a grey console and game boxes, and a CRT TV with knobs and a rabbit-ear aerial. Its picture (mode 7, `u_time`) is an original little pixel scene with drifting clouds and a bouncing block, scanlines and a rolling band. It throws a flickering bluish one-sided light (lights_update).
+  - In front of the TV: a red beanbag on a rug (the arcade carpet pattern, mode 4) with a controller and its cord.
+  - Left wall: a bookshelf full of game boxes (random colours, repeatable) with a small trophy.
+  - Back left: a floor lamp with a glowing shade. Back right: a potted plant.
+  - Fairy lights with a wire along the back and left walls, a flush ceiling light, three framed posters (sunset over a grid, circles and a triangle, a pixel heart).
+  - Lamps (`k_den_lamps`): floor lamp, ceiling light, four for the fairy lights, plus the TV; at most 29 of 32. The visible lamp glows dim with the room-light slider.
+- Preview: 18 views (15 the TV corner, 16 the bookshelf, 17 the back wall).
+- Open: the instruction card. JPcabinetfront.jpg shows it lying on the floor of the recess just behind the control panel, not on the panel under the monitor (where the user placed it); the panel under the monitor carries art (JP) or a yellow warning sticker (EU). Offered to the user to move it.
+
+**17:15 (user): "good job" with changes.** Done the same turn (preview only, uncommitted):
+
+- **Arcade carpet wall to wall in the den** (the floor mesh drawn with mode 4, glowing with `u_glow` = the blacklight level); the rug is gone. The wooden floor shader (mode 8) stays in the code, unused.
+- **Fairy lights removed** (bulbs, wire, their four lamps), and the flush ceiling light too.
+- **Recessed pot lights:** seven (`k_den_pots`, `DEN_POTS`): a white trim ring and a glowing lens in the ceiling, each a lamp 4 cm below the ceiling shining down only (one-sided along the cabinet frame's -y), warm (0.72, 0.62, 0.47), reach 1.8 m. Lamps: floor lamp + 7 pots + TV = 9; at most 31 of 32 in all.
+- **A blacklight tube** along the top of the den's back wall (violet, brightness from the blacklight level), so the carpet's glow has a source.
+- **Third slider: blacklight strength.** A plate beside the left (pad lamp) plate, track at x = -`SLIDER_X3` (-0.615 m), violet knob and markers, 0 to 2 (`BLACKLIGHT_MAX`), default 1 = the middle. Saved as `blacklight` in vr_settings.txt; `FM573_VR_BLACKLIGHT` overrides the saved value. Works in both rooms. Grab reach for a free knob is now 5.8 cm (was 8) since the two left tracks are 12 cm apart; a hand holds one knob at a time.
+- **Lamp shade and pot lenses** dim with the room-light slider all the way to dark (they had a floor of 0.15).
+- **Poster fix:** the sunset poster's grid lines ran past its frame; they are now cut at the poster's edges.
+
 ### Next session
 
 State at the end of 2026-11-21 (session ended 14:57): everything built today is committed in the game repo (latest commits: marquee `0a95b16`, marquee light `d02c7a4`, arcade room `19eb520`, then glove fit + haptics + sounds). Fork psxrecomp573 is at `d534944f` (pushed). **Push from the VM is blocked; the user pushes** (`cd /d F:\FightingMania\repo && git push origin main`).
@@ -699,7 +748,7 @@ State at the end of 2026-11-21 (session ended 14:57): everything built today is 
 How to hand files to the user's PC (learned the hard way, 14:09): stage every hand-off under a NEW folder in /mnt/user-data/outputs (e.g. outputs/fm/v<time>/), commit with device_commit_files, then compare md5s (CRs stripped) on both sides before telling the user to build. Re-using a staging path can silently deliver the previous version. To commit only part of a working-tree file, write the wanted version with `git hash-object -w --path=...` and `git update-index --cacheinfo`. Note psx_sdl.h renames some SDL calls to SDL2 conventions (SDL_Init, SDL_InitSubSystem return 0 on success in the SDL3 build).
 
 Open, in the user's own order of interest:
-0. **In progress 2026-11-21 15:30: cabinet artwork (POP topper + instruction card), not yet seen on the headset; then more scene and cabinet quality (the user's choice for this session).** See the section above.
+0. **In progress 2026-11-21 17:15: cabinet from the photos, stickers, the den (cosy games room, arcade carpet, pot lights, blacklight slider), not yet seen on the headset, uncommitted (realism pass 1 was liked but is in the same uncommitted set). Topper and card locked in as 5a03621.** See the sections above.
 1. **Next task after that: the user's choice.** Proposed at 02:55: a full play-through in VR past stage 1 (later bosses, special attacks, name entry, operator menu) to shake out bugs before building more (t603); then the standalone Quest port (phase 8: ARM64 Android build of the runtime + scene, APK as in Birdman64VR). Native hand tracking is OFF the plan (user, 03:02).
 2. Feedback to watch for on today's work: the success sound (off by default; does the lamp-out rule fire only on real hits?), haptic strength, sound volume, the wooden knock, the glove fit with other controllers.
 3. Testing phase: the headset's own floor level comes out very low through Virtual Desktop (t709). Upstream issues (t517). The user's wish list in the tracker notes: Android build, see-through targets, an option to hide the cabinet and move or enlarge the screen, regional versions. Cabinet colours for the lower half and the marquee still guesses.

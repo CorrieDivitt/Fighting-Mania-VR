@@ -101,9 +101,12 @@ VR settings (type before `play_vr.bat` in the same Command Prompt, or add to the
 | `set FM573_VR_HAPTICS=0.5` | Controller vibration strength: 0 off to 1 full (default 1) |
 | `set FM573_VR_SUCCESS_SOUND=1` | Turn on the bright success sound when the game takes a hit on a lit pad (default off; `=0` or unset = off) |
 | `set FM573_VR_SFX=1.5` | Volume of the cabinet's own sounds (punch thuds, pad clacks, button clicks): 0 off to 2 (default 1) |
-| `set FM573_VR_BLACKLIGHT=0.5` | How strongly the carpet and wall patterns glow under the blacklight: 0 off, 1 normal (default), up to 2 |
+| `set FM573_VR_ROOM=arcade` | The neon arcade room instead of the den (the cosy games room with the arcade carpet and pot lights, default) |
+| `set FM573_VR_BLACKLIGHT=0.5` | How strongly the carpet (and in the arcade room the wall patterns) glow under the blacklight: 0 off, 1 normal (default), up to 2. Normally set in the headset with the violet slider beside the pad lamp slider; this wins over the saved value |
 | `set FM573_VR_TOPPER=0` | The lit POP topper sign on top of the cabinet: 0 hides it, 1 normal (default), up to 2 brighter. Needs `data573\vr_art_topper.fmt` |
 | `set FM573_VR_CARD=0` | Hide the instruction card under the monitor (default 1 = shown, if `data573\vr_art_card.fmt` is there) |
+| `set FM573_VR_CORDS=1` | Show the glove cords (default 0 = off, until the options menu) |
+| `set FM573_VR_CORD_LEN=2.0` | Length of each glove cord in metres, 0.8 to 3 (default 1.6) |
 | `set FM573_VR_MARQUEE_LIGHT=2` | How much coloured light the marquee throws on the bars, bezel and gloves: 0 none, 1 normal (default), up to 4 |
 | `set FM573_VR_DOT=1` | Fix the marquee display if it is wrong: 1 mirrors it left to right, 2 turns it upside down, 4 swaps red and green; add them together (5 = mirrored and colours swapped) |
 

@@ -134,6 +134,61 @@ static void prism_x(fm_vbuf *b, float x0, float x1, const float (*dh)[2], int n)
     }
 }
 
+/* T-moulding along one straight edge of a side panel's outline, from
+ * (d0, h0) to (d1, h1) in (depth, height), on the side away from the panel
+ * (to the right when walking from the first point to the second, seen from
+ * +x): a strip `w` thick over the panel's edge, x0 to x1. */
+static void edge_strip(fm_vbuf *b, float x0, float x1, float d0, float h0, float d1, float h1, float w) {
+    float dd = d1 - d0, dh = h1 - h0, len = sqrtf(dd * dd + dh * dh);
+    if (len < 1e-6f) return;
+    dd /= len; dh /= len;
+    float od = -dh, oh = dd;                           /* outward, in (depth, height) */
+    float a0 = d0 - dd * w, b0 = h0 - dh * w, a1 = d1 + dd * w, b1 = h1 + dh * w;   /* run past the corners */
+    const float q[4][2] = { { a0, b0 }, { a1, b1 }, { a1 + od * w, b1 + oh * w }, { a0 + od * w, b0 + oh * w } };
+    prism_x(b, x0, x1, q, 4);
+}
+
+static void tri(fm_vbuf *b, const float a[3], const float c[3], const float d[3]) {
+    float u[3] = { c[0] - a[0], c[1] - a[1], c[2] - a[2] }, v[3] = { d[0] - a[0], d[1] - a[1], d[2] - a[2] }, n[3];
+    n[0] = u[1] * v[2] - u[2] * v[1]; n[1] = u[2] * v[0] - u[0] * v[2]; n[2] = u[0] * v[1] - u[1] * v[0];
+    norm3(n);
+    put(b, a, n, 0, 0); put(b, c, n, 0, 0); put(b, d, n, 0, 0);
+}
+
+/* A warning sticker facing +z at height z: a coloured label with a warning
+ * triangle at its left and grey bars where its text would be. Plain shapes,
+ * no lettering. kind 0: red label, white triangle (the "watch your head"
+ * labels under the head); 1: white label with a yellow band and a yellow
+ * triangle (the caution sticker over the monitor). */
+static void sticker(fm_vbuf *b, float cx, float cy, float z, float w, float h, int kind) {
+    float n[3] = { 0, 0, 1 }, x0 = cx - w * 0.5f, y0 = cy - h * 0.5f;
+    if (kind == 0) colour(b, 0.80f, 0.06f, 0.05f); else colour(b, 0.90f, 0.90f, 0.86f);
+    quad_n(b, P(x0, y0, z), P(x0 + w, y0, z), P(x0 + w, y0 + h, z), P(x0, y0 + h, z), n);
+    if (kind == 1) {   /* yellow band across the top */
+        colour(b, 0.95f, 0.78f, 0.08f);
+        quad_n(b, P(x0, y0 + h * 0.72f, z + 0.0002f), P(x0 + w, y0 + h * 0.72f, z + 0.0002f),
+               P(x0 + w, y0 + h, z + 0.0002f), P(x0, y0 + h, z + 0.0002f), n);
+    }
+    float ts = h * 0.70f, tx = x0 + h * 0.15f + ts * 0.5f, ty = cy - (kind == 1 ? h * 0.10f : 0.0f);
+    if (kind == 1) ts *= 0.8f;
+    if (kind == 0) colour(b, 0.97f, 0.97f, 0.95f); else colour(b, 0.95f, 0.78f, 0.08f);
+    tri(b, P(tx - ts * 0.5f, ty - ts * 0.42f, z + 0.0004f), P(tx + ts * 0.5f, ty - ts * 0.42f, z + 0.0004f), P(tx, ty + ts * 0.45f, z + 0.0004f));
+    colour(b, 0.04f, 0.04f, 0.04f);   /* the exclamation mark */
+    quad_n(b, P(tx - ts * 0.05f, ty - ts * 0.10f, z + 0.0006f), P(tx + ts * 0.05f, ty - ts * 0.10f, z + 0.0006f),
+           P(tx + ts * 0.05f, ty + ts * 0.25f, z + 0.0006f), P(tx - ts * 0.05f, ty + ts * 0.25f, z + 0.0006f), n);
+    quad_n(b, P(tx - ts * 0.05f, ty - ts * 0.30f, z + 0.0006f), P(tx + ts * 0.05f, ty - ts * 0.30f, z + 0.0006f),
+           P(tx + ts * 0.05f, ty - ts * 0.20f, z + 0.0006f), P(tx - ts * 0.05f, ty - ts * 0.20f, z + 0.0006f), n);
+    /* "text": two or three bars */
+    if (kind == 0) colour(b, 0.97f, 0.97f, 0.95f); else colour(b, 0.35f, 0.35f, 0.35f);
+    float bx0 = x0 + h * 0.3f + ts, bx1 = x0 + w - h * 0.15f;
+    int lines = kind == 0 ? 1 : 3;
+    for (int i = 0; i < lines; i++) {
+        float ly = kind == 0 ? cy : y0 + h * (0.16f + 0.17f * (float)i), lh = kind == 0 ? h * 0.30f : h * 0.07f;
+        quad_n(b, P(bx0, ly - lh * 0.5f, z + 0.0004f), P(bx1, ly - lh * 0.5f, z + 0.0004f),
+               P(bx1, ly + lh * 0.5f, z + 0.0004f), P(bx0, ly + lh * 0.5f, z + 0.0004f), n);
+    }
+}
+
 /* Two unit vectors square to `t` and to each other. */
 static void perp_frame(const float t[3], float u[3], float v[3]) {
     float a[3] = { 0, 1, 0 };
@@ -255,16 +310,20 @@ static void arc_x(fm_vbuf *b, float x0, float x1, float cy, float cz, float r, f
 /* Plain finishes in the machine's colours: change them here. The purple
  * body and recess walls, the orange bar sleeves, the blue monitor surround
  * and the yellow panel under it are taken from video of a real cabinet
- * (2026-11-21). The clip does not show the lower half or the marquee, so the
- * roll, control panel, coin door and marquee trim are still guesses. */
+ * (2026-11-21); the orange roll with red end caps, yellow bar sleeves and
+ * black bars from the user's photo of a cabinet front (cabinetfront.png).
+ * The control panel, coin door and marquee trim are still guesses. */
 #define C_BODY    0.300f, 0.240f, 0.560f   /* cabinet front and recess walls: purple */
-#define C_SIDE    0.190f, 0.150f, 0.370f   /* the two big side panels: darker purple */
+#define C_SIDE    0.150f, 0.150f, 0.165f   /* the two big side panels: charcoal grey (user's 45-degree photo, cabinet45.png) */
+#define C_EDGE    0.700f, 0.080f, 0.060f   /* red T-moulding on the front edges (all photos) */
 #define C_DARK    0.045f, 0.045f, 0.050f   /* bezel, recess, trim */
 #define C_PANEL   0.330f, 0.335f, 0.350f   /* control panel top, marquee side panels */
 #define C_METAL   0.560f, 0.570f, 0.590f   /* brackets, end caps, coin door */
 #define C_STEEL   0.380f, 0.390f, 0.410f   /* kick plate, door frame */
-#define C_FOAM    0.070f, 0.070f, 0.075f   /* the roll's padding */
-#define C_SLEEVE  0.950f, 0.500f, 0.120f   /* safety bar sleeves: orange */
+#define C_ROLL    0.950f, 0.520f, 0.100f   /* the roll's padding: orange (user's photo, cabinetfront.png) */
+#define C_ROLLEND 0.720f, 0.090f, 0.060f   /*   its end caps: red */
+#define C_BAR     0.060f, 0.060f, 0.065f   /* safety bar tubes: black */
+#define C_SLEEVE  0.950f, 0.480f, 0.120f   /* safety bar sleeves: orange (video, JPcabinetfront.jpg, cabinet45.png; one photo has yellow) */
 #define C_BLUE    0.100f, 0.200f, 0.430f   /* monitor surround */
 #define C_YELLOW  0.850f, 0.680f, 0.120f   /* instruction panel under the monitor (no text) */
 #define C_BLACK   0.020f, 0.020f, 0.022f
@@ -306,13 +365,13 @@ static void safety_bar(fm_vbuf *b, float side) {
         for (int k = 0; k < 3; k++) path[n][k] = w0 * p0[k] + w1 * p1[k] + w2 * p2[k];
         n++;
     }
-    colour(b, C_METAL);
+    colour(b, C_BAR);
     tube(b, (const float (*)[3])path, n, 0.021f, 14);
     /* Mounting block under the marquee. */
     dbox(b, x - 0.04f, x + 0.04f, BAR_TOP_H - 0.012f, BAR_TOP_H + 0.03f, BAR_TOP_DEPTH - 0.045f, BAR_TOP_DEPTH + 0.045f);
     /* The padded sleeve. */
     colour(b, C_SLEEVE);
-    cyl(b, P(x, 1.608f, -BAR_D(1.608f)), P(x, 0.972f, -BAR_D(0.972f)), 0.031f, 0.031f, 18, 1, 1);
+    cyl(b, P(x, 1.640f, -BAR_D(1.640f)), P(x, 0.900f, -BAR_D(0.900f)), 0.031f, 0.031f, 18, 1, 1);
 #undef BAR_D
 }
 
@@ -346,6 +405,33 @@ void fm_model_cabinet(fm_vbuf *b) {
             { MARQUEE_TOP_DEPTH, CAB_H }, { TOP_FLAT_DEPTH, CAB_H }, { CAB_D, BACK_TOP_H },
         };
         prism_x(b, x0 < x1 ? x0 : x1, x0 < x1 ? x1 : x0, top, 5);
+    }
+    /* --- Red T-moulding along each side panel's front edges, from the floor
+     * up the lower front, over the step behind the roll, up the column and
+     * along the head (every photo shows it). And two recessed carry handles
+     * low on each side (cabinet45.png). */
+    {
+        const float o[8][2] = {
+            { LOWER_DEPTH, CAB_FOOT_H }, { LOWER_DEPTH, ROLLZONE_Y0 }, { ROLLZONE_DEPTH, ROLLZONE_Y0 },
+            { ROLLZONE_DEPTH, SHELF_H }, { COLUMN_DEPTH - 0.006f, SHELF_H }, { COLUMN_DEPTH - 0.006f, RECESS_TOP_H },
+            { MARQUEE_BOT_DEPTH, MARQUEE_BOT_H }, { MARQUEE_TOP_DEPTH, CAB_H },
+        };
+        colour(b, C_EDGE);
+        for (int i = -1; i <= 1; i += 2) {
+            float xa = (float)i * (HC - 0.002f), xb = (float)i * (HW + 0.003f);
+            float lo = xa < xb ? xa : xb, hi = xa < xb ? xb : xa;
+            for (int k = 0; k + 1 < 8; k++) edge_strip(b, lo, hi, o[k][0], o[k][1], o[k + 1][0], o[k + 1][1], 0.004f);
+        }
+        for (int i = -1; i <= 1; i += 2)
+            for (int k = 0; k < 2; k++) {
+                float d = k ? 0.95f : 0.42f, y = 0.80f, x = (float)i * (HW + 0.001f);
+                colour(b, C_METAL);
+                box(b, x, x + (float)i * 0.004f, y - 0.035f, y + 0.035f, -(d - 0.075f), -(d + 0.075f));
+                colour(b, C_BLACK);
+                box(b, x + (float)i * 0.004f, x + (float)i * 0.005f, y - 0.018f, y + 0.020f, -(d - 0.055f), -(d + 0.055f));
+                colour(b, C_STEEL);
+                box(b, x + (float)i * 0.004f, x + (float)i * 0.010f, y + 0.010f, y + 0.018f, -(d - 0.045f), -(d + 0.045f));
+            }
     }
     /* --- Recess: side walls the pads hinge on, with the dividing lines the
      * drawings show between the pad bays. */
@@ -385,6 +471,13 @@ void fm_model_cabinet(fm_vbuf *b) {
             dbox(b, -bw, bw, my - oh - 0.064f, my - oh, d0, d1);
             dbox(b, -bw, -ow, my - oh, my + oh, d0, d1);
             dbox(b, ow, bw, my - oh, my + oh, d0, d1);
+            /* Caution sticker above the picture (JPcabinetfront.jpg): plain shapes, no text. */
+            {
+                float up[16] = { 1, 0, 0, 0,  0, 1, 0, 0,  0, 0, 1, 0,  0, 0, 0, 1 };
+                memcpy(b->m, up, sizeof up);
+                sticker(b, 0.0f, my + oh + 0.024f + 0.032f, -(d0 - 0.0001f), 0.300f, 0.046f, 1);
+                set_identity(b);
+            }
             colour(b, C_YELLOW);   /* 1 mm further back: the instruction card goes in front of it */
             dbox(b, -bw + 0.012f, bw - 0.012f, SHELF_H + 0.050f, my - oh - 0.078f, fm_model_card_depth(), d1 + 0.001f);
         }
@@ -395,17 +488,20 @@ void fm_model_cabinet(fm_vbuf *b) {
     }
     /* --- Control panel: the padded roll across the front with its plate of
      * five studs, the panel top behind it, and the two glove holders. */
-    colour(b, C_FOAM);
+    colour(b, C_ROLL);
     cyl(b, P(-ROLL_HALF, ROLL_Y, -ROLL_DEPTH), P(ROLL_HALF, ROLL_Y, -ROLL_DEPTH), ROLL_R, ROLL_R, 32, 0, 0);
-    colour(b, C_METAL);
+    colour(b, C_ROLLEND);
     for (int i = -1; i <= 1; i += 2)
         cyl(b, P((float)i * ROLL_HALF, ROLL_Y, -ROLL_DEPTH), P((float)i * (ROLL_HALF + 0.016f), ROLL_Y, -ROLL_DEPTH),
             ROLL_R + 0.005f, ROLL_R + 0.005f, 32, 1, 1);
-    colour(b, C_PANEL);
-    arc_x(b, -0.175f, 0.175f, ROLL_Y, -ROLL_DEPTH, ROLL_R + 0.003f, -0.50f, 0.50f, 10);
-    colour(b, C_BLACK);
+    /* The plate of five studs on the roll's front (manual p.10, and the
+     * dot-matrix cabinet in JPcabinetfront.jpg; one later cabinet has a plain
+     * roll): a recessed panel in the roll's colour with five round bosses. */
+    colour(b, 0.820f, 0.420f, 0.080f);
+    arc_x(b, -0.200f, 0.200f, ROLL_Y, -ROLL_DEPTH, ROLL_R + 0.0015f, -0.55f, 0.55f, 12);
+    colour(b, C_ROLL);
     for (int i = -2; i <= 2; i++)
-        ellipsoid(b, (float)i * 0.068f, ROLL_Y, -ROLL_DEPTH + ROLL_R + 0.003f, 0.010f, 0.010f, 0.004f, 12, 6);
+        ellipsoid(b, (float)i * 0.072f, ROLL_Y, -ROLL_DEPTH + ROLL_R + 0.0015f, 0.014f, 0.014f, 0.005f, 14, 6);
     colour(b, C_PANEL);
     dbox(b, -0.300f, 0.300f, SHELF_H - 0.004f, BUTTON_Y, ROLL_DEPTH + 0.010f, COLUMN_DEPTH);
     colour(b, C_DARK);   /* bezels under the three buttons */
@@ -465,6 +561,18 @@ void fm_model_cabinet(fm_vbuf *b) {
                  SLIDER_DEPTH - 0.001f, SLIDER_DEPTH);
         }
     }
+    /* A third plate beside the left one: blacklight strength. */
+    {
+        const float x0 = -(HW + SLIDER_PLATE_W), x1 = -(HW + 2.0f * SLIDER_PLATE_W), tx = -SLIDER_X3;
+        colour(b, C_DARK);
+        dbox(b, x0, x1, SLIDER_Y0 - 0.075f, SLIDER_Y1 + 0.075f, SLIDER_DEPTH, SLIDER_DEPTH + 0.020f);
+        colour(b, C_STEEL);
+        dbox(b, tx - 0.005f, tx + 0.005f, SLIDER_Y0 - 0.012f, SLIDER_Y1 + 0.012f, SLIDER_DEPTH - 0.002f, SLIDER_DEPTH);
+        for (int k = 0; k <= 10; k++) {
+            float y = SLIDER_Y0 + (SLIDER_Y1 - SLIDER_Y0) * (float)k / 10.0f, w = (k % 5) ? 0.012f : 0.020f;
+            dbox(b, tx - 0.030f, tx - 0.030f - w, y - 0.0015f, y + 0.0015f, SLIDER_DEPTH - 0.001f, SLIDER_DEPTH);
+        }
+    }
     /* --- Marquee face: the raised dot-matrix housing in the middle and a
      * speaker panel each side. */
     fm_model_marquee_frame(b->m);
@@ -479,17 +587,24 @@ void fm_model_cabinet(fm_vbuf *b) {
         box(b, -w - 0.012f, w + 0.012f, -h - 0.012f, -h, 0.022f, 0.027f);
         box(b, -w - 0.012f, -w, -h, h, 0.022f, 0.027f);
         box(b, w, w + 0.012f, -h, h, 0.022f, 0.027f);
+        /* Speaker boxes either side (JPcabinetfront.jpg): black, with a square
+         * mesh grille and the round driver dimly behind it; a red trim
+         * between each box and the middle, and at the outer edges; a red
+         * "watch your head" sticker on the band under each box. */
         for (int i = -1; i <= 1; i += 2) {
             float cx = (float)i * 0.322f;
-            colour(b, C_PANEL);
-            box(b, cx - 0.090f, cx + 0.090f, -fh + 0.010f, fh - 0.006f, 0.0f, 0.010f);
             colour(b, C_BLACK);
-            ring_z(b, cx, 0, 0.0105f, 0, 0.060f, 28);          /* grille */
-            colour(b, C_DARK);
-            ring_z(b, cx, 0, 0.0110f, 0.020f, 0.024f, 28);
-            ring_z(b, cx, 0, 0.0110f, 0.038f, 0.042f, 28);
-            colour(b, C_METAL);
-            ring_z(b, cx, 0, 0.0115f, 0.060f, 0.068f, 28);     /* trim ring */
+            box(b, cx - 0.090f, cx + 0.090f, -fh + 0.004f, fh, 0.0f, 0.012f);
+            colour(b, 0.085f, 0.085f, 0.090f);                  /* mesh grille */
+            box(b, cx - 0.074f, cx + 0.074f, -fh + 0.040f, fh - 0.014f, 0.012f, 0.0135f);
+            colour(b, 0.050f, 0.050f, 0.055f);                  /* driver seen through it */
+            ring_z(b, cx, 0.013f, 0.0137f, 0.030f, 0.052f, 28);
+            colour(b, 0.035f, 0.035f, 0.040f);
+            ring_z(b, cx, 0.013f, 0.0137f, 0.0f, 0.018f, 20);
+            colour(b, C_EDGE);
+            box(b, (float)i * 0.222f, (float)i * 0.234f, -fh + 0.004f, fh, 0.0f, 0.026f);
+            box(b, (float)i * 0.412f, (float)i * 0.435f, -fh + 0.004f, fh, 0.0f, 0.026f);
+            sticker(b, cx, -fh + 0.022f, 0.0125f, 0.110f, 0.026f, 0);
         }
     }
     set_identity(b);
@@ -521,8 +636,27 @@ void fm_model_topper(fm_vbuf *b) {
 void fm_model_room(fm_vbuf *b) {
     float x0 = -ROOM_HALF_W, x1 = ROOM_HALF_W, z0 = -ROOM_BACK, z1 = ROOM_FRONT, h = ROOM_H;
     set_identity(b);
-    colour(b, 0.070f, 0.070f, 0.080f);   /* ceiling (the floor and walls: fm_model_room_floor, _walls) */
+    /* Ceiling (the floor and walls: fm_model_room_floor, _walls): a dropped
+     * ceiling of 0.61 m tiles in a grid of thin metal T-bars hanging 8 mm
+     * below them. A few tiles are a shade darker, as old tiles are. */
+    colour(b, 0.070f, 0.070f, 0.080f);
     quad_n(b, P(x0, h, z0), P(x1, h, z0), P(x1, h, z1), P(x0, h, z1), (float[3]){ 0, -1, 0 });
+    {
+        const float t = 0.61f, bw = 0.012f;
+        int k = 0;
+        for (float x = -t * 4.0f; x < x1; x += t)
+            for (float z = z0; z < z1; z += t, k++) {
+                float shade = ((k * 7) % 11 == 3) ? 0.062f : 0.082f;
+                float ax = x < x0 ? x0 : x, bx = x + t > x1 ? x1 : x + t, bz = z + t > z1 ? z1 : z + t;
+                if (bx <= ax) continue;
+                colour(b, shade, shade, shade * 1.08f);
+                quad_n(b, P(ax, h - 0.001f, z), P(bx, h - 0.001f, z), P(bx, h - 0.001f, bz), P(ax, h - 0.001f, bz), (float[3]){ 0, -1, 0 });
+            }
+        colour(b, 0.150f, 0.150f, 0.160f);   /* T-bars */
+        for (float x = -t * 4.0f; x <= x1; x += t)
+            if (x > x0) box(b, x - bw, x + bw, h - 0.009f, h - 0.001f, z0, z1);
+        for (float z = z0 + t; z < z1; z += t) box(b, x0, x1, h - 0.009f, h - 0.001f, z - bw, z + bw);
+    }
     colour(b, 0.050f, 0.050f, 0.055f);   /* skirting */
     box(b, x0, x1, 0, 0.09f, z0, z0 + 0.012f);
     box(b, x0, x1, 0, 0.09f, z1 - 0.012f, z1);
@@ -573,4 +707,326 @@ void fm_model_glove(fm_vbuf *b) {
     cyl(b, P(0, 0, 0.030f), P(0, 0, 0.125f), 0.046f, 0.051f, 20, 0, 0);      /* cuff */
     colour(b, 0.12f, 0.12f, 0.12f);
     ring_z(b, 0, 0, 0.123f, 0, 0.049f, 20);                                  /* the dark of the opening */
+}
+
+/* ======================================================================
+ * The den: a cosy games room at home (the default room; FM573_VR_ROOM=arcade
+ * brings back the arcade). Everything is original and generic: no real
+ * console, TV or poster is copied.
+ * ==================================================================== */
+#define C_WOOD    0.330f, 0.200f, 0.110f   /* walnut furniture */
+#define C_WOOD_DK 0.220f, 0.130f, 0.070f
+#define C_TVBODY  0.080f, 0.075f, 0.075f   /* the CRT's plastic */
+
+static unsigned den_rand_state = 12345u;
+static float den_rand(void) {   /* repeatable: the same room every start */
+    den_rand_state = den_rand_state * 1664525u + 1013904223u;
+    return (float)((den_rand_state >> 8) & 0xFFFFu) / 65535.0f;
+}
+
+/* A transform for something standing against a wall: local +z out of the
+ * wall, local +y up, local x along it. wall 0 back (faces +z), 1 right
+ * (faces -x), 2 left (faces +x). */
+static void wall_frame(fm_vbuf *b, int wall, float along, float out) {
+    float m[16] = { 1, 0, 0, 0,  0, 1, 0, 0,  0, 0, 1, 0,  0, 0, 0, 1 };
+    if (wall == 0) { m[12] = along; m[14] = -ROOM_BACK + out; }
+    else if (wall == 1) { m[0] = 0; m[2] = 1; m[8] = -1; m[10] = 0; m[12] = ROOM_HALF_W - out; m[14] = along; }
+    else { m[0] = 0; m[2] = -1; m[8] = 1; m[10] = 0; m[12] = -ROOM_HALF_W + out; m[14] = along; }
+    memcpy(b->m, m, sizeof m);
+}
+
+void fm_model_room_den(fm_vbuf *b) {
+    float x0 = -ROOM_HALF_W, x1 = ROOM_HALF_W, z0 = -ROOM_BACK, z1 = ROOM_FRONT, h = ROOM_H;
+    set_identity(b);
+    colour(b, 0.150f, 0.140f, 0.125f);   /* a warm white ceiling, lit only by the lamps */
+    quad_n(b, P(x0, h, z0), P(x1, h, z0), P(x1, h, z1), P(x0, h, z1), (float[3]){ 0, -1, 0 });
+    colour(b, C_WOOD_DK);                /* skirting and a cornice */
+    box(b, x0, x1, 0, 0.11f, z0, z0 + 0.016f);
+    box(b, x0, x1, 0, 0.11f, z1 - 0.016f, z1);
+    box(b, x0, x0 + 0.016f, 0, 0.11f, z0, z1);
+    box(b, x1 - 0.016f, x1, 0, 0.11f, z0, z1);
+    box(b, x0, x1, h - 0.05f, h, z0, z0 + 0.03f);
+    box(b, x0, x1, h - 0.05f, h, z1 - 0.03f, z1);
+    box(b, x0, x0 + 0.03f, h - 0.05f, h, z0, z1);
+    box(b, x1 - 0.03f, x1, h - 0.05f, h, z0, z1);
+}
+
+/* Posters: original retro designs from plain shapes, in a black frame, in
+ * a wall frame (+z out of the wall). kind 0: a sunset over a grid; 1:
+ * circles and a triangle; 2: a pixel heart. */
+static void poster(fm_vbuf *b, float cx, float cy, float w, float h, int kind) {
+    float n[3] = { 0, 0, 1 }, x0 = cx - w * 0.5f, y0 = cy - h * 0.5f, z = 0.012f;
+    colour(b, 0.03f, 0.03f, 0.03f);
+    box(b, x0 - 0.025f, x0 + w + 0.025f, y0 - 0.025f, y0 + h + 0.025f, 0.0f, 0.010f);
+    if (kind == 0) {
+        const float band[6][3] = { { 0.10f, 0.04f, 0.20f }, { 0.25f, 0.06f, 0.35f }, { 0.55f, 0.10f, 0.45f },
+                                   { 0.85f, 0.25f, 0.40f }, { 0.97f, 0.50f, 0.25f }, { 0.98f, 0.75f, 0.30f } };
+        for (int i = 0; i < 6; i++) {   /* sky, dark at the top */
+            float ya = y0 + h * (0.40f + 0.10f * (float)(5 - i)), yb = ya + h * 0.10f;
+            colour(b, band[i][0], band[i][1], band[i][2]);
+            quad_n(b, P(x0, ya, z), P(x0 + w, ya, z), P(x0 + w, yb, z), P(x0, yb, z), n);
+        }
+        colour(b, 0.98f, 0.80f, 0.25f);   /* the sun, cut by bands */
+        ring_z(b, cx, y0 + h * 0.52f, z + 0.0005f, 0, w * 0.28f, 40);
+        colour(b, 0.85f, 0.25f, 0.40f);
+        for (int i = 0; i < 4; i++) {
+            float ya = y0 + h * (0.42f + 0.035f * (float)i);
+            quad_n(b, P(cx - w * 0.3f, ya, z + 0.001f), P(cx + w * 0.3f, ya, z + 0.001f),
+                   P(cx + w * 0.3f, ya + h * 0.012f, z + 0.001f), P(cx - w * 0.3f, ya + h * 0.012f, z + 0.001f), n);
+        }
+        colour(b, 0.05f, 0.02f, 0.10f);   /* ground */
+        quad_n(b, P(x0, y0, z + 0.0015f), P(x0 + w, y0, z + 0.0015f), P(x0 + w, y0 + h * 0.40f, z + 0.0015f), P(x0, y0 + h * 0.40f, z + 0.0015f), n);
+        colour(b, 0.20f, 0.85f, 0.95f);   /* grid */
+        for (int i = 0; i <= 6; i++) {
+            float ya = y0 + h * 0.40f * powf((float)i / 6.0f, 1.8f);
+            quad_n(b, P(x0, ya, z + 0.002f), P(x0 + w, ya, z + 0.002f), P(x0 + w, ya + 0.003f, z + 0.002f), P(x0, ya + 0.003f, z + 0.002f), n);
+        }
+        for (int i = -5; i <= 5; i++) {   /* lines fanning out from the horizon, cut at the poster's edges */
+            float xb = cx + (float)i * w * 0.18f, xt = cx + (float)i * w * 0.04f, t = 0.0018f;
+            float yb = y0, yt = y0 + h * 0.40f, lim = w * 0.5f - t;
+            if (fabsf(xb - cx) > lim) {
+                float f = (fabsf(xt - cx) >= lim) ? 1.0f : (lim - fabsf(xt - cx)) / (fabsf(xb - cx) - fabsf(xt - cx));
+                xb = xt + (xb - xt) * f; yb = yt + (yb - yt) * f;
+                if (f >= 1.0f && fabsf(xt - cx) >= lim) continue;
+            }
+            quad_n(b, P(xb - t, yb, z + 0.002f), P(xb + t, yb, z + 0.002f), P(xt + t, yt, z + 0.002f), P(xt - t, yt, z + 0.002f), n);
+        }
+    } else if (kind == 1) {
+        colour(b, 0.10f, 0.12f, 0.22f);
+        quad_n(b, P(x0, y0, z), P(x0 + w, y0, z), P(x0 + w, y0 + h, z), P(x0, y0 + h, z), n);
+        colour(b, 0.95f, 0.55f, 0.20f); ring_z(b, cx - w * 0.15f, cy + h * 0.15f, z + 0.0005f, 0, w * 0.26f, 40);
+        colour(b, 0.20f, 0.70f, 0.70f); ring_z(b, cx + w * 0.18f, cy - h * 0.05f, z + 0.0010f, w * 0.14f, w * 0.22f, 40);
+        colour(b, 0.95f, 0.85f, 0.70f);
+        tri(b, P(cx - w * 0.35f, y0 + h * 0.10f, z + 0.0015f), P(cx + w * 0.05f, y0 + h * 0.10f, z + 0.0015f), P(cx - w * 0.15f, y0 + h * 0.38f, z + 0.0015f));
+        colour(b, 0.85f, 0.25f, 0.35f);
+        for (int i = 0; i < 5; i++) {
+            float px = x0 + w * 0.62f + (float)i * w * 0.055f, py = y0 + h * 0.80f;
+            ring_z(b, px, py, z + 0.0015f, 0, w * 0.018f, 12);
+        }
+    } else {
+        static const char *heart[8] = { ".XX.XX..", "XXXXXXX.", "XXXXXXX.", "XXXXXXX.", ".XXXXX..", "..XXX...", "...X....", "........" };
+        colour(b, 0.12f, 0.10f, 0.14f);
+        quad_n(b, P(x0, y0, z), P(x0 + w, y0, z), P(x0 + w, y0 + h, z), P(x0, y0 + h, z), n);
+        float px = w * 0.10f, ox = cx - px * 3.5f, oy = cy + px * 3.0f;
+        for (int r = 0; r < 8; r++)
+            for (int c = 0; c < 8; c++)
+                if (heart[r][c] == 'X') {
+                    int hi = (r == 1 && c == 1) || (r == 1 && c == 2) || (r == 2 && c == 1);
+                    if (hi) colour(b, 1.0f, 0.70f, 0.70f); else colour(b, 0.88f, 0.12f, 0.20f);
+                    float xa = ox + (float)c * px, ya = oy - (float)r * px;
+                    quad_n(b, P(xa, ya, z + 0.001f), P(xa + px * 0.94f, ya, z + 0.001f), P(xa + px * 0.94f, ya + px * 0.94f, z + 0.001f), P(xa, ya + px * 0.94f, z + 0.001f), n);
+                }
+    }
+}
+
+/* A box of game boxes on a shelf: spines facing out (+z in the wall frame). */
+static void shelf_games(fm_vbuf *b, float xa, float xb, float y, float depth, float hmax) {
+    float x = xa;
+    while (x < xb - 0.03f) {
+        if (den_rand() < 0.10f) { x += 0.05f + 0.06f * den_rand(); continue; }   /* a gap */
+        float t = 0.013f + 0.012f * den_rand(), hgt = hmax * (0.72f + 0.25f * den_rand());
+        if (x + t > xb) break;
+        float k = den_rand();
+        const float pal[7][3] = { { 0.75f, 0.10f, 0.10f }, { 0.10f, 0.25f, 0.65f }, { 0.90f, 0.75f, 0.15f },
+                                  { 0.15f, 0.50f, 0.25f }, { 0.85f, 0.85f, 0.85f }, { 0.08f, 0.08f, 0.10f }, { 0.55f, 0.20f, 0.60f } };
+        const float *c = pal[(int)(k * 6.99f)];
+        float v = 0.7f + 0.3f * den_rand();
+        colour(b, c[0] * v, c[1] * v, c[2] * v);
+        box(b, x, x + t, y, y + hgt, depth * 0.15f, depth * 0.85f);
+        colour(b, 0.9f, 0.9f, 0.85f);   /* a label band on the spine */
+        box(b, x + 0.001f, x + t - 0.001f, y + hgt * 0.70f, y + hgt * 0.78f, depth * 0.85f, depth * 0.851f);
+        x += t + 0.002f;
+    }
+}
+
+/* Recessed pot lights: x, z in the ceiling. */
+const float k_den_pots[DEN_POTS][2] = {
+    { -1.35f, -0.95f }, { 1.35f, -0.95f }, { -1.35f, 0.85f }, { 1.35f, 0.85f },
+    { -1.35f, 2.30f }, { 1.35f, 2.30f }, { 0.0f, 1.00f },
+};
+
+void fm_model_den(fm_vbuf *b) {
+    den_rand_state = 12345u;
+    set_identity(b);
+    /* --- Retro corner, right wall: a low wooden TV stand. */
+    {
+        const float sx0 = 2.02f, sx1 = 2.48f, sz0 = 0.80f, sz1 = 1.90f;
+        colour(b, C_WOOD);
+        box(b, sx0, sx1, 0.47f, 0.50f, sz0, sz1);                 /* top */
+        box(b, sx0, sx1, 0.06f, 0.09f, sz0, sz1);                 /* bottom */
+        box(b, sx0, sx1, 0.06f, 0.50f, sz0, sz0 + 0.025f);        /* ends */
+        box(b, sx0, sx1, 0.06f, 0.50f, sz1 - 0.025f, sz1);
+        box(b, sx0, sx0 + 0.02f, 0.27f, 0.29f, sz0, sz1);         /* shelf lip */
+        box(b, sx0 + 0.02f, sx1, 0.27f, 0.29f, sz0, sz1);         /* middle shelf */
+        box(b, sx1 - 0.015f, sx1, 0.06f, 0.50f, sz0, sz1);        /* back */
+        box(b, (sx0 + sx1) * 0.5f - 0.01f, (sx0 + sx1) * 0.5f + 0.01f, 0.09f, 0.27f, (sz0 + sz1) * 0.5f - 0.0125f, (sz0 + sz1) * 0.5f + 0.0125f);
+        colour(b, C_WOOD_DK);
+        for (int i = 0; i < 4; i++) {
+            float fx = i & 1 ? sx1 - 0.05f : sx0 + 0.05f, fz = i & 2 ? sz1 - 0.05f : sz0 + 0.05f;
+            cyl(b, P(fx, 0, fz), P(fx, 0.06f, fz), 0.018f, 0.022f, 12, 0, 1);
+        }
+        /* A home console on the lower shelf (a plain grey box with a slot),
+         * game boxes on the upper one. */
+        colour(b, 0.60f, 0.60f, 0.58f);
+        box(b, 2.08f, 2.40f, 0.09f, 0.165f, 0.95f, 1.30f);
+        colour(b, 0.40f, 0.40f, 0.40f);
+        box(b, 2.12f, 2.30f, 0.165f, 0.172f, 1.02f, 1.23f);     /* lid */
+        colour(b, 0.20f, 0.20f, 0.22f);
+        box(b, 2.079f, 2.081f, 0.11f, 0.125f, 1.02f, 1.12f);    /* controller ports */
+        box(b, 2.079f, 2.081f, 0.11f, 0.125f, 1.15f, 1.25f);
+        {
+            float m0[16]; memcpy(m0, b->m, sizeof m0);
+            float m[16] = { 0, 0, 1, 0,  0, 1, 0, 0,  -1, 0, 0, 0,  2.465f, 0.29f, 1.84f, 1 };   /* local x -> +z, z -> -x (spines face the room) */
+            memcpy(b->m, m, sizeof m);
+            shelf_games(b, -0.42f, 0.0f, 0.0f, 0.40f, 0.17f);
+            memcpy(b->m, m0, sizeof m0);
+        }
+    }
+    /* --- The CRT TV on the stand, screen facing -x: a deep body with a
+     * bezel, two knobs, a speaker slot and a rabbit-ear aerial. */
+    {
+        const float fx = DEN_TV_FRONT_X, zc = DEN_TV_Z, yc = DEN_TV_Y;
+        const float bw = 0.33f, bt = 0.50f + 0.005f, btop = yc + DEN_TV_SH * 0.5f + 0.055f;
+        colour(b, C_TVBODY);
+        box(b, fx, fx + 0.10f, bt, btop, zc - bw, zc + bw);                         /* front shell */
+        box(b, fx + 0.10f, fx + 0.38f, bt + 0.02f, btop - 0.04f, zc - bw + 0.06f, zc + bw - 0.06f);   /* tube housing */
+        box(b, fx + 0.38f, fx + 0.42f, bt + 0.06f, btop - 0.10f, zc - 0.14f, zc + 0.14f);
+        colour(b, 0.03f, 0.03f, 0.03f);   /* a dark surround round the picture */
+        box(b, fx - 0.004f, fx, yc - DEN_TV_SH * 0.5f - 0.02f, yc + DEN_TV_SH * 0.5f + 0.02f, zc - DEN_TV_SW * 0.5f - 0.02f, zc + DEN_TV_SW * 0.5f + 0.02f);
+        colour(b, 0.30f, 0.30f, 0.30f);   /* knobs */
+        for (int i = 0; i < 2; i++)
+            cyl(b, P(fx, bt + 0.035f, zc + 0.20f + 0.06f * (float)i), P(fx - 0.018f, bt + 0.035f, zc + 0.20f + 0.06f * (float)i), 0.014f, 0.012f, 14, 0, 1);
+        colour(b, 0.05f, 0.05f, 0.05f);   /* speaker slots */
+        for (int i = 0; i < 5; i++) box(b, fx - 0.001f, fx, bt + 0.018f + 0.008f * (float)i, bt + 0.021f + 0.008f * (float)i, zc - 0.26f, zc - 0.10f);
+        colour(b, 0.10f, 0.10f, 0.10f);   /* aerial */
+        ellipsoid(b, fx + 0.22f, btop - 0.035f + 0.02f, zc, 0.04f, 0.02f, 0.04f, 12, 6);
+        colour(b, 0.60f, 0.60f, 0.62f);
+        for (int i = -1; i <= 1; i += 2)
+            cyl(b, P(fx + 0.22f, btop, zc), P(fx + 0.30f, btop + 0.38f, zc + (float)i * 0.22f), 0.004f, 0.003f, 8, 0, 1);
+    }
+    /* --- The rug's border (the rug itself: fm_model_den_rug), a beanbag
+     * facing the TV, and a controller with its cord to the console. */
+    {
+        colour(b, 0.52f, 0.12f, 0.12f);                               /* beanbag: corduroy red */
+        ellipsoid(b, 1.32f, 0.17f, 1.38f, 0.44f, 0.21f, 0.42f, 28, 14);
+        ellipsoid(b, 1.08f, 0.34f, 1.38f, 0.22f, 0.30f, 0.40f, 24, 12);
+        colour(b, 0.45f, 0.10f, 0.10f);
+        ellipsoid(b, 1.36f, 0.30f, 1.38f, 0.26f, 0.08f, 0.28f, 20, 8);   /* the seat's dip, a soft cushion */
+        /* Controller on the rug: a grey body, a cross pad, two buttons. */
+        colour(b, 0.55f, 0.55f, 0.56f);
+        box(b, 1.78f, 1.85f, 0.004f, 0.026f, 0.92f, 1.07f);
+        colour(b, 0.08f, 0.08f, 0.08f);
+        box(b, 1.80f, 1.83f, 0.026f, 0.030f, 1.03f, 1.036f);
+        box(b, 1.812f, 1.818f, 0.026f, 0.030f, 1.018f, 1.048f);
+        colour(b, 0.75f, 0.08f, 0.10f);
+        cyl(b, P(1.810f, 0.026f, 0.950f), P(1.810f, 0.031f, 0.950f), 0.007f, 0.007f, 10, 0, 1);
+        cyl(b, P(1.826f, 0.026f, 0.968f), P(1.826f, 0.031f, 0.968f), 0.007f, 0.007f, 10, 0, 1);
+        colour(b, 0.10f, 0.10f, 0.10f);
+        const float cord[6][3] = { { 1.815f, 0.012f, 1.070f }, { 1.86f, 0.006f, 1.16f }, { 1.95f, 0.006f, 1.13f },
+                                   { 2.03f, 0.006f, 1.10f }, { 2.06f, 0.06f, 1.08f }, { 2.08f, 0.118f, 1.07f } };
+        tube(b, cord, 6, 0.0035f, 6);
+    }
+    /* --- Bookshelf on the left wall, full of game boxes. */
+    {
+        wall_frame(b, 2, 0.90f, 0.0f);   /* local x along the wall (toward -z), +z out of the wall */
+        const float w = 1.00f, d = 0.30f, hgt = 1.80f, t = 0.022f;
+        colour(b, C_WOOD);
+        box(b, -w * 0.5f, -w * 0.5f + t, 0, hgt, 0, d);
+        box(b, w * 0.5f - t, w * 0.5f, 0, hgt, 0, d);
+        box(b, -w * 0.5f, w * 0.5f, hgt - t, hgt, 0, d);
+        colour(b, C_WOOD_DK);
+        box(b, -w * 0.5f, w * 0.5f, 0, hgt, 0, 0.012f);
+        colour(b, C_WOOD);
+        const float shelves[5] = { 0.06f, 0.42f, 0.78f, 1.14f, 1.50f };
+        for (int i = 0; i < 5; i++) {
+            box(b, -w * 0.5f + t, w * 0.5f - t, shelves[i] - t, shelves[i], 0, d);
+            shelf_games(b, -w * 0.5f + t + 0.01f, (i == 3 ? 0.10f : w * 0.5f - t - 0.01f), shelves[i], d, i == 4 ? 0.26f : 0.32f);
+        }
+        /* a small handheld-shaped box and a trophy on the fourth shelf */
+        colour(b, 0.75f, 0.62f, 0.20f);
+        cyl(b, P(0.25f, 1.14f, d * 0.5f), P(0.25f, 1.17f, d * 0.5f), 0.04f, 0.04f, 16, 0, 1);
+        cyl(b, P(0.25f, 1.17f, d * 0.5f), P(0.25f, 1.25f, d * 0.5f), 0.010f, 0.010f, 10, 0, 0);
+        ellipsoid(b, 0.25f, 1.29f, d * 0.5f, 0.045f, 0.05f, 0.045f, 14, 8);
+        set_identity(b);
+    }
+    /* --- Floor lamp, back left corner: base, pole, a fabric shade. */
+    {
+        const float x = DEN_LAMP_X, z = DEN_LAMP_Z;
+        colour(b, 0.12f, 0.11f, 0.10f);
+        cyl(b, P(x, 0, z), P(x, 0.03f, z), 0.16f, 0.15f, 24, 0, 1);
+        colour(b, 0.55f, 0.42f, 0.22f);
+        cyl(b, P(x, 0.03f, z), P(x, 1.45f, z), 0.012f, 0.012f, 10, 0, 0);
+    }
+    /* --- Plant, back right corner: a terracotta pot and long leaves. */
+    {
+        const float x = 2.10f, z = -1.45f;
+        colour(b, 0.60f, 0.30f, 0.18f);
+        cyl(b, P(x, 0, z), P(x, 0.36f, z), 0.13f, 0.17f, 20, 0, 0);
+        colour(b, 0.10f, 0.07f, 0.05f);
+        cyl(b, P(x, 0.33f, z), P(x, 0.335f, z), 0.16f, 0.16f, 20, 0, 1);
+        for (int i = 0; i < 11; i++) {
+            float a = 6.2831853f * (float)i / 11.0f + 0.4f * den_rand(), lean = 0.18f + 0.18f * den_rand();
+            float len = 0.45f + 0.35f * den_rand(), g = 0.75f + 0.25f * den_rand();
+            float bx = x + cosf(a) * 0.03f, bz = z + sinf(a) * 0.03f;
+            float tx = x + cosf(a) * len * sinf(lean * 2.2f), tz = z + sinf(a) * len * sinf(lean * 2.2f), ty = 0.34f + len * cosf(lean * 2.2f);
+            const float stem[3][3] = { { bx, 0.34f, bz }, { (bx + tx) * 0.5f, (0.34f + ty) * 0.5f + 0.06f, (bz + tz) * 0.5f }, { tx, ty, tz } };
+            colour(b, 0.10f * g, 0.38f * g, 0.14f * g);
+            tube(b, stem, 3, 0.012f, 5);
+            ellipsoid(b, tx, ty, tz, 0.05f, 0.11f, 0.05f, 10, 6);
+        }
+    }
+    /* --- Posters: two on the back wall either side of the cabinet, one
+     * over the TV. */
+    wall_frame(b, 0, -1.45f, 0.0f); poster(b, 0, 1.55f, 0.55f, 0.78f, 0);
+    wall_frame(b, 0, 1.30f, 0.0f);  poster(b, 0, 1.60f, 0.50f, 0.70f, 1);
+    wall_frame(b, 1, DEN_TV_Z, 0.0f); poster(b, 0, 1.72f, 0.48f, 0.48f, 2);
+    set_identity(b);
+    /* --- Recessed pot lights: a white trim ring in the ceiling round each
+     * (the glowing lens: fm_model_den_glow). */
+    {
+        float down[16] = { 1, 0, 0, 0,  0, 0, 1, 0,  0, -1, 0, 0,  0, ROOM_H, 0, 1 };   /* local (x, y, z) -> (x, h - z, y) */
+        memcpy(b->m, down, sizeof down);
+        for (int i = 0; i < DEN_POTS; i++) {
+            colour(b, 0.70f, 0.68f, 0.64f);
+            ring_z(b, k_den_pots[i][0], k_den_pots[i][1], 0.003f, DEN_POT_R, DEN_POT_R + 0.022f, 28);
+            colour(b, 0.20f, 0.19f, 0.18f);   /* the can, seen past the lens's edge */
+            ring_z(b, k_den_pots[i][0], k_den_pots[i][1], 0.0025f, DEN_POT_R - 0.004f, DEN_POT_R, 28);
+        }
+        set_identity(b);
+    }
+}
+
+void fm_model_den_glow(fm_vbuf *b) {
+    set_identity(b);
+    /* Lamp shade: lit from inside, so drawn glowing, warmer at the bottom. */
+    colour(b, 0.95f, 0.72f, 0.45f);
+    cyl(b, P(DEN_LAMP_X, 1.40f, DEN_LAMP_Z), P(DEN_LAMP_X, 1.70f, DEN_LAMP_Z), 0.22f, 0.14f, 28, 0, 0);
+    colour(b, 1.0f, 0.90f, 0.70f);
+    {
+        float up[16] = { 1, 0, 0, 0,  0, 0, -1, 0,  0, 1, 0, 0,  DEN_LAMP_X, 0, DEN_LAMP_Z, 1 };   /* local +z -> +y */
+        memcpy(b->m, up, sizeof up);
+        ring_z(b, 0, 0, 1.401f, 0, 0.21f, 28);   /* the bright opening underneath */
+        set_identity(b);
+    }
+    /* The pot lights' lenses. */
+    {
+        float down[16] = { 1, 0, 0, 0,  0, 0, 1, 0,  0, -1, 0, 0,  0, ROOM_H, 0, 1 };
+        memcpy(b->m, down, sizeof down);
+        colour(b, 1.0f, 0.93f, 0.80f);
+        for (int i = 0; i < DEN_POTS; i++) ring_z(b, k_den_pots[i][0], k_den_pots[i][1], 0.004f, 0, DEN_POT_R - 0.004f, 28);
+        set_identity(b);
+    }
+    /* The console's power light (always on). */
+    colour(b, 1.0f, 0.10f, 0.08f);
+    box(b, 2.078f, 2.080f, 0.140f, 0.148f, 1.27f, 1.285f);
+}
+
+void fm_model_den_screen(fm_vbuf *b) {
+    float x = DEN_TV_FRONT_X - 0.005f, z0 = DEN_TV_Z + DEN_TV_SW * 0.5f, z1 = DEN_TV_Z - DEN_TV_SW * 0.5f;
+    float y0 = DEN_TV_Y - DEN_TV_SH * 0.5f, y1 = DEN_TV_Y + DEN_TV_SH * 0.5f;
+    set_identity(b);
+    colour(b, 1, 1, 1);
+    /* seen from the room (-x side): left of the picture is +z */
+    quad_uv(b, P(x, y0, z0), P(x, y0, z1), P(x, y1, z1), P(x, y1, z0), (float[3]){ -1, 0, 0 },
+            (float[8]){ 0, 0, 1, 0, 1, 1, 0, 1 });
 }

@@ -85,6 +85,7 @@
 #define SLIDER_Y1      1.300f   /* top (brightest) */
 #define SLIDER_DEPTH   0.339f   /* the plate's face */
 #define SLIDER_PLATE_W 0.120f
+#define SLIDER_X3      (SLIDER_X + SLIDER_PLATE_W)   /* the third slider (blacklight), beside the left one, x = -SLIDER_X3 */
 
 /* ------------------------------------------------------------------ mesh */
 /* Vertex: position, normal, uv, colour. */
@@ -124,6 +125,29 @@ void fm_model_marquee_frame(float out[16]);
 #define MARQUEE_LED_W 0.380f   /* dot-matrix window on the marquee face */
 #define MARQUEE_LED_H 0.110f
 #define MARQUEE_LED_Z 0.024f   /* its height off the face */
+
+/* The den (FM573_VR_ROOM, the default room): a cosy games room at home. A
+ * retro corner on the right (a CRT TV on a low wooden stand with a console,
+ * a beanbag), a bookshelf of game boxes on the left wall, a floor lamp and a
+ * plant in the back corners, recessed pot lights, framed posters, and the
+ * arcade carpet wall to wall. All original shapes, no real products or artwork.
+ * Cabinet frame, metres. */
+#define DEN_TV_FRONT_X 2.060f   /* the CRT's screen faces -x from here */
+#define DEN_TV_Z       1.350f   /* centre of the screen along the wall */
+#define DEN_TV_Y       0.770f
+#define DEN_TV_SW      0.500f   /* visible picture */
+#define DEN_TV_SH      0.375f
+#define DEN_LAMP_X    -2.050f   /* floor lamp in the back left corner */
+#define DEN_LAMP_Z    -1.450f
+#define DEN_LAMP_Y     1.540f   /* the bulb, inside the shade */
+#define DEN_POTS       7        /* recessed pot lights in the ceiling */
+#define DEN_POT_R      0.060f   /* their lens */
+extern const float k_den_pots[DEN_POTS][2];   /* x, z */
+
+void fm_model_room_den(fm_vbuf *b);          /* flat ceiling, wooden skirting */
+void fm_model_den(fm_vbuf *b);               /* furniture (lit, vertex colours) */
+void fm_model_den_glow(fm_vbuf *b);          /* things that glow: pot light lenses, the lamp's shade, an LED (unlit) */
+void fm_model_den_screen(fm_vbuf *b);        /* the CRT's picture, uv 0..1 */
 
 /* Room size, cabinet frame. */
 #define ROOM_HALF_W  2.50f

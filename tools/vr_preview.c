@@ -11,7 +11,8 @@
  * recess, the control panel, the left side, the marquee, the room from behind
  * the player, the player's eye looking down at the gloves, and a close view of
  * the top left pad, the room light slider (_9), the pad lamp slider (_10) the back of the top left pad (_11), the POP topper from the player's eye (_12),
- * the instruction card close up (_13) and the whole machine from the back of the room (_14).
+ * the instruction card close up (_13), the whole machine from the back of the room (_14),
+ * and in the den (the default room) the retro TV corner (_15), the bookshelf (_16) and the back wall (_17).
  * The topper and the card need data573/vr_art_topper.fmt and vr_art_card.fmt
  * (tools/make_vr_art.py). With gloves = 1
  * the left glove rests on Start and the right one is on the top right pad.
@@ -106,7 +107,7 @@ int main(int argc, char **argv) {
     /* Eye positions and targets in the scene's own space: the origin is the
      * head at recentre (identity pose), 1.65 m above the floor and 0.40 m in
      * front of the cabinet. */
-#define NVIEWS 15
+#define NVIEWS 18
     const float views[NVIEWS][6] = {
         { 0.0f, 0.0f, 0.0f,    0.0f, -0.35f, -1.0f },   /* player's eye */
         { 1.5f, 0.0f, 0.75f,   0.0f, -0.55f, -0.8f },   /* front right */
@@ -118,11 +119,14 @@ int main(int argc, char **argv) {
         { 0.0f, 0.0f, 0.0f,    0.0f, -0.75f, -0.75f },  /* player's eye, looking down at the gloves */
         { -0.06f, -0.06f, -0.36f, -0.22f, -0.137f, -0.70f }, /* close on the top left pad and its lamp */
         { 0.20f, -0.30f, -0.05f, 0.47f, -0.50f, -0.74f },   /* the room light slider on the right side */
-        { -0.20f, -0.30f, -0.05f, -0.47f, -0.50f, -0.74f }, /* the pad lamp slider on the left side */
+        { -0.26f, -0.30f, -0.05f, -0.53f, -0.50f, -0.74f }, /* the pad lamp and blacklight sliders on the left side */
         { -0.16f, -0.10f, -0.86f, -0.22f, -0.137f, -0.70f }, /* the back of the top left pad, from inside the recess */
         { 0.0f, 0.0f, 0.0f,    0.0f, 0.60f, -0.64f },   /* player's eye, looking up at the POP topper */
         { 0.0f, -0.50f, -0.40f, 0.0f, -0.66f, -0.985f }, /* close on the instruction card under the monitor */
         { 0.0f, 0.35f, 2.20f,  0.0f, -0.25f, -0.60f },  /* the whole machine from the back of the room */
+        { -0.60f, -0.05f, 2.10f, 1.70f, -0.90f, 0.85f }, /* the den's retro corner: TV, beanbag, rug */
+        { 0.40f, -0.20f, 1.80f, -2.30f, -0.75f, 0.45f },  /* the den's bookshelf and left wall */
+        { 0.00f, -0.10f, 0.20f,  0.0f, 0.40f, -1.20f },   /* looking up at the back wall: posters, pot lights, lamp */
     };
     if (argc > 5 && atoi(argv[5])) {
         /* Self-test of the two in-headset controls, with made-up controller
