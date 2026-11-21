@@ -3,7 +3,7 @@
  * images, for checking the model. Development tool, not part of the game.
  *
  * Linux, SDL2 (a hidden window; under Xvfb if there is no display):
- *   gcc -std=gnu99 -O1 -o /tmp/vr_preview tools/vr_preview.c port/fm_vr.c port/fm_vr_model.c \
+ *   gcc -std=gnu99 -O1 -o /tmp/vr_preview tools/vr_preview.c port/fm_vr.c port/fm_vr_model.c port/fm_sfx.c \
  *       -Iport -Iruntime573/include -Ipsxrecomp/runtime/include \
  *       $(sdl2-config --cflags --libs) -lGL -lm
  *   FM573_DATA=data573 /tmp/vr_preview out_prefix [pad_out 0..1] [lamps hex] [gloves 0/1] [selftest 0/1]
@@ -12,6 +12,8 @@
  * the player, the player's eye looking down at the gloves, and a close view of
  * the top left pad, the room light slider (_9), the pad lamp slider (_10) and the back of the top left pad (_11). With gloves = 1
  * the left glove rests on Start and the right one is on the top right pad.
+ * With selftest = 1 it instead drives the floor grab, the light slider and
+ * the glove fit with made-up controller input and checks what was saved.
  * The board and OpenXR calls fm_vr.c makes are replaced by the stubs below.
  */
 #include "fm_vr.h"
@@ -30,7 +32,8 @@ double sys573_pad_position(sys573 *s, int pad) { (void)s; (void)pad; return s_po
 const sys573_outputs *sys573_get_outputs(const sys573 *s) { (void)s; return &s_out; }
 int psx_mod_openxr_enable(int on) { (void)on; return 0; }
 int psx_mod_openxr_scene(PSXModOpenXRSceneDraw d, void *u, double n, double f) { (void)d; (void)u; (void)n; (void)f; return 0; }
-int psx_mod_openxr_haptic(uint32_t h, float a, uint32_t ms) { (void)h; (void)a; (void)ms; return 0; }
+static int s_buzzes;
+int psx_mod_openxr_haptic(uint32_t h, float a, uint32_t ms) { (void)h; (void)a; (void)ms; s_buzzes++; return 0; }
 void psx_mod_openxr_recenter(void) {}
 
 static void look_at(float *m, const float *eye, const float *at) {
@@ -150,16 +153,40 @@ int main(int argc, char **argv) {
                 }
             if (!fm_vr_debug_draw(&e)) { fprintf(stderr, "scene_draw failed\n"); return 1; }
         }
+        /* Glove fit: hold X 1.2 s, let go, right stick up 1 s (tip +40
+         * degrees), left stick up 0.5 s (slide 3 cm forward), X again: saved. */
+        for (int i = 0; i < 87 + 72 + 36 + 2; i++) {
+            PSXModOpenXRSceneEye e;
+            memset(&e, 0, sizeof e);
+            e.struct_size = sizeof e; e.width = W; e.height = H; e.frame = (uint64_t)(100 + i);
+            look_at(e.view, views[0], views[0] + 3);
+            e.projection[0] = e.projection[5] = 1; e.projection[10] = -1; e.projection[11] = -1; e.projection[14] = -0.1f;
+            e.hands.struct_size = sizeof e.hands; e.hands.focused = 1;
+            e.input.struct_size = sizeof e.input; e.input.focused = 1;
+            e.input.active[0] = e.input.active[1] = 1;
+            if (i < 86) e.input.buttons[0] = PSX_MOD_XR_PRIMARY;
+            else if (i < 87) e.input.buttons[0] = 0;
+            else if (i < 87 + 72) e.input.stick[1][1] = 1.0f;
+            else if (i < 87 + 72 + 36) e.input.stick[0][1] = 1.0f;
+            else if (i == 87 + 72 + 36 + 1) e.input.buttons[0] = PSX_MOD_XR_PRIMARY;
+            if (!fm_vr_debug_draw(&e)) { fprintf(stderr, "scene_draw failed\n"); return 1; }
+        }
         const char *dir = getenv("FM573_DATA");
         char path[512];
-        float fl = -9, li = -9, v;
+        float fl = -9, li = -9, gp = -99, gf = -9, v;
         char key[32];
         snprintf(path, sizeof path, "%s/vr_settings.txt", dir && *dir ? dir : "data573");
         FILE *sf = fopen(path, "r");
-        while (sf && fscanf(sf, "%31s %f", key, &v) == 2) { if (!strcmp(key, "floor")) fl = v; if (!strcmp(key, "light")) li = v; }
+        while (sf && fscanf(sf, "%31s %f", key, &v) == 2) {
+            if (!strcmp(key, "floor")) fl = v;
+            if (!strcmp(key, "light")) li = v;
+            if (!strcmp(key, "glove_pitch")) gp = v;
+            if (!strcmp(key, "glove_fwd")) gf = v;
+        }
         if (sf) fclose(sf);
-        int ok = fabsf(fl - 0.20f) < 0.001f && fabsf(li - 3.0f) < 0.001f;
-        printf("selftest: floor %.3f (want 0.200), light %.3f (want 3.000): %s\n", (double)fl, (double)li, ok ? "PASS" : "FAIL");
+        int ok = fabsf(fl - 0.20f) < 0.001f && fabsf(li - 3.0f) < 0.001f && fabsf(gp - 40.0f) < 1.0f && fabsf(gf - 0.030f) < 0.002f;
+        printf("selftest: floor %.3f (want 0.200), light %.3f (want 3.000), glove pitch %.1f (want 40), glove forward %.3f (want 0.030), %d vibrations: %s\n",
+               (double)fl, (double)li, (double)gp, (double)gf, s_buzzes, ok ? "PASS" : "FAIL");
         return ok ? 0 : 1;
     }
     unsigned char *px = (unsigned char *)malloc((size_t)W * H * 3), *row = (unsigned char *)malloc((size_t)W * 3);

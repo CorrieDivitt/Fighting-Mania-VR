@@ -32,7 +32,13 @@
  *   does the same for the pad lamps.
  *   Hold the left stick pressed in for a second: recentre (the cabinet comes
  *   to stand in front of where you are looking).
- * The floor height and both sliders are remembered in
+ *   Hold X for a second: glove fit. The gloves turn amber and a white marker
+ *   shows the controller itself; right stick up/down tips the gloves, left
+ *   stick up/down slides them along the fist, right stick left/right raises
+ *   or lowers them, a stick pressed in resets, X again saves and ends it.
+ * Punching a pad buzzes the controller and thuds, both as hard as the punch
+ * was fast; a second, full pulse follows when the game takes the hit.
+ * The floor height, both sliders and the glove fit are remembered in
  * <data folder>/vr_settings.txt for the next start.
  *
  * Settings, all optional, read once at start (they win over the saved file):
@@ -44,7 +50,13 @@
  *                         came out far too low on the first try (2026-11-21).
  *   FM573_VR_STAND        head to the cabinet's front in metres (default 0.40)
  *   FM573_VR_LIGHT        room light level, 0 to 3 (default 1; the slider's start)
- *   FM573_VR_GLOVE_PITCH  tip the gloves up (+) or down (-), degrees (default 0)
+ *   FM573_VR_GLOVE_PITCH  tip the gloves up (+) or down (-), degrees (default:
+ *                         the saved glove fit, else 0)
+ *   FM573_VR_HAPTICS      controller vibration strength, 0 off to 1 full (default 1)
+ *   FM573_VR_SUCCESS_SOUND=1  a bright extra sound when the game takes a hit
+ *                         on a lit pad (default off)
+ *   FM573_VR_SFX          volume of the cabinet's own sounds (punch thuds, pad
+ *                         clacks, button clicks), 0 off to 2 (default 1)
  *   FM573_VR_LAMP         pad lamp brightness, 0 to 2 (default 1; the left slider's start)
  *   FM573_VR_PAD_SNAP=1   the old pad rule instead of the hinge physics: a glove
  *                         touching a pad counts as a full punch
@@ -72,6 +84,7 @@
  */
 #include "fm_vr.h"
 #include "fm_vr_model.h"
+#include "fm_sfx.h"
 
 #include "sys573.h"
 #include "mod_plugins.h"
@@ -124,6 +137,11 @@ static const float k_row_h[3] = { 1.513f, 1.265f, 1.017f };   /* pad row heights
 #define PAD_RED        0.80f, 0.10f, 0.08f   /* the pads are red on the real machine */
 #define PUSH_NONE      1000.0f /* pad limit meaning "nothing in the way" (game units) */
 #define RECENTRE_HOLD  1.0f   /* seconds to hold the left stick in */
+#define FIT_HOLD       1.0f   /* seconds to hold X for the glove fit */
+#define FIT_PITCH_MAX  75.0f  /* glove fit limits: degrees of tilt ... */
+#define FIT_MOVE_MAX   0.12f  /* ... and metres of slide or lift */
+#define FIT_PITCH_RATE 40.0f  /* degrees per second with a stick fully over */
+#define FIT_MOVE_RATE  0.06f  /* metres per second */
 
 /* ------------------------------------------------------------- GL loading */
 #define GLF(type, name) static type p_##name;
@@ -446,6 +464,16 @@ static int s_pad_snap;            /* FM573_VR_PAD_SNAP: touch = punch, no hinge 
 static float s_flex = 1.0f;       /* FM573_VR_PAD_FLEX: how loosely the drawn pads follow the board (pads_seen_update) */
 static int s_gloves_red;          /* FM573_VR_GLOVES=red */
 static int s_headset_floor;       /* FM573_VR_HEADSET_FLOOR: use the runtime's floor level */
+static float s_glove_fwd, s_glove_up;   /* glove fit: slid forward along the fist / raised, metres */
+static float s_haptic_gain = 1.0f;      /* FM573_VR_HAPTICS */
+static int s_success_sound;             /* FM573_VR_SUCCESS_SOUND=1: the bright sound on a hit the game takes */
+
+/* A vibration on one controller, scaled by FM573_VR_HAPTICS. */
+static void buzz(uint32_t hand, float amp, uint32_t ms) {
+    amp *= s_haptic_gain;
+    if (amp > 1.0f) amp = 1.0f;
+    if (amp > 0.01f) (void)psx_mod_openxr_haptic(hand, amp, ms);
+}
 
 /* What the player sets in the headset, kept between runs. */
 static void settings_path(char *path, size_t n) {
@@ -465,6 +493,9 @@ static void settings_load(void) {
         if (!strcmp(key, "floor") && v > -1.5f && v < 1.5f) s_floor_adjust = v;
         if (!strcmp(key, "light") && v >= 0.0f && v <= LIGHT_MAX) s_light = v;
         if (!strcmp(key, "lamp") && v >= 0.0f && v <= LAMP_MAX) s_lamp = v;
+        if (!strcmp(key, "glove_pitch") && fabsf(v) <= FIT_PITCH_MAX) s_glove_pitch = v * 0.0174533f;
+        if (!strcmp(key, "glove_fwd") && fabsf(v) <= FIT_MOVE_MAX) s_glove_fwd = v;
+        if (!strcmp(key, "glove_up") && fabsf(v) <= FIT_MOVE_MAX) s_glove_up = v;
     }
     fclose(f);
 }
@@ -474,7 +505,9 @@ static void settings_save(void) {
     settings_path(path, sizeof path);
     FILE *f = fopen(path, "w");
     if (!f) return;
-    fprintf(f, "floor %.4f\nlight %.4f\nlamp %.4f\n", (double)s_floor_adjust, (double)s_light, (double)s_lamp);
+    fprintf(f, "floor %.4f\nlight %.4f\nlamp %.4f\nglove_pitch %.2f\nglove_fwd %.4f\nglove_up %.4f\n",
+            (double)s_floor_adjust, (double)s_light, (double)s_lamp,
+            (double)(s_glove_pitch / 0.0174533f), (double)s_glove_fwd, (double)s_glove_up);
     fclose(f);
 }
 
@@ -564,7 +597,10 @@ static int gl_setup(void) {
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, SYS573_DOT_COLS, SYS573_DOT_ROWS, 0, GL_RGBA, GL_UNSIGNED_BYTE, blank);
     }
     { const char *h = getenv("FM573_VR_GLOVES"); s_gloves_red = h && (*h == 'r' || *h == 'R'); }
-    s_glove_pitch = env_float("FM573_VR_GLOVE_PITCH", 0.0f, -90.0f, 90.0f) * 0.0174533f;
+    s_glove_pitch = env_float("FM573_VR_GLOVE_PITCH", s_glove_pitch / 0.0174533f, -FIT_PITCH_MAX, FIT_PITCH_MAX) * 0.0174533f;
+    s_haptic_gain = env_float("FM573_VR_HAPTICS", 1.0f, 0.0f, 1.0f);
+    { const char *h = getenv("FM573_VR_SUCCESS_SOUND"); s_success_sound = h && *h && *h != '0'; }
+    fm_sfx_init(env_float("FM573_VR_SFX", 1.0f, 0.0f, 2.0f));
     return s_cube.count > 0 && s_cabinet.count > 0;
 }
 
@@ -743,6 +779,12 @@ static void pads_seen_update(float dt) {
     for (int pad = 0; pad < SYS573_PAD_COUNT; pad++) {
         float m = 50.0f + 100.0f * pad_out(pad);
         float mv = s_pad_seen_ok && dt > 0 ? (m - s_pad_board[pad]) / dt : 0.0f;
+        /* Knocked back onto the rest stop faster than the motor ever moves
+         * it: the frame clacks (the board's own bounce comes back off it). */
+        if (s_pad_seen_ok && m < 50.5f && s_pad_board[pad] >= 50.5f && mv < -FLEX_FAST) {
+            float g = 0.15f - mv / 2500.0f;
+            fm_sfx_play(FM_SFX_CLACK, g > 0.7f ? 0.7f : g, pad < 3 ? -0.5f : 0.5f);
+        }
         s_pad_board[pad] = m;
         if (!s_pad_seen_ok || s_flex <= 0.0f || s_touch_limit[pad] < PUSH_NONE || fabsf(mv) > FLEX_FAST) {
             s_pad_seen[pad] = m;
@@ -893,6 +935,10 @@ static void lights_update(uint8_t lamps) {
  * the forearm, so the knuckles lead a punch). With no aim pose the grip
  * pose is tipped down by a fixed angle instead; with no grip pose the aim
  * pose is used, moved back from the controller's nose to the palm.
+ * The glove fit (glove_fit_update) then tips it by s_glove_pitch about the
+ * palm and moves it s_glove_fwd along the knuckle line and s_glove_up toward
+ * the thumb, so it can be made to sit on the hand with any controller. The
+ * punch point and the mitt ball go with it: you hit with what you see.
  * kind: PSX_MOD_XR_GRIP_POSE or PSX_MOD_XR_AIM_POSE (what gave the position). */
 static int glove_frame(const PSXModOpenXRHands *h, int hnd, mat4 *out, int *kind, int *active) {
     const PSXModTrackedPose *g = &h->pose[hnd][PSX_MOD_XR_GRIP_POSE], *a = &h->pose[hnd][PSX_MOD_XR_AIM_POSE];
@@ -909,7 +955,7 @@ static int glove_frame(const PSXModOpenXRHands *h, int hnd, mat4 *out, int *kind
         m_point(&rot, 0, -0.02f, 0.06f, p);
         p[0] += a->position_m[0]; p[1] += a->position_m[1]; p[2] += a->position_m[2];
     }
-    *out = m_mul(m_translate(p[0], p[1], p[2]), rot);
+    *out = m_mul(m_translate(p[0], p[1], p[2]), m_mul(rot, m_translate(0, s_glove_up, -s_glove_fwd)));
     *kind = g_ok ? PSX_MOD_XR_GRIP_POSE : PSX_MOD_XR_AIM_POSE;
     return 1;
 }
@@ -928,12 +974,12 @@ static int grab_update(const PSXModOpenXRInput *in, const mat4 glove[2], const i
     if (!s_grab) {
         if (both && lo > GRAB_ON) {
             s_grab = 1; s_grab_hand_y = hand_y; s_grab_adjust = s_floor_adjust;
-            for (uint32_t h = 0; h < 2; h++) (void)psx_mod_openxr_haptic(h, 0.6f, 40u);
+            for (uint32_t h = 0; h < 2; h++) buzz(h, 0.6f, 40u);
         }
     } else if (!in->focused || lo < GRAB_OFF) {
         s_grab = 0;
         settings_save();
-        for (uint32_t h = 0; h < 2; h++) (void)psx_mod_openxr_haptic(h, 0.3f, 25u);
+        for (uint32_t h = 0; h < 2; h++) buzz(h, 0.3f, 25u);
     } else if (both) {   /* a hand out of view: the world waits where it is */
         float v = s_grab_adjust + (hand_y - s_grab_hand_y);
         s_floor_adjust = v < -1.5f ? -1.5f : v > 1.5f ? 1.5f : v;
@@ -953,6 +999,21 @@ static int grab_update(const PSXModOpenXRInput *in, const mat4 glove[2], const i
  * since gone through the face, so a fast punch cannot slip past.
  * Once per frame (eye 0, XR thread), after the cabinet frame is built. */
 static float s_reach_prev[SYS573_PAD_COUNT][2];   /* last frame's limit angle per glove */
+/* Feel of a punch (t403). A glove landing on a pad gives a vibration and a
+ * thud as strong as the glove was fast (its mitt's speed in m/s over the last
+ * frame): a tap is a light buzz and a soft thump, a full punch shakes the
+ * controller and lands with a heavy thud. A lit pad (the one to hit) adds to
+ * the buzz. If the pad's lamp goes out within HIT_CONFIRM_S of the landing,
+ * the game has taken it as a hit (the lamp stays lit while the pad waits
+ * for its punch; inferred from play, not read from the game's judging), and
+ * a second, full-strength pulse follows, and with FM573_VR_SUCCESS_SOUND=1 a
+ * bright success sound (off by default, the user's choice 2026-11-21). */
+#define HIT_CONFIRM_S 0.25f
+static float s_ball_prev[2][3], s_hand_speed[2];
+static int s_ball_have[2];
+/* s_contact_age: seconds since a glove landed on a lit pad; < 0: none */
+static int s_contact_hand[SYS573_PAD_COUNT];
+static float s_contact_age[SYS573_PAD_COUNT] = { -1, -1, -1, -1, -1, -1 };
 static int s_reach_have[SYS573_PAD_COUNT][2], s_front[SYS573_PAD_COUNT][2], s_touching[SYS573_PAD_COUNT];
 
 static void pads_touch_update(const mat4 glove[2], const int glove_ok[2], float dt, uint8_t lamps) {
@@ -965,10 +1026,18 @@ static void pads_touch_update(const mat4 glove[2], const int glove_ok[2], float 
     const float need = PAD_FACE + GLOVE_BALL_R;       /* hinge plane to the ball's centre at contact */
     for (int hnd = 0; hnd < 2; hnd++) {
         float ball[3], c[3];
-        if (glove_ok[hnd] && !s_pad_snap) {
+        if (glove_ok[hnd]) {
             m_point(&glove[hnd], 0, 0, GLOVE_BALL_Z, ball);
             m_point_into(&s_deck, ball, c);           /* pad plane frame: x right, y up, z toward the player */
+            float sp = 0.0f;
+            if (s_ball_have[hnd] && dt > 0) {
+                float dx = ball[0] - s_ball_prev[hnd][0], dy = ball[1] - s_ball_prev[hnd][1], dz = ball[2] - s_ball_prev[hnd][2];
+                sp = sqrtf(dx * dx + dy * dy + dz * dz) / dt;
+            }
+            s_hand_speed[hnd] = sp > 12.0f ? 12.0f : sp;
+            memcpy(s_ball_prev[hnd], ball, sizeof ball);
         }
+        s_ball_have[hnd] = glove_ok[hnd];
         for (int pad = 0; pad < SYS573_PAD_COUNT; pad++) {
             if (!glove_ok[hnd] || s_pad_snap) { s_reach_have[pad][hnd] = s_front[pad][hnd] = 0; continue; }
             float side = pad < 3 ? 1.0f : -1.0f;
@@ -999,12 +1068,25 @@ static void pads_touch_update(const mat4 glove[2], const int glove_ok[2], float 
         float board = 50.0f + 100.0f * pad_out(pad);
         int touching = limit[pad] < board + 0.5f && limit[pad] < 150.0f;
         if (!touching) { limit[pad] = PUSH_NONE; vel[pad] = 0; }
+        int lit = (lamps >> pad) & 1;
         if (touching && !s_touching[pad]) {
-            /* A buzz as the glove lands: harder for a faster punch, and more on a lit pad. */
-            float amp = 0.25f + (vel[pad] < 0 ? -vel[pad] : 0.0f) / 1500.0f;
-            if ((lamps >> pad) & 1) amp += 0.3f;
+            float speed = s_hand_speed[by[pad]];
+            float amp = 0.30f + 0.25f * speed + (lit ? 0.25f : 0.0f);
             if (amp > 1.0f) amp = 1.0f;
-            (void)psx_mod_openxr_haptic((uint32_t)by[pad], amp, (uint32_t)(30.0f + 50.0f * amp));
+            buzz((uint32_t)by[pad], amp, (uint32_t)(40.0f + 80.0f * amp));
+            float loud = 0.10f + 0.24f * speed;
+            fm_sfx_play(FM_SFX_THUD, loud > 1.2f ? 1.2f : loud, pad < 3 ? -0.5f : 0.5f);
+            s_contact_age[pad] = lit ? 0.0f : -1.0f;
+            s_contact_hand[pad] = by[pad];
+        } else if (s_contact_age[pad] >= 0.0f) {
+            s_contact_age[pad] += dt;
+            if (!lit && s_contact_age[pad] <= HIT_CONFIRM_S) {
+                buzz((uint32_t)s_contact_hand[pad], 1.0f, 90u);   /* the game took it */
+                if (s_success_sound) fm_sfx_play(FM_SFX_SMACK, 0.8f, pad < 3 ? -0.4f : 0.4f);
+                s_contact_age[pad] = -1.0f;
+            } else if (s_contact_age[pad] > HIT_CONFIRM_S) {
+                s_contact_age[pad] = -1.0f;
+            }
         }
         s_touching[pad] = touching;
         s_touch_limit[pad] = limit[pad];
@@ -1056,7 +1138,7 @@ static void sliders_update(const mat4 glove[2], const int glove_ok[2]) {
             if (s_slider_hand[i] < 0 && near_plate && fabsf(c[1] - knob_y) < 0.06f) {
                 s_slider_hand[i] = hnd;
                 s_slider_tick[i] = slider_pos(i);
-                (void)psx_mod_openxr_haptic((uint32_t)hnd, 0.5f, 30u);
+                buzz((uint32_t)hnd, 0.5f, 30u);
             }
             if (s_slider_hand[i] == hnd) {
                 float t = (c[1] - SLIDER_Y0) / (SLIDER_Y1 - SLIDER_Y0);
@@ -1065,7 +1147,8 @@ static void sliders_update(const mat4 glove[2], const int glove_ok[2]) {
                 else s_lamp = LAMP_MAX * t;
                 if (fabsf(t - s_slider_tick[i]) >= 0.05f) {    /* a light tick every twentieth of the travel */
                     s_slider_tick[i] = t;
-                    (void)psx_mod_openxr_haptic((uint32_t)hnd, 0.25f, 15u);
+                    buzz((uint32_t)hnd, 0.25f, 15u);
+                    fm_sfx_play(FM_SFX_TICK, 0.35f, i == 0 ? 0.7f : -0.7f);
                 }
             }
         }
@@ -1126,9 +1209,12 @@ static void hits_update(const mat4 glove[2], const int glove_ok[2]) {
         uint32_t fresh = on_pads & ~s_hand_pads[hnd];
         if (fresh) {
             int lit = (fresh & lamps & 0x3Fu) != 0;
-            (void)psx_mod_openxr_haptic((uint32_t)hnd, lit ? 1.0f : 0.5f, lit ? 80u : 40u);
+            buzz((uint32_t)hnd, lit ? 1.0f : 0.5f, lit ? 80u : 40u);
         }
-        if (on_buttons & ~s_hand_buttons[hnd]) (void)psx_mod_openxr_haptic((uint32_t)hnd, 0.8f, 45u);
+        if (on_buttons & ~s_hand_buttons[hnd]) {
+            buzz((uint32_t)hnd, 0.8f, 45u);
+            fm_sfx_play(FM_SFX_CLICK, 0.7f, 0.0f);
+        }
         s_hand_pads[hnd] = on_pads; s_hand_buttons[hnd] = on_buttons;
         pads |= on_pads; buttons |= on_buttons;
     }
@@ -1137,6 +1223,61 @@ static void hits_update(const mat4 glove[2], const int glove_ok[2]) {
 }
 
 static void buttons_update(const PSXModOpenXRInput *in, uint64_t frame);
+
+/* Glove fit, for any controller: hold X for a second and the gloves turn
+ * amber and a small white marker shows where the controller really is. Then
+ *   right stick up / down      tip the gloves up / down
+ *   left stick up / down       slide them forward / back along the fist
+ *   right stick right / left   raise / lower them
+ *   either stick pressed in    back to the default fit
+ *   X                          done (the fit is saved in vr_settings.txt)
+ * Both gloves get the same fit, mirrored. While fitting, the sticks do not
+ * press Select, the right stick click is not Test and the left stick does
+ * not recentre. Once per frame (eye 0). */
+static int s_fit;                   /* 1: fitting */
+static float s_fit_hold, s_fit_step[3];
+static uint32_t s_fit_prev_buttons[2];
+
+static float stick_dz(float v) { return fabsf(v) < 0.2f ? 0.0f : (v - (v > 0 ? 0.2f : -0.2f)) / 0.8f; }
+
+static void glove_fit_update(const PSXModOpenXRInput *in, float dt) {
+    uint32_t b0 = in->focused ? in->buttons[0] : 0, b1 = in->focused ? in->buttons[1] : 0;
+    int x_down = (b0 & PSX_MOD_XR_PRIMARY) != 0, x_was = (s_fit_prev_buttons[0] & PSX_MOD_XR_PRIMARY) != 0;
+    if (!s_fit) {
+        s_fit_hold = x_down ? s_fit_hold + dt : 0.0f;
+        if (s_fit_hold >= FIT_HOLD) {
+            s_fit = 1; s_fit_hold = -1e9f;              /* wait for X to come up before it can end */
+            s_fit_step[0] = s_glove_pitch / 0.0174533f; s_fit_step[1] = s_glove_fwd; s_fit_step[2] = s_glove_up;
+            for (uint32_t h = 0; h < 2; h++) buzz(h, 0.6f, 80u);
+            fm_sfx_play(FM_SFX_TICK, 0.6f, 0.0f);
+        }
+    } else {
+        if (x_down && !x_was) {
+            s_fit = 0; s_fit_hold = 0;
+            settings_save();
+            for (uint32_t h = 0; h < 2; h++) buzz(h, 0.4f, 40u);
+            fm_sfx_play(FM_SFX_TICK, 0.6f, 0.0f);
+        } else {
+            float pitch = s_glove_pitch / 0.0174533f;
+            pitch += stick_dz(in->stick[1][1]) * FIT_PITCH_RATE * dt;
+            s_glove_fwd += stick_dz(in->stick[0][1]) * FIT_MOVE_RATE * dt;
+            s_glove_up += stick_dz(in->stick[1][0]) * FIT_MOVE_RATE * dt;
+            if (((b0 | b1) & PSX_MOD_XR_STICK) && !((s_fit_prev_buttons[0] | s_fit_prev_buttons[1]) & PSX_MOD_XR_STICK)) {
+                pitch = 0; s_glove_fwd = s_glove_up = 0;
+                for (uint32_t h = 0; h < 2; h++) buzz(h, 0.5f, 50u);
+            }
+            pitch = pitch < -FIT_PITCH_MAX ? -FIT_PITCH_MAX : pitch > FIT_PITCH_MAX ? FIT_PITCH_MAX : pitch;
+            s_glove_fwd = s_glove_fwd < -FIT_MOVE_MAX ? -FIT_MOVE_MAX : s_glove_fwd > FIT_MOVE_MAX ? FIT_MOVE_MAX : s_glove_fwd;
+            s_glove_up = s_glove_up < -FIT_MOVE_MAX ? -FIT_MOVE_MAX : s_glove_up > FIT_MOVE_MAX ? FIT_MOVE_MAX : s_glove_up;
+            s_glove_pitch = pitch * 0.0174533f;
+            /* A tick every 5 degrees or 1 cm, felt in the hand doing it. */
+            if (fabsf(pitch - s_fit_step[0]) >= 5.0f) { s_fit_step[0] = pitch; buzz(1, 0.25f, 12u); fm_sfx_play(FM_SFX_TICK, 0.3f, 0.4f); }
+            if (fabsf(s_glove_fwd - s_fit_step[1]) >= 0.01f) { s_fit_step[1] = s_glove_fwd; buzz(0, 0.25f, 12u); fm_sfx_play(FM_SFX_TICK, 0.3f, -0.4f); }
+            if (fabsf(s_glove_up - s_fit_step[2]) >= 0.01f) { s_fit_step[2] = s_glove_up; buzz(1, 0.25f, 12u); fm_sfx_play(FM_SFX_TICK, 0.3f, 0.4f); }
+        }
+    }
+    s_fit_prev_buttons[0] = b0; s_fit_prev_buttons[1] = b1;
+}
 
 /* The cabinet's lit and moving parts; the rest is the s_cabinet mesh. */
 static void draw_cabinet_live(const PSXModOpenXRSceneEye *e, uint8_t lamps) {
@@ -1287,6 +1428,7 @@ static int scene_draw(const PSXModOpenXRSceneEye *e, void *user) {
             dt = dt < 0.004f ? 0.004f : dt > 0.050f ? 0.050f : dt;
         }
         s_last_time = e->predicted_time;
+        glove_fit_update(&e->input, dt);
         sliders_update(glove, s_holding ? none : glove_ok);
         pads_seen_update(dt);
         s_mq_dt = dt;
@@ -1298,12 +1440,12 @@ static int scene_draw(const PSXModOpenXRSceneEye *e, void *user) {
          * emulation thread, which owns that call). */
         static float s_recentre_held;
         static int s_recentre_done;
-        if (e->input.focused && (e->input.buttons[0] & PSX_MOD_XR_STICK)) {
+        if (e->input.focused && !s_fit && (e->input.buttons[0] & PSX_MOD_XR_STICK)) {
             s_recentre_held += dt;
             if (s_recentre_held >= RECENTRE_HOLD && !s_recentre_done) {
                 s_recentre_done = 1;
                 s_recentre_request++;
-                for (uint32_t h = 0; h < 2; h++) (void)psx_mod_openxr_haptic(h, 0.7f, 60u);
+                for (uint32_t h = 0; h < 2; h++) buzz(h, 0.7f, 60u);
             }
         } else {
             s_recentre_held = 0; s_recentre_done = 0;
@@ -1329,6 +1471,16 @@ static int scene_draw(const PSXModOpenXRSceneEye *e, void *user) {
 
     for (int hnd = 0; hnd < 2; hnd++) {
         if (!glove_ok[hnd]) continue;
+        if (s_fit) {
+            draw_mesh(&s_glove[hnd], glove[hnd], 0.85f, 0.55f, 0.10f, 0);
+            const PSXModTrackedPose *g = &hands.pose[hnd][PSX_MOD_XR_GRIP_POSE];
+            if (g->active && (g->flags & 3u) == 3u) {   /* where the controller really is */
+                mat4 at = m_mul(m_translate(g->position_m[0], g->position_m[1], g->position_m[2]), m_quat(g->orientation_xyzw));
+                draw_box_in(at, 0, 0, 0, 0.014f, 0.014f, 0.014f, 1.0f, 1.0f, 1.0f, 2);
+                draw_box_in(at, 0, 0, -0.04f, 0.004f, 0.004f, 0.08f, 1.0f, 1.0f, 1.0f, 2);
+            }
+            continue;
+        }
         if (pose_kind[hnd] == PSX_MOD_XR_GRIP_POSE) {
             /* Black, as the machine's own gloves are; FM573_VR_GLOVES=red for the red ones. */
             if (s_gloves_red) draw_mesh(&s_glove[hnd], glove[hnd], 0.80f, 0.07f, 0.06f, 0);
@@ -1386,7 +1538,10 @@ static uint64_t s_coin_until;
 
 static void buttons_update(const PSXModOpenXRInput *in, uint64_t frame) {
     uint32_t b = 0;
-    if (in->focused) {
+    if (in->focused && s_fit) {
+        s_stick_held[0] = s_stick_held[1] = 0;    /* the sticks are fitting the gloves */
+        if (in->buttons[1] & PSX_MOD_XR_PRIMARY) b |= SYS573_BTN_START;
+    } else if (in->focused) {
         /* Either stick: left = Select L, right = Select R. s_stick_held is
          * -1 / 0 / +1 per stick, with hysteresis so a stick resting near the
          * threshold does not chatter. */

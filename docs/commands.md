@@ -92,6 +92,10 @@ VR settings (type before `play_vr.bat` in the same Command Prompt, or add to the
 | `set FM573_PAD_SPEED=200` | How fast the motors swing the pads, in game units per second (a full swing is 100 units). Default 120, measured from video of a real cabinet; 200 is the old speed (MAME's guess). Works in VR and flat |
 | `set FM573_VR_PAD_FLEX=2` | How much a pad eases in and overshoots when its motor starts and stops: 0 none, 1 default, up to 4 |
 | `set FM573_VR_GLOVES=red` | Red gloves instead of the machine's black ones |
+| `set FM573_VR_HAPTICS=0.5` | Controller vibration strength: 0 off to 1 full (default 1) |
+| `set FM573_VR_SUCCESS_SOUND=1` | Turn on the bright success sound when the game takes a hit on a lit pad (default off; `=0` or unset = off) |
+| `set FM573_VR_SFX=1.5` | Volume of the cabinet's own sounds (punch thuds, pad clacks, button clicks): 0 off to 2 (default 1) |
+| `set FM573_VR_BLACKLIGHT=0.5` | How strongly the carpet and wall patterns glow under the blacklight: 0 off, 1 normal (default), up to 2 |
 | `set FM573_VR_MARQUEE_LIGHT=2` | How much coloured light the marquee throws on the bars, bezel and gloves: 0 none, 1 normal (default), up to 4 |
 | `set FM573_VR_DOT=1` | Fix the marquee display if it is wrong: 1 mirrors it left to right, 2 turns it upside down, 4 swaps red and green; add them together (5 = mirrored and colours swapped) |
 
