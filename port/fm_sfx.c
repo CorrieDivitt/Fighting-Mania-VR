@@ -7,9 +7,12 @@
  *          Nothing rings: about 0.1 s. (The first version had a falling
  *          pitched tone and a 0.3 s tail; on the headset it sounded like a
  *          drum with reverb.)
- *   CLACK  a pad knocked back against its rest stop: a hard, woody knock
- *          (430 and 1150 Hz struck by a sharp click), nothing low, so it is
- *          clearly not the punch. About 0.08 s.
+ *   CLACK  a pad knocked back against its rest stop: a subtle, muffled
+ *          "tok" (170 and 380 Hz dying away in about 10 ms, with a soft
+ *          low-passed tap), about 0.045 s. Between the punch thud (75 Hz,
+ *          dull noise) and the buttons. (Before 2026-11-21 18:15 it was a
+ *          hard 430/1150 Hz knock with a sharp click; the user wanted it
+ *          lower, shorter and more of a subtle thud.)
  *   SMACK  the game took a hit on a lit pad: a bright crack and a quick
  *          rising two-tone ring with a little shimmer, about 0.25 s, on top
  *          of the thud.
@@ -45,7 +48,7 @@ static float frand(unsigned *s) {          /* -1 .. 1 */
 static int sfx_len(int kind, int rate) {
     switch (kind) {
     case FM_SFX_THUD:  return (int)(0.13f * (float)rate);
-    case FM_SFX_CLACK: return (int)(0.09f * (float)rate);
+    case FM_SFX_CLACK: return (int)(0.045f * (float)rate);
     case FM_SFX_SMACK: return (int)(0.30f * (float)rate);
     case FM_SFX_CLICK: return (int)(0.05f * (float)rate);
     default:           return (int)(0.02f * (float)rate);
@@ -86,19 +89,19 @@ static float voice_next(sfx_voice *v, int rate) {
         break;
     }
     case FM_SFX_CLACK: {
-        /* The pad's frame hitting the cabinet: hard against hard, so it is a
-         * knock, not a thud. Two short wooden modes (430 and 1150 Hz) struck
-         * by a sharp click, nothing below 300 Hz: it sits well apart from the
-         * punch, which is all low and dull. */
-        v->phase[0] += two_pi * 430.0f * dt;
-        v->phase[1] += two_pi * 1150.0f * dt;
-        v->phase[2] += two_pi * 2650.0f * dt;
+        /* The pad's frame bumping the cabinet through its rubber stop: a
+         * subtle, muffled "tok". Two low wooden modes (170 and 380 Hz) that
+         * die away within about ten milliseconds, and a soft tap of noise
+         * low-passed near 900 Hz instead of a click. Nothing rings. */
+        v->phase[0] += two_pi * 170.0f * dt;
+        v->phase[1] += two_pi * 380.0f * dt;
         float n = frand(&v->rng);
-        float hp = n - v->lp; v->lp += 0.35f * (n - v->lp);    /* crude high-pass: the click */
-        s = (0.60f * sinf(v->phase[0]) * expf(-t / 0.022f)
-           + 0.38f * sinf(v->phase[1]) * expf(-t / 0.011f)
-           + 0.16f * sinf(v->phase[2]) * expf(-t / 0.005f)
-           + 0.45f * hp * expf(-t / 0.0018f)) * attack;
+        float a1 = 1.0f - expf(-two_pi * 900.0f * dt);
+        v->lp += a1 * (n - v->lp);
+        v->bp1 += a1 * (v->lp - v->bp1);                       /* two poles: no hiss */
+        s = (0.55f * sinf(v->phase[0]) * expf(-t / 0.011f)
+           + 0.25f * sinf(v->phase[1]) * expf(-t / 0.006f)
+           + 0.90f * v->bp1 * expf(-t / 0.0025f)) * attack * 0.75f;
         break;
     }
     case FM_SFX_SMACK: {

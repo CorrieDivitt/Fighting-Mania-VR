@@ -54,6 +54,8 @@ ren error.log error_old.log
 | `build_fm.bat` | Rebuilds FightingManiaVR.exe with the cmake-clang-v1 pack; output in `work\r6\build_vr_log.txt`, says OK or FAILED and waits for a key |
 | `play_vr.bat` | Starts the game in VR (start Quest Link, Air Link, SteamVR or Virtual Desktop first) |
 | `play_flat.bat` | Starts the game in a normal window |
+| `play_vr_test.bat` | Play test: VR with the performance monitor on; the console output goes to `repo\logs\console_last.txt` (the one before to `console_prev.txt`) and the runtime's end-of-run report is copied to `repo\logs\run_report_last.json` when the game closes |
+| `play_vr_bench.bat` | Glove benchmark: like play_vr_test.bat, but the hands cycle by themselves (every option, then none) for 6 s each and the GPU/CPU time of each goes to the play log as BENCH lines. Hold both controllers in front of you, look at the cabinet and stand still for a couple of rounds (about 45 s each), then close the game |
 
 Pasting several command lines into Command Prompt at once runs them one after another; a line with `> file` prints nothing while it runs, so it can look as if nothing happened. The batch files avoid that.
 
@@ -112,6 +114,9 @@ VR settings (type before `play_vr.bat` in the same Command Prompt, or add to the
 | `set FM573_VR_TOPPER=0` | The lit POP topper sign on top of the cabinet: 0 hides it, 1 normal (default), up to 2 brighter. Needs `data573\vr_art_topper.fmt` |
 | `set FM573_VR_CARD=0` | Hide the instruction card under the monitor (default 1 = shown, if `data573\vr_art_card.fmt` is there) |
 | `set FM573_VR_HAND=3` | Start with this hand (0 black boxing gloves, 1 red, then the order of vr_hands.txt); normally chosen on the hand panel and remembered |
+| `python tools\analyse_play_log.py` | Summarise the newest play log in `logs` (or give a log's path): frame rate, late frames, CPU/GPU per hand, the benchmark, punches, hits, misses, reaction times, markers |
+| `set FM573_LOG=0` | No play log (default: one file per session, `repo\logs\play_YYYYMMDD_HHMMSS.txt`) |
+| `set FM573_LOG_DIR=F:\FightingMania\work\logs` | Put the play logs in another folder |
 | `set FM573_VR_PERF=1` | Show the performance monitor from the start (normally: hold B for a second to show or hide it; remembered) |
 | `set FM573_VR_CORDS=1` | Show the glove cords (default 0 = off, until the options menu) |
 | `set FM573_VR_CORD_LEN=2.0` | Length of each glove cord in metres, 0.8 to 3 (default 1.6) |

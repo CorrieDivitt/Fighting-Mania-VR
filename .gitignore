@@ -37,3 +37,5 @@ build/
 psx_freeze_dump*.json
 psx_freeze_heartbeat.json
 psx_last_run_report.json
+# play logs (logs/play_*.txt, console capture)
+logs/

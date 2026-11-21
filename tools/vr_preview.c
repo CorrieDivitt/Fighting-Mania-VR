@@ -13,7 +13,7 @@
  * the top left pad, the room light slider (_9), the pad lamp slider (_10) the back of the top left pad (_11), the POP topper from the player's eye (_12),
  * the instruction card close up (_13), the whole machine from the back of the room (_14),
  * and in the den (the default room) the retro TV corner (_15), the bookshelf (_16), the back wall (_17),
- * and the hand panel (_18). FM573_VR_PERF=1 shows the performance monitor in every view.
+ * the hand panel (_18) and the player's eye turned right toward the performance monitor (_19). FM573_VR_PERF=1 shows the performance monitor in every view.
  * The topper and the card need data573/vr_art_topper.fmt and vr_art_card.fmt
  * (tools/make_vr_art.py). With gloves = 1
  * the left glove rests on Start and the right one is on the top right pad.
@@ -108,7 +108,7 @@ int main(int argc, char **argv) {
     /* Eye positions and targets in the scene's own space: the origin is the
      * head at recentre (identity pose), 1.65 m above the floor and 0.40 m in
      * front of the cabinet. */
-#define NVIEWS 19
+#define NVIEWS 20
     const float views[NVIEWS][6] = {
         { 0.0f, 0.0f, 0.0f,    0.0f, -0.35f, -1.0f },   /* player's eye */
         { 1.5f, 0.0f, 0.75f,   0.0f, -0.55f, -0.8f },   /* front right */
@@ -129,6 +129,7 @@ int main(int argc, char **argv) {
         { 0.40f, -0.20f, 1.80f, -2.30f, -0.75f, 0.45f },  /* the den's bookshelf and left wall */
         { 0.00f, -0.10f, 0.20f,  0.0f, 0.40f, -1.20f },   /* looking up at the back wall: posters, pot lights, lamp */
         { 0.42f, -0.42f, -0.10f, 0.615f, -0.48f, -0.75f }, /* the hand panel beside the room light slider */
+        { 0.0f, 0.0f, 0.0f,    0.55f, -0.20f, -0.75f },  /* player's eye turned right: the performance monitor */
     };
     if (argc > 5 && atoi(argv[5])) {
         /* Self-test of the two in-headset controls, with made-up controller
