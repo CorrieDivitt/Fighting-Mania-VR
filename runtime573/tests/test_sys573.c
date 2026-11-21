@@ -161,6 +161,57 @@ static void test_pads_and_adc(void) {
     g_now += 100000;
     CHECK(fabs(sys573_pad_position(s, SYS573_PAD_LEFT_BOTTOM) - 70.0) < 0.01);
 
+    /* A glove against the face (VR): the pad cannot pass it, a soft push
+     * moves it a little and the motor brings it back, a punch knocks it most
+     * of the way in and it comes back out. Left bottom is still driven out. */
+    g_now += 1000000;
+    CHECK(fabs(sys573_pad_position(s, SYS573_PAD_LEFT_BOTTOM) - 150.0) < 0.01);
+    sys573_set_pad_push(s, SYS573_PAD_LEFT_BOTTOM, 140.0, -50.0);      /* a soft push, 10 units in */
+    CHECK(fabs(sys573_pad_position(s, SYS573_PAD_LEFT_BOTTOM) - 140.0) < 0.01);
+    sys573_set_pad_push(s, SYS573_PAD_LEFT_BOTTOM, 140.0, 0.0);        /* the glove stops there */
+    g_now += 500000;                                                   /* held against the motor */
+    CHECK(fabs(sys573_pad_position(s, SYS573_PAD_LEFT_BOTTOM) - 140.0) < 0.01);
+    sys573_set_pad_push(s, SYS573_PAD_LEFT_BOTTOM, 1000.0, 0.0);       /* let go */
+    g_now += 16667;
+    {
+        double p = sys573_pad_position(s, SYS573_PAD_LEFT_BOTTOM);     /* never dropped 15: not a hit */
+        CHECK(p > 135.0 && p < 150.0);
+    }
+    g_now += 500000;
+    CHECK(fabs(sys573_pad_position(s, SYS573_PAD_LEFT_BOTTOM) - 150.0) < 0.01);
+    sys573_set_pad_push(s, SYS573_PAD_LEFT_BOTTOM, 130.0, -1200.0);    /* a punch: 20 units in one frame */
+    CHECK(game_adc_read(s, SYS573_PAD_LEFT_BOTTOM) == 255 - 130);
+    sys573_set_pad_push(s, SYS573_PAD_LEFT_BOTTOM, 1000.0, 0.0);       /* the glove is gone */
+    g_now += 50000;
+    {
+        double p = sys573_pad_position(s, SYS573_PAD_LEFT_BOTTOM);     /* still flying in */
+        CHECK(p < 100.0 && p >= 50.0);
+    }
+    g_now += 2000000;                                                  /* and the motor brings it back */
+    CHECK(fabs(sys573_pad_position(s, SYS573_PAD_LEFT_BOTTOM) - 150.0) < 0.01);
+
+    /* The motor runs a pad into its out stop: a small bounce back, then it
+     * is pressed home and lies still. Right top: "+" bit 0x08 of byte 2. */
+    w16(s, 0x1F640090u, 0x20 | 0x08);
+    g_now += 480000;                                                   /* 96 units out, not there yet */
+    CHECK(fabs(sys573_pad_position(s, SYS573_PAD_RIGHT_TOP) - 146.0) < 0.01);
+    g_now += 50000;                                                    /* arrived 30 ms ago: bounced back */
+    {
+        double p = sys573_pad_position(s, SYS573_PAD_RIGHT_TOP);
+        CHECK(p < 149.5 && p > 145.0);                                 /* a couple of units, no more */
+    }
+    g_now += 1000000;
+    CHECK(fabs(sys573_pad_position(s, SYS573_PAD_RIGHT_TOP) - 150.0) < 0.01);
+    g_now += 1000000;                                                  /* still pressed against the stop */
+    CHECK(fabs(sys573_pad_position(s, SYS573_PAD_RIGHT_TOP) - 150.0) < 0.01);
+    sys573_set_pad_speed(s, 100.0);                                    /* half speed: 1 s for the swing */
+    w16(s, 0x1F640090u, 0x20 | 0x10);                                  /* right top "-": drive in */
+    g_now += 500000;
+    CHECK(fabs(sys573_pad_position(s, SYS573_PAD_RIGHT_TOP) - 100.0) < 0.01);
+    sys573_set_pad_speed(s, 200.0);
+    g_now += 1000000;
+    w16(s, 0x1F640090u, 0x20);
+
     /* Right middle "-" (byte 3 bit 0x08) drives in; already at rest. */
     w16(s, 0x1F640098u, 0x08);
     CHECK(sys573_get_outputs(s)->motor[SYS573_PAD_RIGHT_MIDDLE] == -1);

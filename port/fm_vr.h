@@ -8,8 +8,15 @@
 /* Called from the board's input poll (emulation/GL thread). On the first call
  * with FM573_VR=1 it enables OpenXR and registers the cabinet scene. */
 void fm_vr_poll(sys573 *board, uint64_t frame);
-/* Pads a VR controller is punching right now: bit n = pad n. */
+/* Pads a VR glove counts as punching outright: bit n = pad n. Only with the
+ * old rule (FM573_VR_PAD_SNAP=1); otherwise 0, and fm_vr_pad_pushes is used. */
 uint32_t fm_vr_pads(void);
+/* Gloves against pads, for sys573_set_pad_push: per pad, the furthest out
+ * the pad can be (game units; 150 or more = nothing in the way) and how fast
+ * the glove is moving it (units per second, negative = in). Call once per
+ * input poll. Returns 0 when VR is off or its scene has stopped (all pads
+ * free). */
+int fm_vr_pad_pushes(float limit[SYS573_PAD_COUNT], float velocity[SYS573_PAD_COUNT]);
 /* Cabinet buttons held on the Touch controllers (SYS573_BTN_* bits). */
 uint32_t fm_vr_buttons(void);
 

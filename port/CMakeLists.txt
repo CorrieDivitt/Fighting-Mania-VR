@@ -28,6 +28,7 @@ set(FM_RUNTIME573_SOURCES
     ${FM_ROOT}/runtime573/src/x76f041.c
     ${CMAKE_CURRENT_SOURCE_DIR}/fm_board.c
     ${CMAKE_CURRENT_SOURCE_DIR}/fm_vr.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/fm_vr_model.c
 )
 set_source_files_properties(${FM_RUNTIME573_SOURCES} PROPERTIES
     INCLUDE_DIRECTORIES "${FM_ROOT}/runtime573/include;${PSXRECOMP_ROOT}/runtime/include"

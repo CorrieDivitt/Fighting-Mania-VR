@@ -63,14 +63,44 @@ Pasting several command lines into Command Prompt at once runs them one after an
 python tools\make_vr_models.py --src F:\FightingMania\work\models --out data573
 ```
 
-Converts the Thingiverse pad STLs into `data573\vr_pad_shell.fmm` and `vr_pad_led.fmm`, which the VR cabinet loads. Run once, or again if the STLs change.
+Converts the downloads in `work\models` into the meshes the VR cabinet loads: the Thingiverse pad STLs into `data573\vr_pad_shell.fmm` and `vr_pad_led.fmm`, and the Sketchfab glove (`work\models\gloves\scene.gltf` + `scene.bin`) into `data573\vr_glove.fmm`. Run once, or again if a download changes. Glove options if another model is used: `--glove <file>`, `--glove-forward +x`, `--glove-thumb +z`, `--glove-right`.
+
+In the headset:
+
+| Do this | What it does |
+| --- | --- |
+| Hold both grip buttons and move your hands up or down | Moves the floor and cabinet up or down with your hands; let go to leave them there |
+| Push the knob on the plate at the cabinet's right side up or down with a glove | Brightens or dims the room lights |
+| Push the knob on the plate at the cabinet's left side (red) up or down | Brightens or dims the pad lamps |
+| Hold the left stick pressed in for one second | Recentre: the cabinet comes to stand in front of you (stand up straight) |
+| Punch a pad | The pad swings back on its hinge; a real punch or a firm push is a hit, a light tap only moves it |
+
+The floor height and both sliders are remembered in `data573\vr_settings.txt`; delete that file to go back to the defaults.
+
+VR settings (type before `play_vr.bat` in the same Command Prompt, or add to the batch file; when set they win over the remembered values):
+
+| Command | What it does |
+| --- | --- |
+| `set FM573_VR_FLOOR=0.10` | Start with the VR floor raised (+) or lowered (-) this many metres |
+| `set FM573_VR_HEIGHT=1.55` | Your eye height in metres: the floor is put this far below your head at the start (default 1.65) |
+| `set FM573_VR_HEADSET_FLOOR=1` | Use the headset's own floor level instead (off by default: it came out very low through Virtual Desktop, tracker t709) |
+| `set FM573_VR_STAND=0.45` | How far your head starts from the cabinet's front, in metres (default 0.40) |
+| `set FM573_VR_LIGHT=1.5` | Room light level at the start, 0 (black room) to 3 (default 1) |
+| `set FM573_VR_GLOVE_PITCH=-15` | Tip the gloves down (-) or up (+) in degrees if they do not line up with your fists (default 0) |
+| `set FM573_VR_LAMP=1.5` | Pad lamp brightness at the start, 0 to 2 (default 1) |
+| `set FM573_VR_PAD_SNAP=1` | Old pad rule for comparison: a glove touching a pad is a full punch, no hinge physics |
+| `set FM573_PAD_SPEED=200` | How fast the motors swing the pads, in game units per second (a full swing is 100 units). Default 120, measured from video of a real cabinet; 200 is the old speed (MAME's guess). Works in VR and flat |
+| `set FM573_VR_PAD_FLEX=2` | How much a pad eases in and overshoots when its motor starts and stops: 0 none, 1 default, up to 4 |
+| `set FM573_VR_GLOVES=red` | Red gloves instead of the machine's black ones |
+
+Virtual Desktop: Streaming -> **Track Controllers** must be on, or the game gets no controllers.
 
 ```sh
-gcc -std=gnu99 -O1 -o /tmp/vr_preview tools/vr_preview.c port/fm_vr.c -Iport -Iruntime573/include -Ipsxrecomp/runtime/include $(sdl2-config --cflags --libs) -lGL -lm
-FM573_DATA=data573 /tmp/vr_preview /tmp/pv 1.0 05
+gcc -std=gnu99 -O1 -o /tmp/vr_preview tools/vr_preview.c port/fm_vr.c port/fm_vr_model.c -Iport -Iruntime573/include -Ipsxrecomp/runtime/include $(sdl2-config --cflags --libs) -lGL -lm
+FM573_DATA=data573 xvfb-run -a /tmp/vr_preview /tmp/pv 1.0 05 1
 ```
 
-Linux only (development): draws the VR cabinet with no headset to `/tmp/pv_0.ppm` ... `_3.ppm`. Arguments: output prefix, pad extension 0 to 1, lamp byte in hex (bits 0-5 pads, 40 Start, 80 Select).
+Linux only (development; needs `libsdl2-dev`): draws the VR scene with no headset to `/tmp/pv_0.ppm` ... `_10.ppm` (player's eye, front right, into the recess, control panel, left side, marquee, the room, looking down at the gloves, a pad close up, the two sliders). Arguments: output prefix, pad extension 0 to 1, lamp byte in hex (bits 0-5 pads, 40 Start, 80 Select), 1 to add the gloves (left on Start, right on the top right pad), 1 to run the self-test of the grip and slider controls instead (point `FM573_DATA` at a scratch copy of the .fmm files: it writes `vr_settings.txt` there).
 
 ## fm-runtime (the recompiled game; full steps in port/README.md)
 

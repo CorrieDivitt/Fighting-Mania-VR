@@ -27,9 +27,14 @@
  * needs to see the drop. The lit pad lamps show in the on-screen diagnostics
  * row, since a keyboard player has no cabinet to look at.
  *
- * VR (FM573_VR=1, port/fm_vr.c): a controller pushed into a pad counts as
- * that pad's key, with the same minimum hold. Touch: either stick left/right =
+ * VR (FM573_VR=1, port/fm_vr.c): a glove pushes a pad back on its hinge
+ * (sys573_set_pad_push; a punch that knocks it back is a hit, a gentle push
+ * only moves it). With FM573_VR_PAD_SNAP=1 a glove touching a pad counts as
+ * that pad's key instead, with the same minimum hold. Touch: either stick left/right =
  * Select L/R, A = Start, Y = coin, right stick click = Test.
+ *
+ * Pad motor speed: $FM573_PAD_SPEED in game units per second (a full swing is
+ * 100 units; default 120, measured from video of a real cabinet; MAME uses 200).
  *
  * Fast boot (default on, FM573_FAST_BOOT=0 to turn off): the runtime's
  * fast-forward is held through the first 2,850 frames (BIOS boot, pad
@@ -69,6 +74,13 @@
 #endif
 
 #define PSX_CPU_HZ 33868800u
+
+/* Six swings of the right middle pad in a 30 fps video of a real machine
+ * (work/video/speedvideo.mp4, 2026-11-21) open at 100 to 114 degrees per
+ * second once moving, about 108 on average: 120 units/s. At that speed the
+ * game's "85% of travel" comes 0.64 s after the motor starts (0.38 s at
+ * MAME's 200), and a full retract takes 0.83 s of the calibration's 1 s. */
+#define FM_PAD_SPEED 120.0
 
 static sys573 *s_board;
 static uint8_t *s_main_flash;
@@ -137,6 +149,14 @@ static sys573 *board_get(void) {
     s_board = sys573_create(&cfg);
     if (!s_board)
         board_fatal("sys573_create refused the configuration", dir);
+    /* Pad motor speed, in game units per second (the full swing, 90 degrees,
+     * is 100 units). FM_PAD_SPEED is measured from video of a real cabinet in
+     * play; $FM573_PAD_SPEED overrides it (200 = MAME's guess). The game runs
+     * its motors at full duty (pad_init sets duty 3 of 0..3), so this is the
+     * speed a pad really moves at. */
+    const char *speed = getenv("FM573_PAD_SPEED");
+    double units = speed && *speed ? atof(speed) : 0.0;
+    sys573_set_pad_speed(s_board, units >= 20.0 && units <= 2000.0 ? units : FM_PAD_SPEED);
     return s_board;
 }
 
@@ -350,6 +370,13 @@ static void input_poll(sys573 *b) {
             s_pad_down[i] = 0;
             sys573_set_pad_pressed(b, i, 0);
         }
+    }
+    /* VR: a glove against a pad holds it back and knocks it in (hinge physics
+     * in runtime573). With VR off this frees every pad, which changes nothing. */
+    {
+        float limit[SYS573_PAD_COUNT], velocity[SYS573_PAD_COUNT];
+        (void)fm_vr_pad_pushes(limit, velocity);
+        for (int i = 0; i < SYS573_PAD_COUNT; i++) sys573_set_pad_push(b, i, limit[i], velocity[i]);
     }
     lamps_show(b, frame);
     s_status_held = held;

@@ -101,14 +101,21 @@ set FM573_VR=1
 build\port\FightingManiaVR.exe --bios psxrecomp\bios\700b01.22g --game game\game.toml --renderer opengl --no-launcher
 ```
 
-- Stand where you want to play and put the headset on before the game starts: the cabinet's front appears about 0.45 m in front of where your head is when the session starts, facing the way you face.
-- The cabinet is at the real machine's size (870 x 1,240 x 1,905 mm, from Konami's manual). The monitor shows the game; the six pads rest folded against the side walls and swing out on their hinges to face you as the game drives them; a pad's window glows red when its lamp is on. Punch a swung-out pad with a glove.
-- Start (round, green when lit) and the two Select arrows (amber when lit) sit on the shelf below the pads. Touch one with a glove to press it.
-- Pad model: run `python tools\make_vr_models.py --src F:\FightingMania\work\models --out data573` once on the Thingiverse STLs (jencolr, thing:6893886, CC BY-SA). Without `data573\vr_pad_shell.fmm` the pads are plain blocks.
-- If the floor is at the wrong height, set `FM573_VR_HEIGHT` to your eye height in metres before starting (default 1.65).
-- A controller buzzes when your fist lands on a pad: strongly on a lit pad, lightly on any other.
+- Stand where you want to play and put the headset on before the game starts: the cabinet's front appears about 0.40 m in front of where your head is when the session starts, facing the way you face.
+- The cabinet is at the real machine's size (870 x 1,240 x 1,905 mm) and shape, built in `port/fm_vr_model.c` from the drawings in Konami's manual: side panels with the sloped top, the padded roll and control panel, the two leaning safety bars, glove holders, coin door, monitor behind its glass, and the marquee with its dot-matrix window and speakers. Plain materials in the machine's colours where a video of a real cabinet shows them (purple body, orange bar sleeves, red pads, blue and yellow panels round the monitor, black gloves), no artwork. The monitor shows the game; the six pads rest folded against the recess walls and swing out on their hinges to face you as the game drives them; a pad's lamp, recessed in the pocket on its outer edge, glows red when it is on. Punch a swung-out pad with a glove.
+- The room is dark, with soft lamps on the walls and no general light, so a lit pad is the brightest thing in view. `FM573_VR_LIGHT` sets the room light level at the start (default 1, 0 to 3).
+- Start (round, green when lit) and the two Select arrows (amber when lit) are on the control panel behind the roll. Put a glove down on one to press it: it sinks, lights and clicks.
+- Models: run `python tools\make_vr_models.py --src F:\FightingMania\work\models --out data573` once. It converts the pad STLs (jencolr, Thingiverse thing:6893886, CC BY-SA) and, if `gloves\scene.gltf` is in that folder, the boxing glove (ayumi ikeda, Sketchfab "boxing gloves", CC BY 4.0). Without `data573\vr_pad_shell.fmm` the pads are plain blocks; without `data573\vr_glove.fmm` the gloves are a plain shape.
+- You stand 0.40 m from the cabinet's front; `FM573_VR_STAND` changes that (metres). If the gloves point too high or too low against your fists, `FM573_VR_GLOVE_PITCH` tips them (degrees, + up).
+- The floor starts 1.65 m below your head (`FM573_VR_HEIGHT` sets your own eye height). To move it, hold both grip buttons and raise or lower your hands: the floor and cabinet go with them. It is remembered in `data573\vr_settings.txt`. `FM573_VR_HEADSET_FLOOR=1` uses the headset's own floor level instead (it came out too low through Virtual Desktop in the first test).
+- A slider on a plate at the cabinet's right side dims and brightens the room, and one on the left side (red) does the same for the pad lamps: push a knob up or down with a glove. Also remembered.
+- Pads swing on their hinges when a glove pushes them (`sys573_set_pad_push` in runtime573): the game reads the pad's position as on the real machine, so a punch or a firm push is a hit and a light tap only moves the pad. `FM573_VR_PAD_SNAP=1` goes back to the old rule (any touch is a punch).
+- Hold the left stick pressed in for a second to recentre.
+- The pads swing at the speed measured from video of a real cabinet (about 108 degrees per second; `FM573_PAD_SPEED`, default 120 units/s, MAME's guess is 200), and the drawn pads ease in and run a little past where the motor leaves them before settling (`FM573_VR_PAD_FLEX`).
+- Virtual Desktop: Streaming -> Track Controllers must be on, or the game gets no controllers.
+- A controller buzzes when your glove lands on a pad: harder for a faster punch, and more on a lit pad.
 - Touch controllers: **Y** = coin, **A** = Start, push **either stick left** = Select L, **either stick right** = Select R, **click the right stick** = Test (operator menu). The keyboard keys still work.
-- Lights under the shelf, left and right, show each controller's state: green = tracked, yellow = not in view, orange = not active, red = session not focused.
+- Small lights on the front of the lower body, left and right, show each controller's state: green = tracked, yellow = not in view, orange = not active, red = session not focused.
 
 ## Testing without a keyboard
 

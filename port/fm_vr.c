@@ -2,10 +2,12 @@
  * fm_vr.c - the Fighting Mania cabinet in VR (R7).
  *
  * Draws through psxrecomp573's host scene layer (psx_mod_openxr_scene): the
- * cabinet at its real size with the game on its monitor, the six punch pads
- * swinging out on their hinges and lighting as the game drives them, the
- * Start and Select buttons with their lamps, and gloves on the controllers.
- * A fist that reaches a swung-out pad punches it; a fist on a button presses it.
+ * cabinet at its real size in a dim room, with the game on its monitor, the
+ * six punch pads swinging out on their hinges and lighting as the game drives
+ * them, the Start and Select buttons with their lamps, and a boxing glove on
+ * each controller. A glove pushes a pad back on its hinge: the game reads the
+ * pad's position as on the real machine, so a punch that knocks it back is a
+ * hit and a gentle push only moves it. A glove put down on a button presses it.
  *
  * Touch buttons: either stick left/right = Select L/R, A = Start, Y = coin,
  * right stick click = Test (buttons_update below).
@@ -20,17 +22,49 @@
  * or runtime the game stays flat, as before.
  *
  * Placement: the player stands FM_VR_STAND in front of the cabinet, where the
- * head was at recentre, with the floor FM_VR_EYE_HEIGHT below that point (XR
- * LOCAL space has no floor). FM573_VR_HEIGHT overrides it in metres.
+ * head was at recentre, with the floor FM_VR_EYE_HEIGHT below that point.
  *
- * Sizes come from Konami's operator's manual (GQ918-JA, p.8 elevations):
- * 870 x 1,240 x 1,905 mm, pad rows and hinge line measured off the drawings.
- * The pad is jencolr's replica shell (tools/make_vr_models.py writes
- * data573/vr_pad_shell.fmm and vr_pad_led.fmm from the Thingiverse STLs,
- * CC BY-SA); without those files a plain block stands in. The cabinet body
- * is still plain boxes.
+ * In the headset:
+ *   Hold both grip buttons and move your hands up or down: the world (floor
+ *   and cabinet) moves with them. Let go to leave it there.
+ *   Push the knob on the plate at the cabinet's right side up or down with a
+ *   glove: it brightens or dims the room lights. The one on the left side
+ *   does the same for the pad lamps.
+ *   Hold the left stick pressed in for a second: recentre (the cabinet comes
+ *   to stand in front of where you are looking).
+ * The floor height and both sliders are remembered in
+ * <data folder>/vr_settings.txt for the next start.
+ *
+ * Settings, all optional, read once at start (they win over the saved file):
+ *   FM573_VR_HEIGHT       eye height in metres (default 1.65)
+ *   FM573_VR_FLOOR        raise (+) or lower (-) the floor, metres
+ *   FM573_VR_HEADSET_FLOOR=1  stand the cabinet on the headset's own floor
+ *                         level (the STAGE space) instead of the eye-height
+ *                         estimate. Off by default: through Virtual Desktop it
+ *                         came out far too low on the first try (2026-11-21).
+ *   FM573_VR_STAND        head to the cabinet's front in metres (default 0.40)
+ *   FM573_VR_LIGHT        room light level, 0 to 3 (default 1; the slider's start)
+ *   FM573_VR_GLOVE_PITCH  tip the gloves up (+) or down (-), degrees (default 0)
+ *   FM573_VR_LAMP         pad lamp brightness, 0 to 2 (default 1; the left slider's start)
+ *   FM573_VR_PAD_SNAP=1   the old pad rule instead of the hinge physics: a glove
+ *                         touching a pad counts as a full punch
+ *   FM573_VR_GLOVES=red   red gloves instead of the machine's black ones
+ *   FM573_VR_PAD_FLEX     how much a pad eases in and overshoots when the motor
+ *                         starts and stops it: 0 none, 1 default, up to 4
+ *
+ * Models: the cabinet and room are built in fm_vr_model.c from the operator's
+ * manual drawings (GQ918-JA, p.8 and p.10). The pad is jencolr's replica shell
+ * and the glove is ayumi ikeda's "boxing gloves": tools/make_vr_models.py
+ * writes data573/vr_pad_shell.fmm, vr_pad_led.fmm and vr_glove.fmm from your
+ * own downloads (CC BY-SA and CC BY). Without those files plain stand-ins are
+ * drawn.
+ *
+ * Light: there is no ambient term. Everything is lit by the lamps on the
+ * room's walls, the monitor's glow and the cabinet's own lamps (lit pads,
+ * Start, Select), so a lit pad is the brightest thing in view.
  */
 #include "fm_vr.h"
+#include "fm_vr_model.h"
 
 #include "sys573.h"
 #include "mod_plugins.h"
@@ -52,19 +86,9 @@
 #endif
 
 /* ---------------------------------------------------------------- layout */
-/* Cabinet frame: origin on the floor at the middle of the cabinet's front,
- * +x right, +y up, -z into the cabinet. Metres. */
-#define CAB_W        0.870f
-#define CAB_H        1.905f
-#define CAB_D        1.240f
-#define FM_VR_STAND  0.45f    /* head at recentre to the cabinet front */
+/* The cabinet's own measurements are in fm_vr_model.h. */
+#define FM_VR_STAND  0.40f    /* head at recentre to the cabinet's front (the roll) */
 #define FM_VR_EYE_HEIGHT 1.65f
-/* The pads hang on a plane that leans back: at SHELF_H it is DECK_Z0 behind
- * the front, and it recedes DECK_SLOPE per metre of height (13.7 degrees). */
-#define SHELF_H      0.765f
-#define DECK_Z0      0.150f
-#define DECK_SLOPE   0.2447f
-#define RECESS_TOP_H 1.690f   /* underside of the marquee box */
 static const float k_row_h[3] = { 1.513f, 1.265f, 1.017f };   /* pad row heights */
 #define HINGE_X      0.312f   /* hinge axis from the centre line */
 #define PAD_GAP      0.018f   /* hinge axis to the pad's near edge */
@@ -74,13 +98,25 @@ static const float k_row_h[3] = { 1.513f, 1.265f, 1.017f };   /* pad row heights
 #define PAD_SWING    1.5708f  /* folded against the side wall to facing the player */
 #define PAD_HIT_R    0.125f   /* a fist this close to a pad's centre is on it */
 #define PAD_HIT_MIN  0.25f    /* the pad must be at least this far out (0..1) */
-#define MONITOR_W    0.406f   /* 20-inch 4:3 picture */
-#define MONITOR_H    0.305f
-#define MONITOR_BACK 0.270f   /* behind the hinge plane */
-#define BUTTON_Y     0.815f   /* top of the shelf the buttons sit on */
-#define BUTTON_Z    -0.070f
-#define BUTTON_DX    0.075f   /* Select buttons either side of Start */
-#define BUTTON_HIT_R 0.045f
+#define PAD_LAMP_X   0.041f   /* the LED board in the pad's pocket: along the pad from its hinge edge */
+#define PAD_LAMP_Z   0.044f   /*   and its top, above the back plate (the face is at 0.070 to 0.075) */
+/* Gloves. Glove frame: origin in the palm (the controller's grip point), -z
+ * out through the knuckles, +y the thumb side. */
+#define GLOVE_FRONT    0.070f /* palm to the punch point at the front of the knuckles */
+#define GLOVE_BALL_Z  -0.020f /* the mitt, as a ball, for pressing buttons */
+#define GLOVE_BALL_R   0.070f
+#define GRIP_TO_AIM    0.87f  /* radians from the grip pose's -z down to the punch line,
+                                 used only when the aim pose is not tracked */
+#define BUTTON_PRESS_R 0.055f /* a glove this near a button's axis can press it */
+#define BUTTON_TRAVEL  0.008f /* how far a pressed button sinks */
+#define GRAB_ON        0.75f  /* both grips squeezed this far: the world follows the hands */
+#define GRAB_OFF       0.40f
+#define LIGHT_MAX      3.0f   /* room light level with the slider at the top */
+#define LAMP_MAX       2.0f   /* pad lamp brightness with its slider at the top */
+#define PAD_FACE       0.068f /* the pad's face above its back plate, where a glove meets it */
+#define PAD_RED        0.80f, 0.10f, 0.08f   /* the pads are red on the real machine */
+#define PUSH_NONE      1000.0f /* pad limit meaning "nothing in the way" (game units) */
+#define RECENTRE_HOLD  1.0f   /* seconds to hold the left stick in */
 
 /* ------------------------------------------------------------- GL loading */
 #define GLF(type, name) static type p_##name;
@@ -98,7 +134,10 @@ GLF(PFNGLGETUNIFORMLOCATIONPROC, glGetUniformLocation)
 GLF(PFNGLUSEPROGRAMPROC, glUseProgram)
 GLF(PFNGLUNIFORMMATRIX4FVPROC, glUniformMatrix4fv)
 GLF(PFNGLUNIFORM4FPROC, glUniform4f)
+GLF(PFNGLUNIFORM2FPROC, glUniform2f)
 GLF(PFNGLUNIFORM1IPROC, glUniform1i)
+GLF(PFNGLUNIFORM4FVPROC, glUniform4fv)
+GLF(PFNGLUNIFORM3FVPROC, glUniform3fv)
 GLF(PFNGLGENVERTEXARRAYSPROC, glGenVertexArrays)
 GLF(PFNGLBINDVERTEXARRAYPROC, glBindVertexArray)
 GLF(PFNGLGENBUFFERSPROC, glGenBuffers)
@@ -114,7 +153,8 @@ static int gl_load(void) {
     L(glCreateShader) L(glShaderSource) L(glCompileShader) L(glGetShaderiv)
     L(glCreateProgram) L(glAttachShader) L(glLinkProgram) L(glGetProgramiv)
     L(glDeleteShader) L(glBindAttribLocation) L(glGetUniformLocation) L(glUseProgram)
-    L(glUniformMatrix4fv) L(glUniform4f) L(glUniform1i) L(glGenVertexArrays)
+    L(glUniformMatrix4fv) L(glUniform4f) L(glUniform2f) L(glUniform1i) L(glUniform4fv)
+    L(glUniform3fv) L(glGenVertexArrays)
     L(glBindVertexArray) L(glGenBuffers) L(glBindBuffer) L(glBufferData)
     L(glEnableVertexAttribArray) L(glVertexAttribPointer) L(glActiveTexture)
     L(glBindFramebuffer)
@@ -123,28 +163,39 @@ static int gl_load(void) {
 }
 
 /* ---------------------------------------------------------------- shaders */
-/* mode 0: lit colour, 1: game texture (u_color.rgb = brightness), 2: unlit
- * colour. Colours are display-encoded sRGB; a linear-only swapchain gets them
- * decoded (u_linear). */
+/* mode 0: lit by the scene's lamps (no ambient), 1: game texture (u_color.rgb
+ * = brightness), 2: unlit colour (lamps, the things that glow), 3: unlit LED
+ * dot matrix (u_dots = columns, rows across uv 0..1). Colour = u_color x the
+ * vertex colour. Colours are display-encoded sRGB; a linear-only swapchain
+ * gets them decoded (u_linear). A lamp is xyz = position, w = reach in
+ * metres (its light halves at that distance), with a colour. */
+#define MAX_LIGHTS 28
 static const char *k_vs =
     "#version 330 core\n"
-    "in vec3 a_pos; in vec3 a_nrm; in vec2 a_uv;\n"
+    "in vec3 a_pos; in vec3 a_nrm; in vec2 a_uv; in vec3 a_col;\n"
     "uniform mat4 u_mvp; uniform mat4 u_model;\n"
-    "out vec3 v_nrm; out vec2 v_uv;\n"
-    "void main(){ v_nrm = mat3(u_model) * a_nrm; v_uv = a_uv;\n"
+    "out vec3 v_nrm; out vec2 v_uv; out vec3 v_col; out vec3 v_wpos;\n"
+    "void main(){ v_nrm = mat3(u_model) * a_nrm; v_uv = a_uv; v_col = a_col;\n"
+    "  v_wpos = (u_model * vec4(a_pos, 1.0)).xyz;\n"
     "  gl_Position = u_mvp * vec4(a_pos, 1.0); }\n";
 static const char *k_fs =
     "#version 330 core\n"
-    "in vec3 v_nrm; in vec2 v_uv; out vec4 o;\n"
+    "in vec3 v_nrm; in vec2 v_uv; in vec3 v_col; in vec3 v_wpos; out vec4 o;\n"
     "uniform vec4 u_color; uniform int u_mode; uniform int u_linear; uniform sampler2D u_tex;\n"
-    "void main(){ vec3 c;\n"
+    "uniform int u_nl; uniform vec4 u_lpos[28]; uniform vec3 u_lcol[28]; uniform vec2 u_dots;\n"
+    "void main(){ vec3 c; vec3 base = u_color.rgb * v_col;\n"
     "  if (u_mode == 1) c = texture(u_tex, v_uv).rgb * u_color.rgb;\n"
-    "  else if (u_mode == 2) c = u_color.rgb;\n"
-    "  else { vec3 n = normalize(v_nrm);\n"
-    "    float l = 0.35 + 0.65 * max(dot(n, normalize(vec3(0.3, 0.8, 0.5))), 0.0);\n"
-    "    c = u_color.rgb * l; }\n"
+    "  else if (u_mode == 2) c = base;\n"
+    "  else if (u_mode == 3) { vec2 g = fract(v_uv * u_dots) - 0.5;\n"
+    "    c = base * smoothstep(0.42, 0.28, length(g)) + vec3(0.006); }\n"
+    "  else { vec3 n = normalize(v_nrm); vec3 l = vec3(0.0);\n"
+    "    for (int i = 0; i < u_nl; i++) { vec3 d = u_lpos[i].xyz - v_wpos; float r2 = dot(d, d);\n"
+    "      float nl = (dot(n, d) * inversesqrt(r2 + 1e-6) + 0.3) / 1.3;\n"
+    "      float reach = u_lpos[i].w;\n"
+    "      l += u_lcol[i] * max(nl, 0.0) / (1.0 + r2 / (reach * reach)); }\n"
+    "    c = base * l; }\n"
     "  if (u_linear != 0) c = pow(max(c, vec3(0.0)), vec3(2.2));\n"
-    "  o = vec4(c, 1.0); }\n";
+    "  o = vec4(c, u_color.a); }\n";
 
 typedef struct { float m[16]; } mat4;
 
@@ -187,14 +238,22 @@ static const float k_cube[] = {
 
 static int s_ready = -1;            /* -1 not tried, 0 failed, 1 ready */
 static GLuint s_prog;
-static GLint u_mvp, u_model, u_color, u_mode, u_linear, u_tex;
+static GLint u_mvp, u_model, u_color, u_mode, u_linear, u_tex, u_nl, u_lpos, u_lcol, u_dots;
 static sys573 *s_board;
 static volatile uint32_t s_vr_pads;     /* pads a fist is on, bit = pad */
-static volatile uint32_t s_vr_touch;    /* cabinet buttons a fist is on (SYS573_BTN_*) */
+static volatile uint32_t s_vr_touch;    /* cabinet buttons a glove is on (SYS573_BTN_*) */
+static volatile uint32_t s_vr_buttons;  /* cabinet buttons held on the Touch controllers */
+/* Gloves against pads, for the emulation thread (fm_vr_pad_pushes): the
+ * furthest in each pad has been held since the last time it was taken. */
+static volatile float s_push_limit[SYS573_PAD_COUNT], s_push_vel[SYS573_PAD_COUNT];
+static volatile uint32_t s_push_seq, s_push_taken;
+static volatile uint32_t s_recentre_request;
 
-/* A drawable: its own VAO/VBO, 8 floats per vertex (pos, normal, uv). */
+/* A drawable: its own VAO/VBO, FM_VTX floats per vertex (pos, normal, uv,
+ * colour). */
 typedef struct { GLuint vao, vbo; GLsizei count; } fm_mesh;
-static fm_mesh s_cube, s_cyl, s_prism, s_pad_shell, s_pad_led;
+static fm_mesh s_cube, s_cyl, s_prism, s_pad_shell, s_pad_led, s_cabinet, s_room, s_glove[2];
+static int s_glove_plain;   /* 1: the stand-in glove (it carries its own colours) */
 
 static GLuint compile(GLenum type, const char *src) {
     GLuint sh = p_glCreateShader(type);
@@ -206,17 +265,36 @@ static GLuint compile(GLenum type, const char *src) {
     return sh;
 }
 
-static void mesh_upload(fm_mesh *m, const float *v8, size_t vertices) {
+static void mesh_upload(fm_mesh *m, const float *v, size_t vertices) {
+    const GLsizei stride = FM_VTX * sizeof(float);
     p_glGenVertexArrays(1, &m->vao);
     p_glBindVertexArray(m->vao);
     p_glGenBuffers(1, &m->vbo);
     p_glBindBuffer(GL_ARRAY_BUFFER, m->vbo);
-    p_glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(vertices * 8 * sizeof(float)), v8, GL_STATIC_DRAW);
-    for (GLuint i = 0; i < 3; i++) p_glEnableVertexAttribArray(i);
-    p_glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 8 * sizeof(float), (void *)0);
-    p_glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 8 * sizeof(float), (void *)(3 * sizeof(float)));
-    p_glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, 8 * sizeof(float), (void *)(6 * sizeof(float)));
+    p_glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(vertices * FM_VTX * sizeof(float)), v, GL_STATIC_DRAW);
+    for (GLuint i = 0; i < 4; i++) p_glEnableVertexAttribArray(i);
+    p_glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, stride, (void *)0);
+    p_glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, stride, (void *)(3 * sizeof(float)));
+    p_glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, stride, (void *)(6 * sizeof(float)));
+    p_glVertexAttribPointer(3, 3, GL_FLOAT, GL_FALSE, stride, (void *)(8 * sizeof(float)));
     m->count = (GLsizei)vertices;
+}
+
+/* Upload vertices given as `in_stride` floats each (6: pos, normal; 8: + uv;
+ * FM_VTX: + colour), filling what is missing with uv 0 and white. mirror_x
+ * flips the mesh left to right (the other hand's glove). */
+static void mesh_upload_from(fm_mesh *m, const float *in, size_t vertices, int in_stride, int mirror_x) {
+    float *v = (float *)malloc(vertices * FM_VTX * sizeof(float));
+    if (!v) return;
+    for (size_t i = 0; i < vertices; i++) {
+        float *o = v + i * FM_VTX;
+        const float *s = in + i * (size_t)in_stride;
+        o[6] = o[7] = 0; o[8] = o[9] = o[10] = 1;
+        memcpy(o, s, (size_t)in_stride * sizeof(float));
+        if (mirror_x) { o[0] = -o[0]; o[3] = -o[3]; }
+    }
+    mesh_upload(m, v, vertices);
+    free(v);
 }
 
 /* Upright prism with n sides: radius 1 around +z, from z = 0 to z = 1, flat
@@ -235,12 +313,13 @@ static void mesh_prism(fm_mesh *m, int n) {
         PV(0, 0, 1, 0, 0, 1);     PV(x0, y0, 1, 0, 0, 1);   PV(x1, y1, 1, 0, 0, 1);
     }
 #undef PV
-    mesh_upload(m, v, k / 8);
+    mesh_upload_from(m, v, k / 8, 8, 0);
     free(v);
 }
 
-/* tools/make_vr_models.py output: "FMM1", uint32 count, count x 6 floats. */
-static void mesh_load(fm_mesh *m, const char *name) {
+/* tools/make_vr_models.py output: "FMM1", uint32 count, count x 6 floats
+ * (position, normal). A second mesh, if given, gets the same data mirrored. */
+static void mesh_load(fm_mesh *m, fm_mesh *mirrored, const char *name) {
     const char *dir = getenv("FM573_DATA");
     if (!dir || !*dir) dir = FM573_DATA_DIR;
     char path[1024];
@@ -252,16 +331,58 @@ static void mesh_load(fm_mesh *m, const char *name) {
     if (fread(magic, 1, 4, f) == 4 && memcmp(magic, "FMM1", 4) == 0 &&
         fread(&n, 4, 1, f) == 1 && n > 0 && n <= 3000000u && n % 3u == 0) {
         float *in = (float *)malloc((size_t)n * 6 * sizeof(float));
-        float *v = (float *)malloc((size_t)n * 8 * sizeof(float));
-        if (in && v && fread(in, 6 * sizeof(float), n, f) == n) {
-            for (uint32_t i = 0; i < n; i++) {
-                memcpy(v + (size_t)i * 8, in + (size_t)i * 6, 6 * sizeof(float));
-                v[(size_t)i * 8 + 6] = v[(size_t)i * 8 + 7] = 0;
-            }
-            mesh_upload(m, v, n);
+        if (in && fread(in, 6 * sizeof(float), n, f) == n) {
+            mesh_upload_from(m, in, n, 6, 0);
+            if (mirrored) mesh_upload_from(mirrored, in, n, 6, 1);
         }
-        free(in); free(v);
+        free(in);
     }
+    fclose(f);
+}
+
+static float env_float(const char *name, float fallback, float lo, float hi) {
+    const char *s = getenv(name);
+    if (!s || !*s) return fallback;
+    float v = (float)atof(s);
+    return v < lo ? lo : v > hi ? hi : v;
+}
+
+static float s_stand = FM_VR_STAND, s_eye_height = FM_VR_EYE_HEIGHT, s_light = 1.0f, s_glove_pitch;
+static float s_floor_adjust;      /* how far the world has been raised (+) or lowered */
+static float s_lamp = 1.0f;       /* pad lamp brightness, 0..LAMP_MAX */
+static int s_pad_snap;            /* FM573_VR_PAD_SNAP: touch = punch, no hinge physics */
+static float s_flex = 1.0f;       /* FM573_VR_PAD_FLEX: how loosely the drawn pads follow the board (pads_seen_update) */
+static int s_gloves_red;          /* FM573_VR_GLOVES=red */
+static int s_headset_floor;       /* FM573_VR_HEADSET_FLOOR: use the runtime's floor level */
+
+/* What the player sets in the headset, kept between runs. */
+static void settings_path(char *path, size_t n) {
+    const char *dir = getenv("FM573_DATA");
+    if (!dir || !*dir) dir = FM573_DATA_DIR;
+    snprintf(path, n, "%s/vr_settings.txt", dir);
+}
+
+static void settings_load(void) {
+    char path[1024], key[32];
+    float v;
+    settings_path(path, sizeof path);
+    FILE *f = fopen(path, "r");
+    if (!f) return;
+    while (fscanf(f, "%31s %f", key, &v) == 2) {
+        if (!(v == v)) continue;
+        if (!strcmp(key, "floor") && v > -1.5f && v < 1.5f) s_floor_adjust = v;
+        if (!strcmp(key, "light") && v >= 0.0f && v <= LIGHT_MAX) s_light = v;
+        if (!strcmp(key, "lamp") && v >= 0.0f && v <= LAMP_MAX) s_lamp = v;
+    }
+    fclose(f);
+}
+
+static void settings_save(void) {
+    char path[1024];
+    settings_path(path, sizeof path);
+    FILE *f = fopen(path, "w");
+    if (!f) return;
+    fprintf(f, "floor %.4f\nlight %.4f\nlamp %.4f\n", (double)s_floor_adjust, (double)s_light, (double)s_lamp);
     fclose(f);
 }
 
@@ -274,6 +395,7 @@ static int gl_setup(void) {
     p_glBindAttribLocation(s_prog, 0, "a_pos");
     p_glBindAttribLocation(s_prog, 1, "a_nrm");
     p_glBindAttribLocation(s_prog, 2, "a_uv");
+    p_glBindAttribLocation(s_prog, 3, "a_col");
     p_glLinkProgram(s_prog);
     p_glDeleteShader(vs); p_glDeleteShader(fs);
     GLint ok = 0;
@@ -285,12 +407,48 @@ static int gl_setup(void) {
     u_mode = p_glGetUniformLocation(s_prog, "u_mode");
     u_linear = p_glGetUniformLocation(s_prog, "u_linear");
     u_tex = p_glGetUniformLocation(s_prog, "u_tex");
-    mesh_upload(&s_cube, k_cube, sizeof k_cube / (8 * sizeof(float)));
+    u_nl = p_glGetUniformLocation(s_prog, "u_nl");
+    u_lpos = p_glGetUniformLocation(s_prog, "u_lpos");
+    u_lcol = p_glGetUniformLocation(s_prog, "u_lcol");
+    u_dots = p_glGetUniformLocation(s_prog, "u_dots");
+    mesh_upload_from(&s_cube, k_cube, sizeof k_cube / (8 * sizeof(float)), 8, 0);
     mesh_prism(&s_cyl, 24);
     mesh_prism(&s_prism, 3);
-    mesh_load(&s_pad_shell, "vr_pad_shell.fmm");
-    mesh_load(&s_pad_led, "vr_pad_led.fmm");
-    return s_cube.count > 0;
+    mesh_load(&s_pad_shell, NULL, "vr_pad_shell.fmm");
+    mesh_load(&s_pad_led, NULL, "vr_pad_led.fmm");
+    /* Gloves: the mesh is the left hand; the right is its mirror image. */
+    mesh_load(&s_glove[0], &s_glove[1], "vr_glove.fmm");
+    fm_vbuf b;
+    if (!s_glove[0].count) {
+        fm_vbuf_init(&b);
+        fm_model_glove(&b);
+        if (b.count) {
+            mesh_upload_from(&s_glove[0], b.v, b.count, FM_VTX, 0);
+            mesh_upload_from(&s_glove[1], b.v, b.count, FM_VTX, 1);
+            s_glove_plain = 1;
+        }
+        fm_vbuf_free(&b);
+    }
+    fm_vbuf_init(&b);
+    fm_model_cabinet(&b);
+    if (b.count) mesh_upload(&s_cabinet, b.v, b.count);
+    fm_vbuf_free(&b);
+    fm_vbuf_init(&b);
+    fm_model_room(&b);
+    if (b.count) mesh_upload(&s_room, b.v, b.count);
+    fm_vbuf_free(&b);
+    s_eye_height = env_float("FM573_VR_HEIGHT", FM_VR_EYE_HEIGHT, 0.5f, 2.5f);
+    { const char *h = getenv("FM573_VR_HEADSET_FLOOR"); s_headset_floor = h && *h && *h != '0'; }
+    settings_load();
+    s_floor_adjust = env_float("FM573_VR_FLOOR", s_floor_adjust, -1.5f, 1.5f);
+    s_stand = env_float("FM573_VR_STAND", FM_VR_STAND, 0.0f, 1.5f);
+    s_light = env_float("FM573_VR_LIGHT", s_light, 0.0f, LIGHT_MAX);
+    s_lamp = env_float("FM573_VR_LAMP", s_lamp, 0.0f, LAMP_MAX);
+    { const char *h = getenv("FM573_VR_PAD_SNAP"); s_pad_snap = h && *h && *h != '0'; }
+    s_flex = env_float("FM573_VR_PAD_FLEX", 1.0f, 0.0f, 4.0f);
+    { const char *h = getenv("FM573_VR_GLOVES"); s_gloves_red = h && (*h == 'r' || *h == 'R'); }
+    s_glove_pitch = env_float("FM573_VR_GLOVE_PITCH", 0.0f, -90.0f, 90.0f) * 0.0174533f;
+    return s_cube.count > 0 && s_cabinet.count > 0;
 }
 
 /* ------------------------------------------------------------- the world */
@@ -307,10 +465,17 @@ static mat4 m_rot_z(float a) {
 static void m_point(const mat4 *m, float x, float y, float z, float out[3]) {
     for (int i = 0; i < 3; i++) out[i] = m->m[i] * x + m->m[4 + i] * y + m->m[8 + i] * z + m->m[12 + i];
 }
+/* A point in XR space seen from a rigid frame (rotation + translation). */
+static void m_point_into(const mat4 *m, const float p[3], float out[3]) {
+    float d[3] = { p[0] - m->m[12], p[1] - m->m[13], p[2] - m->m[14] };
+    for (int i = 0; i < 3; i++) out[i] = m->m[i * 4] * d[0] + m->m[i * 4 + 1] * d[1] + m->m[i * 4 + 2] * d[2];
+}
 
 /* Cabinet frame in raw XR LOCAL space: the recentre point turned to the
  * head's yaw at recentre and dropped to the floor is where the player stands;
- * the cabinet's front is FM_VR_STAND ahead of it. */
+ * the cabinet's front is s_stand ahead of it. The floor is s_eye_height below
+ * the head at recentre (or, with FM573_VR_HEADSET_FLOOR=1, the runtime's own
+ * floor level), moved by s_floor_adjust: what the player set with the grips. */
 static mat4 cabinet_frame(const PSXModOpenXRSceneEye *e) {
     float q[4] = { 0, 0, 0, 1 };
     float px = 0, py = 0, pz = 0;
@@ -324,29 +489,83 @@ static mat4 cabinet_frame(const PSXModOpenXRSceneEye *e) {
         px = (float)e->origin_position_m[0]; py = (float)e->origin_position_m[1];
         pz = (float)e->origin_position_m[2];
     }
-    float height = FM_VR_EYE_HEIGHT;
-    const char *h = getenv("FM573_VR_HEIGHT");
-    if (h && *h) { float v = (float)atof(h); if (v > 0.5f && v < 2.5f) height = v; }
-    return m_mul(m_mul(m_translate(px, py - height, pz), m_quat(q)), m_translate(0, 0, -FM_VR_STAND));
+    float floor_y = py - s_eye_height;
+    int real_floor = e->floor_valid && s_headset_floor;
+    if (real_floor) floor_y = e->floor_y_m;
+    static int s_floor_said = -1;
+    if (s_floor_said != (int)e->floor_valid) {   /* once, for the log: what the headset says its floor is */
+        s_floor_said = (int)e->floor_valid;
+        if (e->floor_valid)
+            fprintf(stderr, "[fm_vr] floor: the headset puts its floor %.2f m below the head at recentre; using %.2f m%s\n",
+                    (double)(py - e->floor_y_m), (double)(py - floor_y), real_floor ? " (the headset's)" : " (eye height)");
+        else
+            fprintf(stderr, "[fm_vr] floor: no floor level from the headset; using %.2f m below the head at recentre\n",
+                    (double)(py - floor_y));
+    }
+    return m_mul(m_mul(m_translate(px, floor_y + s_floor_adjust, pz), m_quat(q)), m_translate(0, 0, -s_stand));
 }
 
 static mat4 s_vp, s_cab, s_deck;   /* view-projection; cabinet frame; pad plane */
 
-static void draw_mesh(const fm_mesh *mesh, mat4 model, float r, float g, float b, int mode) {
+static void draw_mesh_a(const fm_mesh *mesh, mat4 model, float r, float g, float b, float a, int mode) {
     if (!mesh->count) return;
     mat4 mvp = m_mul(s_vp, model);
     p_glBindVertexArray(mesh->vao);
     p_glUniformMatrix4fv(u_mvp, 1, GL_FALSE, mvp.m);
     p_glUniformMatrix4fv(u_model, 1, GL_FALSE, model.m);
-    p_glUniform4f(u_color, r, g, b, 1);
+    p_glUniform4f(u_color, r, g, b, a);
     p_glUniform1i(u_mode, mode);
     glDrawArrays(GL_TRIANGLES, 0, mesh->count);
+}
+
+static void draw_mesh(const fm_mesh *mesh, mat4 model, float r, float g, float b, int mode) {
+    draw_mesh_a(mesh, model, r, g, b, 1.0f, mode);
 }
 
 /* A box given by its centre and size, in the frame `f`. */
 static void draw_box_in(mat4 f, float x, float y, float z, float sx, float sy, float sz,
                         float r, float g, float b, int mode) {
     draw_mesh(&s_cube, m_mul(f, m_mul(m_translate(x, y, z), m_scale(sx, sy, sz))), r, g, b, mode);
+}
+
+/* ----------------------------------------------------------------- lamps */
+static float s_lpos[MAX_LIGHTS * 4], s_lcol[MAX_LIGHTS * 3];
+static int s_nlights;
+
+static void light_add(const mat4 *frame, float x, float y, float z, float reach, float r, float g, float b) {
+    if (s_nlights >= MAX_LIGHTS) return;
+    m_point(frame, x, y, z, &s_lpos[s_nlights * 4]);
+    s_lpos[s_nlights * 4 + 3] = reach;
+    s_lcol[s_nlights * 3] = r; s_lcol[s_nlights * 3 + 1] = g; s_lcol[s_nlights * 3 + 2] = b;
+    s_nlights++;
+}
+
+/* The room's lamps: an upright light bar on the wall and the soft pool it
+ * throws. Cabinet frame. The two behind the player are whiter and reach
+ * further: they are what shows the cabinet's front and the gloves. */
+typedef struct { float x, y, z, reach, r, g, b; int on_side_wall; } room_lamp;
+#define WALL_OFF 0.30f
+static const room_lamp k_room_lamps[8] = {
+    { -ROOM_HALF_W + WALL_OFF, 1.25f, -0.70f, 1.40f, 0.40f, 0.50f, 1.00f, 1 },
+    {  ROOM_HALF_W - WALL_OFF, 1.25f, -0.70f, 1.40f, 0.40f, 0.50f, 1.00f, 1 },
+    { -ROOM_HALF_W + WALL_OFF, 1.25f,  1.50f, 1.40f, 0.40f, 0.50f, 1.00f, 1 },
+    {  ROOM_HALF_W - WALL_OFF, 1.25f,  1.50f, 1.40f, 0.40f, 0.50f, 1.00f, 1 },
+    { -1.45f, 1.25f, -ROOM_BACK + WALL_OFF, 1.40f, 0.40f, 0.50f, 1.00f, 0 },
+    {  1.45f, 1.25f, -ROOM_BACK + WALL_OFF, 1.40f, 0.40f, 0.50f, 1.00f, 0 },
+    { -1.25f, 1.35f, ROOM_FRONT - WALL_OFF, 2.40f, 0.66f, 0.72f, 0.95f, 0 },
+    {  1.25f, 1.35f, ROOM_FRONT - WALL_OFF, 2.40f, 0.66f, 0.72f, 0.95f, 0 },
+};
+
+static void draw_room(void) {
+    draw_mesh(&s_room, s_cab, 1, 1, 1, 0);
+    for (int i = 0; i < 8; i++) {
+        const room_lamp *l = &k_room_lamps[i];
+        float k = 0.60f * (s_light > 1.0f ? 1.0f : s_light);   /* the bar itself: a soft glow, not a glare */
+        float wx = l->on_side_wall ? (l->x < 0 ? -ROOM_HALF_W + 0.02f : ROOM_HALF_W - 0.02f) : l->x;
+        float wz = l->on_side_wall ? l->z : (l->z < 0 ? -ROOM_BACK + 0.02f : ROOM_FRONT - 0.02f);
+        draw_box_in(s_cab, wx, l->y, wz, l->on_side_wall ? 0.03f : 0.05f, 0.90f, l->on_side_wall ? 0.05f : 0.03f,
+                    l->r * k, l->g * k, l->b * k, 2);
+    }
 }
 
 /* How far out a pad is, 0 (folded against the side wall) to 1 (facing the
@@ -357,60 +576,349 @@ static float pad_out(int pad) {
     return t < 0 ? 0.0f : t > 1 ? 1.0f : (float)t;
 }
 
+/* Where a glove is holding each pad this frame, in game units (PUSH_NONE:
+ * nothing in the way). The pad is drawn no further out than this, so it gives
+ * under the glove at once, without waiting for the board to catch up. */
+static float s_touch_limit[SYS573_PAD_COUNT] = { PUSH_NONE, PUSH_NONE, PUSH_NONE, PUSH_NONE, PUSH_NONE, PUSH_NONE };
+
+/* What the eye sees of a pad's swing. The board moves a pad at a dead-steady
+ * speed and stops it dead (MAME's model; in play the game cuts the motor at
+ * 85% of the travel, well short of the end stop). A real pad has weight and
+ * its arm some give: it eases into a swing, runs a little past where the
+ * motor leaves it and settles back (video of a real cabinet, 2026-11-21).
+ * So the drawn pad follows the board's position like a weight on a stiff
+ * spring: FLEX_W rad/s, damping FLEX_Z, about 3 units of overshoot at 120
+ * units/s. Only the picture: the game still reads the board's position.
+ * While a glove holds the pad, or the board moves it faster than a motor can
+ * (it has been knocked), the drawn pad is the board's, with no lag.
+ * Game units (50 rest .. 150 out). Once per frame (eye 0, XR thread). */
+#define FLEX_W     25.0f
+#define FLEX_Z     0.25f
+#define FLEX_FAST  260.0f   /* units/s: quicker than this is a knock, not the motor */
+static float s_pad_seen[SYS573_PAD_COUNT], s_pad_seen_v[SYS573_PAD_COUNT], s_pad_board[SYS573_PAD_COUNT];
+static int s_pad_seen_ok;
+
+static void pads_seen_update(float dt) {
+    for (int pad = 0; pad < SYS573_PAD_COUNT; pad++) {
+        float m = 50.0f + 100.0f * pad_out(pad);
+        float mv = s_pad_seen_ok && dt > 0 ? (m - s_pad_board[pad]) / dt : 0.0f;
+        s_pad_board[pad] = m;
+        if (!s_pad_seen_ok || s_flex <= 0.0f || s_touch_limit[pad] < PUSH_NONE || fabsf(mv) > FLEX_FAST) {
+            s_pad_seen[pad] = m;
+            s_pad_seen_v[pad] = mv < -FLEX_FAST ? -FLEX_FAST : mv > FLEX_FAST ? FLEX_FAST : mv;
+            continue;
+        }
+        float x = s_pad_seen[pad], v = s_pad_seen_v[pad], w = FLEX_W / sqrtf(s_flex), h = dt / 4.0f;
+        for (int i = 0; i < 4; i++) {
+            v += (-w * w * (x - m) - 2.0f * FLEX_Z * w * v) * h;
+            x += v * h;
+            if (x > 150.0f) { x = 150.0f; if (v > 0) v = -0.5f * v; }   /* the end stops */
+            if (x < 50.0f) { x = 50.0f; if (v < 0) v = 0.0f; }
+        }
+        s_pad_seen[pad] = x; s_pad_seen_v[pad] = v;
+    }
+    s_pad_seen_ok = 1;
+}
+
+static float pad_shown(int pad) {
+    float out = s_pad_seen_ok ? (s_pad_seen[pad] - 50.0f) / 100.0f : pad_out(pad);
+    float held = (s_touch_limit[pad] - 50.0f) / 100.0f;
+    if (held < out) out = held;
+    return out < 0 ? 0.0f : out > 1 ? 1.0f : out;
+}
+
 /* Pad frame in XR space: x from the hinge-side edge along the pad, y across
  * it, z out of its face. Pads 0-2 are the left column top to bottom, 3-5 the
- * right. The hinge axis runs up the leaning pad plane. */
+ * right. The hinge axes stand upright on the pad plane. */
 static mat4 pad_frame(int pad, float out) {
     float side = pad < 3 ? 1.0f : -1.0f;              /* +1: swings toward +x */
     float a = out * PAD_SWING, sn = sinf(a), cs = cosf(a);
-    float cos_t = 1.0f / sqrtf(1.0f + DECK_SLOPE * DECK_SLOPE);
     mat4 m = m_identity();
     /* columns: pad x = radial, pad y = normal x radial, pad z = normal */
     m.m[0] = side * sn; m.m[1] = 0;    m.m[2] = -cs;
     m.m[4] = 0;         m.m[5] = side; m.m[6] = 0;
     m.m[8] = side * cs; m.m[9] = 0;    m.m[10] = sn;
     m.m[12] = -side * HINGE_X + m.m[0] * PAD_GAP;
-    m.m[13] = (k_row_h[pad % 3] - SHELF_H) / cos_t;
+    m.m[13] = k_row_h[pad % 3];
     m.m[14] = m.m[2] * PAD_GAP;
     return m_mul(s_deck, m);
 }
 
-/* Punches and button presses. Fist positions are in XR space. Evaluated once
- * per frame (eye 0, XR thread). Each fist that newly lands on a pad gets a
- * vibration: strong on a lit pad (the one to hit), lighter on any other. */
+/* All the lamps for this frame, in XR space, handed to the shader. */
+static void lights_update(uint8_t lamps) {
+    s_nlights = 0;
+    for (int i = 0; i < 8; i++) {
+        const room_lamp *l = &k_room_lamps[i];
+        light_add(&s_cab, l->x, l->y, l->z, l->reach, l->r * s_light, l->g * s_light, l->b * s_light);
+    }
+    /* The monitor's glow on the recess, the pads and the control panel. */
+    light_add(&s_deck, 0, MONITOR_Y, -GLASS_BACK + 0.10f, 0.30f, 0.42f, 0.48f, 0.60f);
+    /* A lit pad: its lamp is down in the pocket on the pad's hinge side, so
+     * the light stays on the pocket's walls and does not wash over the face. */
+    for (int pad = 0; pad < SYS573_PAD_COUNT; pad++)
+        if ((lamps >> pad) & 1) {
+            mat4 f = pad_frame(pad, pad_shown(pad));
+            /* Brightness: up to 1 the lamp just gets stronger; past 1 it turns
+             * white-hot and its light reaches a little further out of the pocket. */
+            float over = s_lamp > 1.0f ? s_lamp - 1.0f : 0.0f, k = s_lamp * (1.0f + 0.4f * over);
+            for (int i = -1; i <= 1; i += 2)
+                light_add(&f, PAD_LAMP_X, (float)i * 0.034f, PAD_LAMP_Z + 0.010f, 0.030f + 0.010f * over,
+                          2.6f * k, 0.20f * k, 0.10f * k);
+        }
+    if (lamps & SYS573_LAMP_START)
+        light_add(&s_cab, 0, BUTTON_Y + 0.06f, -BUTTON_DEPTH, 0.09f, 0.15f, 0.8f, 0.25f);
+    if (lamps & SYS573_LAMP_SELECT)
+        for (int i = -1; i <= 1; i += 2)
+            light_add(&s_cab, (float)i * BUTTON_DX, BUTTON_Y + 0.06f, -BUTTON_DEPTH, 0.09f, 0.8f, 0.55f, 0.08f);
+    p_glUniform1i(u_nl, s_nlights);
+    if (s_nlights) {
+        p_glUniform4fv(u_lpos, s_nlights, s_lpos);
+        p_glUniform3fv(u_lcol, s_nlights, s_lcol);
+    }
+}
+
+/* ---------------------------------------------------------------- gloves */
+/* Where a hand's glove goes: its palm at the grip pose, its knuckles along
+ * the aim pose's forward line (for a Touch controller that is the line of
+ * the forearm, so the knuckles lead a punch). With no aim pose the grip
+ * pose is tipped down by a fixed angle instead; with no grip pose the aim
+ * pose is used, moved back from the controller's nose to the palm.
+ * kind: PSX_MOD_XR_GRIP_POSE or PSX_MOD_XR_AIM_POSE (what gave the position). */
+static int glove_frame(const PSXModOpenXRHands *h, int hnd, mat4 *out, int *kind, int *active) {
+    const PSXModTrackedPose *g = &h->pose[hnd][PSX_MOD_XR_GRIP_POSE], *a = &h->pose[hnd][PSX_MOD_XR_AIM_POSE];
+    int g_ok = g->active && (g->flags & 3u) == 3u, a_ok = a->active && (a->flags & 3u) == 3u;
+    *active = g->active || a->active;
+    *kind = -1;
+    if (!g_ok && !a_ok) return 0;
+    mat4 rot = a_ok ? m_quat(a->orientation_xyzw) : m_mul(m_quat(g->orientation_xyzw), m_rot_x(-GRIP_TO_AIM));
+    rot = m_mul(rot, m_rot_x(s_glove_pitch));
+    float p[3];
+    if (g_ok) {
+        p[0] = g->position_m[0]; p[1] = g->position_m[1]; p[2] = g->position_m[2];
+    } else {
+        m_point(&rot, 0, -0.02f, 0.06f, p);
+        p[0] += a->position_m[0]; p[1] += a->position_m[1]; p[2] += a->position_m[2];
+    }
+    *out = m_mul(m_translate(p[0], p[1], p[2]), rot);
+    *kind = g_ok ? PSX_MOD_XR_GRIP_POSE : PSX_MOD_XR_AIM_POSE;
+    return 1;
+}
+
+/* Moving the world: with both grips held, the floor (and the cabinet on it)
+ * rises and falls with the hands, as if the player had hold of it. Only the
+ * height changes. Once per frame (eye 0), before the cabinet frame is built.
+ * Returns 1 while the world is held. */
+static int s_grab;
+static float s_grab_hand_y, s_grab_adjust;
+
+static int grab_update(const PSXModOpenXRInput *in, const mat4 glove[2], const int glove_ok[2]) {
+    float lo = in->squeeze[0] < in->squeeze[1] ? in->squeeze[0] : in->squeeze[1];
+    int both = in->focused && glove_ok[0] && glove_ok[1];
+    float hand_y = both ? (glove[0].m[13] + glove[1].m[13]) * 0.5f : 0.0f;
+    if (!s_grab) {
+        if (both && lo > GRAB_ON) {
+            s_grab = 1; s_grab_hand_y = hand_y; s_grab_adjust = s_floor_adjust;
+            for (uint32_t h = 0; h < 2; h++) (void)psx_mod_openxr_haptic(h, 0.6f, 40u);
+        }
+    } else if (!in->focused || lo < GRAB_OFF) {
+        s_grab = 0;
+        settings_save();
+        for (uint32_t h = 0; h < 2; h++) (void)psx_mod_openxr_haptic(h, 0.3f, 25u);
+    } else if (both) {   /* a hand out of view: the world waits where it is */
+        float v = s_grab_adjust + (hand_y - s_grab_hand_y);
+        s_floor_adjust = v < -1.5f ? -1.5f : v > 1.5f ? 1.5f : v;
+    }
+    return s_grab;
+}
+
+/* Gloves against pads: the hinge physics' input. The mitt is a ball; a pad
+ * is a slab swinging on an upright hinge. For each glove and pad this finds
+ * how far out the pad can be without its face passing through the ball
+ * (the ball's direction from the hinge, less the angle the face and the
+ * ball's radius take up), and how fast that limit is moving. The board
+ * (runtime573, sys573_set_pad_push) holds the pad to the limit and gives it
+ * the glove's speed, so the game sees a knocked-back pad exactly as it sees
+ * one on the real machine: a fast drop is a hit, a gentle push is not.
+ * A glove that was in front of a pad on the last frame still counts if it has
+ * since gone through the face, so a fast punch cannot slip past.
+ * Once per frame (eye 0, XR thread), after the cabinet frame is built. */
+static float s_reach_prev[SYS573_PAD_COUNT][2];   /* last frame's limit angle per glove */
+static int s_reach_have[SYS573_PAD_COUNT][2], s_front[SYS573_PAD_COUNT][2], s_touching[SYS573_PAD_COUNT];
+
+static void pads_touch_update(const mat4 glove[2], const int glove_ok[2], float dt, uint8_t lamps) {
+    float limit[SYS573_PAD_COUNT], vel[SYS573_PAD_COUNT], shown[SYS573_PAD_COUNT];
+    int by[SYS573_PAD_COUNT];
+    for (int pad = 0; pad < SYS573_PAD_COUNT; pad++) {
+        shown[pad] = pad_shown(pad) * PAD_SWING;      /* the pad's angle as last drawn */
+        limit[pad] = PUSH_NONE; vel[pad] = 0; by[pad] = 0;
+    }
+    const float need = PAD_FACE + GLOVE_BALL_R;       /* hinge plane to the ball's centre at contact */
+    for (int hnd = 0; hnd < 2; hnd++) {
+        float ball[3], c[3];
+        if (glove_ok[hnd] && !s_pad_snap) {
+            m_point(&glove[hnd], 0, 0, GLOVE_BALL_Z, ball);
+            m_point_into(&s_deck, ball, c);           /* pad plane frame: x right, y up, z toward the player */
+        }
+        for (int pad = 0; pad < SYS573_PAD_COUNT; pad++) {
+            if (!glove_ok[hnd] || s_pad_snap) { s_reach_have[pad][hnd] = s_front[pad][hnd] = 0; continue; }
+            float side = pad < 3 ? 1.0f : -1.0f;
+            float in = side * c[0] + HINGE_X;         /* from the hinge toward the centre line */
+            float rho = sqrtf(in * in + c[2] * c[2]), phi = atan2f(c[2], in);
+            float amax = phi + 1.5708f - asinf(rho > need ? need / rho : 1.0f);
+            float gap = phi + 1.5708f - shown[pad];   /* > 0: the ball is on the face's side of the pad */
+            float along = rho > need ? sqrtf(rho * rho - need * need) : 0.0f;   /* where on the pad it meets */
+            int level = fabsf(c[1] - k_row_h[pad % 3]) < PAD_WIDE * 0.5f + 0.035f;
+            int in_front = gap > 0.0f && gap < 2.6f;
+            int on_pad = along > PAD_GAP - 0.03f && along < PAD_GAP + PAD_LEN + 0.03f;
+            float v = 0.0f;
+            if (s_reach_have[pad][hnd] && dt > 0) {
+                v = (amax - s_reach_prev[pad][hnd]) / dt * (100.0f / PAD_SWING);
+                v = v < -4000.0f ? -4000.0f : v > 4000.0f ? 4000.0f : v;
+            }
+            if (level && on_pad && (in_front || s_front[pad][hnd])) {
+                float units = 50.0f + 100.0f * (amax < 0 ? 0.0f : amax / PAD_SWING);
+                if (units < limit[pad]) { limit[pad] = units; vel[pad] = v; by[pad] = hnd; }
+            }
+            s_reach_prev[pad][hnd] = amax; s_reach_have[pad][hnd] = level;
+            s_front[pad][hnd] = level && in_front && rho < PAD_GAP + PAD_LEN + 0.15f;
+        }
+    }
+    uint32_t taken = s_push_taken;
+    static uint32_t s_taken_seen;
+    for (int pad = 0; pad < SYS573_PAD_COUNT; pad++) {
+        float board = 50.0f + 100.0f * pad_out(pad);
+        int touching = limit[pad] < board + 0.5f && limit[pad] < 150.0f;
+        if (!touching) { limit[pad] = PUSH_NONE; vel[pad] = 0; }
+        if (touching && !s_touching[pad]) {
+            /* A buzz as the glove lands: harder for a faster punch, and more on a lit pad. */
+            float amp = 0.25f + (vel[pad] < 0 ? -vel[pad] : 0.0f) / 1500.0f;
+            if ((lamps >> pad) & 1) amp += 0.3f;
+            if (amp > 1.0f) amp = 1.0f;
+            (void)psx_mod_openxr_haptic((uint32_t)by[pad], amp, (uint32_t)(30.0f + 50.0f * amp));
+        }
+        s_touching[pad] = touching;
+        s_touch_limit[pad] = limit[pad];
+        /* Hand over to the emulation thread: keep the furthest in since it last looked. */
+        if (taken != s_taken_seen || limit[pad] < s_push_limit[pad]) {
+            s_push_limit[pad] = limit[pad];
+            s_push_vel[pad] = vel[pad];
+        }
+    }
+    s_taken_seen = taken;
+    s_push_seq++;
+}
+
+/* The two sliders: 0 = room lights (right side), 1 = pad lamps (left side).
+ * A glove that touches a knob takes hold of it; the knob then follows that
+ * glove's height until the glove moves away. The room light level goes with
+ * the square of the knob's travel, so the low end is fine-grained; the lamp
+ * brightness goes straight with it. Once per frame (eye 0), after the cabinet
+ * frame is built. */
+static int s_slider_hand[2] = { -1, -1 };   /* the hand on each knob, or -1 */
+static float s_slider_tick[2];
+
+static float slider_pos(int i) {            /* 0 bottom .. 1 top */
+    return i == 0 ? sqrtf(s_light / LIGHT_MAX) : s_lamp / LAMP_MAX;
+}
+
+static void sliders_update(const mat4 glove[2], const int glove_ok[2]) {
+    for (int i = 0; i < 2; i++) {
+        float x = i == 0 ? SLIDER_X : -SLIDER_X;
+        float knob_y = SLIDER_Y0 + (SLIDER_Y1 - SLIDER_Y0) * slider_pos(i);
+        for (int hnd = 0; hnd < 2; hnd++) {
+            if (s_slider_hand[i] >= 0 && s_slider_hand[i] != hnd) continue;
+            if (s_slider_hand[i] < 0 && s_slider_hand[1 - i] == hnd) continue;   /* busy with the other knob */
+            float ball[3], c[3] = { 0, 0, 0 };
+            int near_plate = 0;
+            if (glove_ok[hnd]) {
+                m_point(&glove[hnd], 0, 0, GLOVE_BALL_Z, ball);
+                m_point_into(&s_cab, ball, c);
+                float reach = s_slider_hand[i] == hnd ? 0.11f : 0.08f;     /* a held knob is not dropped easily */
+                near_plate = fabsf(c[0] - x) < reach && c[2] > -SLIDER_DEPTH - 0.03f &&
+                             c[2] < -SLIDER_DEPTH + GLOVE_BALL_R + 0.05f &&
+                             c[1] > SLIDER_Y0 - 0.10f && c[1] < SLIDER_Y1 + 0.10f;
+            }
+            if (s_slider_hand[i] == hnd && !near_plate) {
+                s_slider_hand[i] = -1;
+                settings_save();
+                continue;
+            }
+            if (s_slider_hand[i] < 0 && near_plate && fabsf(c[1] - knob_y) < 0.06f) {
+                s_slider_hand[i] = hnd;
+                s_slider_tick[i] = slider_pos(i);
+                (void)psx_mod_openxr_haptic((uint32_t)hnd, 0.5f, 30u);
+            }
+            if (s_slider_hand[i] == hnd) {
+                float t = (c[1] - SLIDER_Y0) / (SLIDER_Y1 - SLIDER_Y0);
+                t = t < 0 ? 0.0f : t > 1 ? 1.0f : t;
+                if (i == 0) s_light = LIGHT_MAX * t * t;
+                else s_lamp = LAMP_MAX * t;
+                if (fabsf(t - s_slider_tick[i]) >= 0.05f) {    /* a light tick every twentieth of the travel */
+                    s_slider_tick[i] = t;
+                    (void)psx_mod_openxr_haptic((uint32_t)hnd, 0.25f, 15u);
+                }
+            }
+        }
+    }
+}
+
+/* Button presses, and with FM573_VR_PAD_SNAP=1 the old pad rule, from the
+ * gloves' frames in XR space. Evaluated once per frame (eye 0, XR thread).
+ *
+ * Pads (old rule only; the default is pads_touch_update above): the front of
+ * the knuckles within PAD_HIT_R of a swung-out pad's centre is on it and
+ * counts as a full punch. A glove that newly lands on a pad gets a vibration:
+ * strong on a lit pad (the one to hit), lighter on any other.
+ *
+ * Buttons: the mitt is taken as a ball. Putting it down on a button (any
+ * part of it: knuckles, the underside, the side) presses the button under
+ * the ball's centre; of two buttons in reach the nearer one wins, so the
+ * wide glove never presses two. A pressed button stays pressed until the
+ * glove lifts clear, sinks, lights, and gives a firm click. */
 static uint32_t s_hand_pads[2], s_hand_buttons[2];
 static const float k_button_x[3] = { -BUTTON_DX, 0.0f, BUTTON_DX };
 static const uint32_t k_button_bit[3] = { SYS573_BTN_SELECT_L, SYS573_BTN_START, SYS573_BTN_SELECT_R };
 
-static void hits_update(const float fist[2][3], const int fist_ok[2]) {
+static void hits_update(const mat4 glove[2], const int glove_ok[2]) {
     uint32_t pads = 0, buttons = 0;
     uint8_t lamps = s_board ? sys573_get_outputs(s_board)->lamps : 0;
-    float centre[SYS573_PAD_COUNT][3], out[SYS573_PAD_COUNT], button[3][3];
+    float centre[SYS573_PAD_COUNT][3], out[SYS573_PAD_COUNT];
     for (int pad = 0; pad < SYS573_PAD_COUNT; pad++) {
         out[pad] = pad_out(pad);
         mat4 f = pad_frame(pad, out[pad]);
         m_point(&f, PAD_LEN * 0.5f, 0, PAD_THICK * 0.6f, centre[pad]);
     }
-    for (int i = 0; i < 3; i++) m_point(&s_cab, k_button_x[i], BUTTON_Y + 0.01f, BUTTON_Z, button[i]);
     for (int hnd = 0; hnd < 2; hnd++) {
         uint32_t on_pads = 0, on_buttons = 0;
-        for (int pad = 0; pad < SYS573_PAD_COUNT && fist_ok[hnd]; pad++) {
-            float dx = fist[hnd][0] - centre[pad][0], dy = fist[hnd][1] - centre[pad][1];
-            float dz = fist[hnd][2] - centre[pad][2];
-            if (out[pad] >= PAD_HIT_MIN && dx * dx + dy * dy + dz * dz < PAD_HIT_R * PAD_HIT_R)
-                on_pads |= 1u << pad;
-        }
-        for (int i = 0; i < 3 && fist_ok[hnd]; i++) {
-            float dx = fist[hnd][0] - button[i][0], dy = fist[hnd][1] - button[i][1];
-            float dz = fist[hnd][2] - button[i][2];
-            if (dx * dx + dy * dy + dz * dz < BUTTON_HIT_R * BUTTON_HIT_R) on_buttons |= k_button_bit[i];
+        if (glove_ok[hnd]) {
+            float fist[3], ball[3], c[3];
+            m_point(&glove[hnd], 0, 0, -GLOVE_FRONT, fist);
+            for (int pad = 0; pad < SYS573_PAD_COUNT && s_pad_snap; pad++) {
+                float dx = fist[0] - centre[pad][0], dy = fist[1] - centre[pad][1], dz = fist[2] - centre[pad][2];
+                if (out[pad] >= PAD_HIT_MIN && dx * dx + dy * dy + dz * dz < PAD_HIT_R * PAD_HIT_R)
+                    on_pads |= 1u << pad;
+            }
+            m_point(&glove[hnd], 0, 0, GLOVE_BALL_Z, ball);
+            m_point_into(&s_cab, ball, c);                      /* the ball in the cabinet frame */
+            int best = -1;
+            float best_d = 1e9f;
+            for (int i = 0; i < 3; i++) {
+                int held = (s_hand_buttons[hnd] & k_button_bit[i]) != 0;
+                float dx = c[0] - k_button_x[i], dz = c[2] + BUTTON_DEPTH, d = sqrtf(dx * dx + dz * dz);
+                if (d >= (held ? GLOVE_BALL_R - 0.004f : BUTTON_PRESS_R) || c[1] < BUTTON_Y) continue;
+                /* Height of the ball's skin over the button's axis. */
+                float skin = c[1] - sqrtf(GLOVE_BALL_R * GLOVE_BALL_R - d * d);
+                float top = BUTTON_Y + BUTTON_H + (held ? 0.020f : 0.003f);
+                if (skin < top && d < best_d) { best = i; best_d = d; }
+            }
+            if (best >= 0) on_buttons = k_button_bit[best];
         }
         uint32_t fresh = on_pads & ~s_hand_pads[hnd];
         if (fresh) {
             int lit = (fresh & lamps & 0x3Fu) != 0;
             (void)psx_mod_openxr_haptic((uint32_t)hnd, lit ? 1.0f : 0.5f, lit ? 80u : 40u);
         }
-        if (on_buttons & ~s_hand_buttons[hnd]) (void)psx_mod_openxr_haptic((uint32_t)hnd, 0.4f, 30u);
+        if (on_buttons & ~s_hand_buttons[hnd]) (void)psx_mod_openxr_haptic((uint32_t)hnd, 0.8f, 45u);
         s_hand_pads[hnd] = on_pads; s_hand_buttons[hnd] = on_buttons;
         pads |= on_pads; buttons |= on_buttons;
     }
@@ -420,77 +928,79 @@ static void hits_update(const float fist[2][3], const int fist_ok[2]) {
 
 static void buttons_update(const PSXModOpenXRInput *in, uint64_t frame);
 
-static void draw_cabinet(const PSXModOpenXRSceneEye *e, uint8_t lamps) {
-    const float body[3] = { 0.13f, 0.13f, 0.15f }, trim[3] = { 0.05f, 0.05f, 0.06f };
-    float cos_t = 1.0f / sqrtf(1.0f + DECK_SLOPE * DECK_SLOPE);
-    float deck_len = (RECESS_TOP_H - SHELF_H) / cos_t;        /* along the pad plane */
-    /* Floor. */
-    draw_box_in(s_cab, 0, -0.005f, 0.2f, 4, 0.01f, 4, 0.18f, 0.18f, 0.2f, 0);
-    /* Lower body and the shelf across its top that carries the buttons. */
-    draw_box_in(s_cab, 0, SHELF_H * 0.5f, -0.03f - (CAB_D - 0.03f) * 0.5f, CAB_W, SHELF_H, CAB_D - 0.03f,
-                body[0], body[1], body[2], 0);
-    draw_box_in(s_cab, 0, SHELF_H + 0.02f, -0.075f, 0.56f, 0.05f, 0.15f, trim[0], trim[1], trim[2], 0);
-    /* Coin door. */
-    draw_box_in(s_cab, 0, 0.42f, -0.025f, 0.19f, 0.50f, 0.012f, 0.3f, 0.3f, 0.32f, 0);
-    /* Upper body behind the recess, and the marquee box on top. */
-    draw_box_in(s_cab, 0, (SHELF_H + CAB_H) * 0.5f, -0.72f - (CAB_D - 0.72f) * 0.5f, CAB_W, CAB_H - SHELF_H,
-                CAB_D - 0.72f, body[0], body[1], body[2], 0);
-    float marquee_h = CAB_H - RECESS_TOP_H;
-    draw_box_in(s_cab, 0, RECESS_TOP_H + marquee_h * 0.5f, -0.15f - (CAB_D - 0.15f) * 0.5f, CAB_W, marquee_h,
-                CAB_D - 0.15f, body[0], body[1], body[2], 0);
-    /* Marquee: the dot-matrix display (dark until it is decoded) and a
-     * speaker each side. */
-    draw_box_in(s_cab, 0, RECESS_TOP_H + marquee_h * 0.5f, -0.147f, 0.44f, 0.10f, 0.006f, 0.08f, 0.01f, 0.01f, 2);
-    for (int i = -1; i <= 1; i += 2)
-        draw_mesh(&s_cyl, m_mul(s_cab, m_mul(m_translate((float)i * 0.33f, RECESS_TOP_H + marquee_h * 0.5f, -0.15f),
-                                             m_scale(0.05f, 0.05f, 0.006f))), 0.02f, 0.02f, 0.02f, 0);
-    /* Side columns of the recess (the pads hinge on their inner faces), its
-     * floor, and the back wall with the monitor. All in the pad plane. */
-    for (int i = -1; i <= 1; i += 2)
-        draw_box_in(s_deck, (float)i * 0.385f, deck_len * 0.5f, -0.15f, 0.10f, deck_len, 0.42f,
-                    body[0], body[1], body[2], 0);
-    draw_box_in(s_deck, 0, deck_len * 0.5f, -MONITOR_BACK - 0.035f, 0.69f, deck_len, 0.05f, trim[0], trim[1], trim[2], 0);
-    float mon_y = (k_row_h[1] - SHELF_H) / cos_t;
-    draw_box_in(s_deck, 0, mon_y, -MONITOR_BACK - 0.008f, MONITOR_W + 0.05f, MONITOR_H + 0.05f, 0.012f,
-                0.01f, 0.01f, 0.01f, 0);
+/* The cabinet's lit and moving parts; the rest is the s_cabinet mesh. */
+static void draw_cabinet_live(const PSXModOpenXRSceneEye *e, uint8_t lamps) {
+    /* The picture. */
     if (e->game_texture) {
         p_glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, e->game_texture);
-        draw_box_in(s_deck, 0, mon_y, -MONITOR_BACK, MONITOR_W, MONITOR_H, 0.002f, 1, 1, 1, 1);
+        draw_box_in(s_deck, 0, MONITOR_Y, -MONITOR_BACK, MONITOR_W, MONITOR_H, 0.002f, 1, 1, 1, 1);
+    } else {
+        draw_box_in(s_deck, 0, MONITOR_Y, -MONITOR_BACK, MONITOR_W, MONITOR_H, 0.002f, 0.01f, 0.01f, 0.012f, 2);
     }
-    /* Start (round, green lamp) between the two Select arrows (one lamp). */
-    int start_lit = (lamps & SYS573_LAMP_START) != 0, select_lit = (lamps & SYS573_LAMP_SELECT) != 0;
+    /* Marquee: the dot-matrix window (unlit dots until it is decoded, t707). */
+    mat4 mq;
+    fm_model_marquee_frame(mq.m);
+    p_glUniform2f(u_dots, 64.0f, 16.0f);
+    draw_box_in(m_mul(s_cab, mq), 0, 0, MARQUEE_LED_Z, MARQUEE_LED_W, MARQUEE_LED_H, 0.002f, 0.16f, 0.012f, 0.010f, 3);
+    /* Start (round, green lamp) between the two Select arrows (one lamp).
+     * A button that is held, by a glove or from the controller, sinks and
+     * lights. */
+    uint32_t down = s_vr_touch | s_vr_buttons;
+    int start_lit = (lamps & SYS573_LAMP_START) != 0 || (down & SYS573_BTN_START);
     mat4 up = m_rot_x(-1.5708f);    /* prism axis +z -> +y */
-    draw_mesh(&s_cyl, m_mul(s_cab, m_mul(m_translate(0, BUTTON_Y, BUTTON_Z), m_mul(up, m_scale(0.028f, 0.028f, 0.018f)))),
-              start_lit ? 0.2f : 0.03f, start_lit ? 1.0f : 0.22f, start_lit ? 0.3f : 0.05f, start_lit ? 2 : 0);
+    float h = BUTTON_H - ((down & SYS573_BTN_START) ? BUTTON_TRAVEL : 0.0f);
+    draw_mesh(&s_cyl, m_mul(s_cab, m_mul(m_translate(0, BUTTON_Y, -BUTTON_DEPTH), m_mul(up, m_scale(0.030f, 0.030f, h)))),
+              start_lit ? 0.2f : 0.06f, start_lit ? 1.0f : 0.50f, start_lit ? 0.3f : 0.12f, start_lit ? 2 : 0);
     for (int i = -1; i <= 1; i += 2) {
+        uint32_t bit = i < 0 ? SYS573_BTN_SELECT_L : SYS573_BTN_SELECT_R;
+        int lit = (lamps & SYS573_LAMP_SELECT) != 0 || (down & bit);
+        h = BUTTON_H - ((down & bit) ? BUTTON_TRAVEL : 0.0f);
         /* A 3-sided prism has a corner on +x: turn it to point outward. */
         mat4 turn = m_rot_z(i > 0 ? 0.0f : 3.14159265f);
-        draw_mesh(&s_prism, m_mul(s_cab, m_mul(m_translate((float)i * BUTTON_DX, BUTTON_Y, BUTTON_Z),
-                                               m_mul(up, m_mul(turn, m_scale(0.03f, 0.03f, 0.018f))))),
-                  select_lit ? 1.0f : 0.25f, select_lit ? 0.75f : 0.16f, select_lit ? 0.1f : 0.02f, select_lit ? 2 : 0);
+        draw_mesh(&s_prism, m_mul(s_cab, m_mul(m_translate((float)i * BUTTON_DX, BUTTON_Y, -BUTTON_DEPTH),
+                                               m_mul(up, m_mul(turn, m_scale(0.032f, 0.032f, h))))),
+                  lit ? 1.0f : 0.55f, lit ? 0.75f : 0.36f, lit ? 0.1f : 0.05f, lit ? 2 : 0);
     }
+    /* Sliders: each knob, and a bright and a dim marker at the ends of its
+     * track (white for the room lights on the right, red for the pad lamps
+     * on the left). They glow a little so they can be found in a dark room. */
+    for (int i = 0; i < 2; i++) {
+        float x = i == 0 ? SLIDER_X : -SLIDER_X, t = slider_pos(i), z = -(SLIDER_DEPTH - 0.013f);
+        float k = s_slider_hand[i] >= 0 ? 1.0f : 0.55f;
+        float g = i == 0 ? 0.85f : 0.22f, b = i == 0 ? 0.55f : 0.14f;      /* knob: warm white, or red */
+        draw_box_in(s_cab, x, SLIDER_Y0 + (SLIDER_Y1 - SLIDER_Y0) * t, z, 0.058f, 0.026f, 0.026f, 0.95f * k, g * k, b * k, 2);
+        float mg = i == 0 ? 1.0f : 0.10f, mb = i == 0 ? 0.88f : 0.06f;     /* markers */
+        draw_box_in(s_cab, x, SLIDER_Y1 + 0.045f, -(SLIDER_DEPTH - 0.001f), 0.030f, 0.030f, 0.002f, 0.85f, 0.85f * mg, 0.85f * mb, 2);
+        draw_box_in(s_cab, x, SLIDER_Y0 - 0.045f, -(SLIDER_DEPTH - 0.001f), 0.014f, 0.014f, 0.002f, 0.22f, 0.22f * mg, 0.22f * mb, 2);
+    }
+    /* Coin entry: the little lamp behind the slot. */
+    draw_box_in(s_cab, -0.002f, 0.581f, -(LOWER_DEPTH + 0.006f - 0.0165f), 0.030f, 0.022f, 0.001f, 0.55f, 0.05f, 0.03f, 2);
 }
 
 static void draw_pads(uint8_t lamps) {
     for (int pad = 0; pad < SYS573_PAD_COUNT; pad++) {
-        mat4 f = pad_frame(pad, pad_out(pad));
+        mat4 f = pad_frame(pad, pad_shown(pad));
         int lit = (lamps >> pad) & 1;
-        /* Hinge bracket on the column. */
+        /* Hinge bracket on the recess wall. */
         mat4 hinge = pad_frame(pad, 0);
         draw_mesh(&s_cube, m_mul(hinge, m_mul(m_translate(-PAD_GAP, 0, 0.0f), m_scale(0.03f, 0.10f, 0.03f))),
-                  0.35f, 0.35f, 0.37f, 0);
+                  0.06f, 0.06f, 0.065f, 0);
         if (s_pad_shell.count) {
-            draw_mesh(&s_pad_shell, f, lit ? 1.0f : 0.85f, lit ? 0.45f : 0.36f, lit ? 0.12f : 0.07f, 0);
-            /* The LED board behind the pad's window glows red when lit. */
-            draw_mesh(&s_pad_led, f, lit ? 1.0f : 0.25f, lit ? 0.08f : 0.02f, lit ? 0.05f : 0.02f, lit ? 2 : 0);
-            if (lit)   /* light spilling through the window, so a lit pad reads at a glance */
-                draw_mesh(&s_cube, m_mul(f, m_mul(m_translate(0.041f, 0, PAD_THICK * 0.5f), m_scale(0.034f, 0.12f, PAD_THICK * 0.7f))),
-                          1.0f, 0.12f, 0.06f, 2);
+            /* The pad itself never changes colour. Its lamp is the LED board
+             * down in the pocket on the hinge side: that glows red when lit
+             * and lights the pocket's walls (lights_update). */
+            draw_mesh(&s_pad_shell, f, PAD_RED, 0);
+            if (lit) {   /* s_lamp: 0 dark .. 1 full red .. 2 white-hot */
+                float k = s_lamp < 1.0f ? s_lamp : 1.0f, over = s_lamp > 1.0f ? s_lamp - 1.0f : 0.0f;
+                draw_mesh(&s_pad_led, f, k, k * 0.07f + over * 0.45f, k * 0.04f + over * 0.30f, 2);
+            } else {
+                draw_mesh(&s_pad_led, f, 0.20f, 0.02f, 0.02f, 0);
+            }
         } else {
             draw_mesh(&s_cube, m_mul(f, m_mul(m_translate(PAD_LEN * 0.5f, 0, PAD_THICK * 0.5f),
                                               m_scale(PAD_LEN, PAD_WIDE, PAD_THICK))),
-                      lit ? 1.0f : 0.85f, lit ? 0.25f : 0.36f, lit ? 0.15f : 0.07f, lit ? 2 : 0);
+                      lit ? 1.0f : 0.80f, lit ? 0.25f : 0.10f, lit ? 0.15f : 0.08f, lit ? 2 : 0);
         }
     }
 }
@@ -503,10 +1013,55 @@ static int scene_draw(const PSXModOpenXRSceneEye *e, void *user) {
     memcpy(view.m, e->view, sizeof view.m);
     memcpy(proj.m, e->projection, sizeof proj.m);
     s_vp = m_mul(proj, view);
-    s_cab = cabinet_frame(e);
-    s_deck = m_mul(s_cab, m_mul(m_translate(0, SHELF_H, -DECK_Z0), m_rot_x(-atanf(DECK_SLOPE))));
 
-    glClearColor(0.05f, 0.05f, 0.07f, 1);
+    /* Gloves first: what they press shows on the buttons drawn below. If the
+     * grip pose is not tracked but the aim pose is, the glove is drawn blue
+     * at the aim pose and still punches. */
+    const PSXModOpenXRHands hands = e->hands;   /* located with this frame's views */
+    mat4 glove[2];
+    int glove_ok[2] = { 0, 0 }, pose_kind[2] = { -1, -1 }, pose_active[2] = { 0, 0 };
+    if (hands.struct_size == sizeof hands && hands.focused)
+        for (int hnd = 0; hnd < 2; hnd++)
+            glove_ok[hnd] = glove_frame(&hands, hnd, &glove[hnd], &pose_kind[hnd], &pose_active[hnd]);
+    /* Holding the world (both grips) moves the floor, so that comes before the
+     * cabinet frame; while it is held the gloves do not punch or press. */
+    static int s_holding;
+    if (e->eye == 0) s_holding = grab_update(&e->input, glove, glove_ok);
+    s_cab = cabinet_frame(e);
+    s_deck = m_mul(s_cab, m_translate(0, 0, -PAD_PLANE_DEPTH));
+    uint8_t lamps = s_board ? sys573_get_outputs(s_board)->lamps : 0;
+    if (e->eye == 0) {
+        const int none[2] = { 0, 0 };
+        /* Time since the last frame, from the headset's display times. */
+        static uint64_t s_last_time;
+        float dt = 1.0f / 72.0f;
+        if (s_last_time && e->predicted_time > s_last_time) {
+            dt = (float)((double)(e->predicted_time - s_last_time) * 1e-9);
+            dt = dt < 0.004f ? 0.004f : dt > 0.050f ? 0.050f : dt;
+        }
+        s_last_time = e->predicted_time;
+        sliders_update(glove, s_holding ? none : glove_ok);
+        pads_seen_update(dt);
+        pads_touch_update(glove, s_holding ? none : glove_ok, dt, lamps);
+        hits_update(glove, s_holding ? none : glove_ok);
+        buttons_update(&e->input, e->frame);
+        /* Recentre: the left stick held in for a second (asked of the
+         * emulation thread, which owns that call). */
+        static float s_recentre_held;
+        static int s_recentre_done;
+        if (e->input.focused && (e->input.buttons[0] & PSX_MOD_XR_STICK)) {
+            s_recentre_held += dt;
+            if (s_recentre_held >= RECENTRE_HOLD && !s_recentre_done) {
+                s_recentre_done = 1;
+                s_recentre_request++;
+                for (uint32_t h = 0; h < 2; h++) (void)psx_mod_openxr_haptic(h, 0.7f, 60u);
+            }
+        } else {
+            s_recentre_held = 0; s_recentre_done = 0;
+        }
+    }
+
+    glClearColor(0.004f, 0.004f, 0.006f, 1);
     glClearDepth(1.0);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     glEnable(GL_DEPTH_TEST); glDepthFunc(GL_LEQUAL);
@@ -515,38 +1070,20 @@ static int scene_draw(const PSXModOpenXRSceneEye *e, void *user) {
     p_glUniform1i(u_linear, e->linear_target ? 1 : 0);
     p_glUniform1i(u_tex, 0);
 
-    uint8_t lamps = s_board ? sys573_get_outputs(s_board)->lamps : 0;
-    draw_cabinet(e, lamps);
+    lights_update(lamps);
+    draw_room();
+    draw_mesh(&s_cabinet, s_cab, 1, 1, 1, 0);
+    draw_cabinet_live(e, lamps);
     draw_pads(lamps);
 
-    /* Controllers: a simple glove (fist, thumb, cuff) at each grip pose, in
-     * raw XR space. If the grip pose is not tracked but the aim pose is, the
-     * glove is drawn blue at the aim pose and still punches. */
-    const PSXModOpenXRHands hands = e->hands;   /* located with this frame's views */
-    float fist[2][3] = { { 0 } };
-    int fist_ok[2] = { 0, 0 }, pose_kind[2] = { -1, -1 }, pose_active[2] = { 0, 0 };
-    if (hands.struct_size == sizeof hands && hands.focused) {
-        for (int hnd = 0; hnd < 2; hnd++) {
-            const PSXModTrackedPose *g = NULL;
-            for (int k = 0; k < 2 && !g; k++) {
-                const PSXModTrackedPose *c = &hands.pose[hnd][k];
-                if (c->active) pose_active[hnd] = 1;
-                if (c->active && (c->flags & 3u) == 3u) { g = c; pose_kind[hnd] = k; }
-            }
-            if (!g) continue;
-            mat4 at = m_mul(m_translate(g->position_m[0], g->position_m[1], g->position_m[2]),
-                            m_quat(g->orientation_xyzw));
-            float r = pose_kind[hnd] == PSX_MOD_XR_GRIP_POSE ? 0.8f : 0.15f;
-            float gg = pose_kind[hnd] == PSX_MOD_XR_GRIP_POSE ? 0.1f : 0.35f;
-            float b = pose_kind[hnd] == PSX_MOD_XR_GRIP_POSE ? 0.1f : 0.9f;
-            float side = hnd ? 1.0f : -1.0f;
-            /* Grip space: -z forward along the fist, +y up, +x to the right. */
-            draw_mesh(&s_cube, m_mul(at, m_mul(m_translate(0, 0.01f, -0.04f), m_scale(0.09f, 0.09f, 0.11f))), r, gg, b, 0);
-            draw_mesh(&s_cube, m_mul(at, m_mul(m_translate(-side * 0.05f, 0.0f, -0.05f), m_scale(0.025f, 0.04f, 0.07f))), r, gg, b, 0);
-            draw_mesh(&s_cube, m_mul(at, m_mul(m_translate(0, 0, 0.05f), m_scale(0.07f, 0.07f, 0.06f))), 0.9f, 0.9f, 0.9f, 0);
-            m_point(&at, 0, 0.01f, -0.10f, fist[hnd]);   /* the punching point: the front of the fist */
-            fist_ok[hnd] = 1;
+    for (int hnd = 0; hnd < 2; hnd++) {
+        if (!glove_ok[hnd]) continue;
+        if (pose_kind[hnd] == PSX_MOD_XR_GRIP_POSE) {
+            /* Black, as the machine's own gloves are; FM573_VR_GLOVES=red for the red ones. */
+            if (s_gloves_red) draw_mesh(&s_glove[hnd], glove[hnd], 0.80f, 0.07f, 0.06f, 0);
+            else draw_mesh(&s_glove[hnd], glove[hnd], 0.13f, 0.13f, 0.14f, 0);
         }
+        else draw_mesh(&s_glove[hnd], glove[hnd], 0.15f, 0.35f, 0.90f, 0);
     }
     /* Controller status lights on the front of the lower body, left and right:
      * red = the XR session is not focused (no controller data at all),
@@ -559,17 +1096,22 @@ static int scene_draw(const PSXModOpenXRSceneEye *e, void *user) {
         float r = 0.9f, g = 0.1f, b = 0.1f;
         if (hands.focused) { r = 1.0f; g = 0.55f; b = 0.0f; }
         if (hands.focused && pose_active[hnd]) { r = 1.0f; g = 0.95f; b = 0.1f; }
-        if (pose_kind[hnd] == PSX_MOD_XR_GRIP_POSE) { r = 0.1f; g = 0.85f; b = 0.2f; }
+        if (pose_kind[hnd] == PSX_MOD_XR_GRIP_POSE) { r = 0.05f; g = 0.45f; b = 0.1f; }
         if (pose_kind[hnd] == PSX_MOD_XR_AIM_POSE) { r = 0.15f; g = 0.35f; b = 0.9f; }
-        float x = hnd ? 0.33f : -0.33f;
-        draw_box_in(s_cab, x, 0.70f, -0.025f, 0.025f, 0.025f, 0.01f, r, g, b, 2);
+        float x = hnd ? 0.33f : -0.33f, z = -(LOWER_DEPTH + 0.004f);
+        draw_box_in(s_cab, x, 0.640f, z, 0.018f, 0.018f, 0.006f, r, g, b, 2);
         if (e->input.buttons[hnd] || e->input.trigger[hnd] > 0.5f)
-            draw_box_in(s_cab, x, 0.735f, -0.025f, 0.02f, 0.02f, 0.01f, 0.2f, 0.4f, 1.0f, 2);
+            draw_box_in(s_cab, x, 0.668f, z, 0.014f, 0.014f, 0.006f, 0.2f, 0.4f, 1.0f, 2);
     }
-    if (e->eye == 0) {
-        hits_update(fist, fist_ok);
-        buttons_update(&e->input, e->frame);
-    }
+    /* The monitor glass, last: a faint veil over what is behind it. */
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glDepthMask(GL_FALSE);
+    draw_mesh_a(&s_cube, m_mul(s_deck, m_mul(m_translate(0, (SHELF_H + RECESS_TOP_H) * 0.5f, -GLASS_BACK),
+                                             m_scale(2 * RECESS_HALF, RECESS_TOP_H - SHELF_H, 0.001f))),
+                0.50f, 0.60f, 0.80f, 0.035f, 2);
+    glDepthMask(GL_TRUE);
+    glDisable(GL_BLEND);
     return 1;
 }
 
@@ -588,7 +1130,6 @@ int fm_vr_debug_draw(const PSXModOpenXRSceneEye *e) { return scene_draw(e, NULL)
 #define STICK_OFF 0.4f
 #define COIN_PULSE_FRAMES 6u
 
-static volatile uint32_t s_vr_buttons;
 static int s_stick_held[2], s_coin_was_down;
 static uint64_t s_coin_until;
 
@@ -627,6 +1168,11 @@ static int s_vr_state = -1;   /* -1 unchecked, 0 off, 1 registered */
 void fm_vr_poll(sys573 *board, uint64_t frame) {
     (void)frame;
     s_board = board;
+    static uint32_t s_recentre_seen;
+    if (s_vr_state == 1 && s_recentre_seen != s_recentre_request) {
+        s_recentre_seen = s_recentre_request;
+        psx_mod_openxr_recenter();
+    }
     if (s_vr_state < 0) {
         const char *e = getenv("FM573_VR");
         s_vr_state = 0;
@@ -638,4 +1184,20 @@ void fm_vr_poll(sys573 *board, uint64_t frame) {
 }
 
 uint32_t fm_vr_pads(void) { return s_vr_state == 1 ? s_vr_pads : 0; }
+
+int fm_vr_pad_pushes(float limit[SYS573_PAD_COUNT], float velocity[SYS573_PAD_COUNT]) {
+    /* If the scene has stopped drawing (headset off, session lost) what it
+     * last said is stale: let the pads go after half a second of polls. */
+    static uint32_t s_seq_seen, s_same;
+    uint32_t seq = s_push_seq;
+    if (seq != s_seq_seen) { s_seq_seen = seq; s_same = 0; }
+    else if (s_same < 1000u) s_same++;
+    int live = s_vr_state == 1 && s_same < 30u;
+    for (int i = 0; i < SYS573_PAD_COUNT; i++) {
+        limit[i] = live ? s_push_limit[i] : PUSH_NONE;
+        velocity[i] = live ? s_push_vel[i] : 0.0f;
+    }
+    s_push_taken++;
+    return live;
+}
 uint32_t fm_vr_buttons(void) { return s_vr_state == 1 ? (s_vr_buttons | s_vr_touch) : 0; }

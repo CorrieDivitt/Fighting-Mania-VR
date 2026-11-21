@@ -10,6 +10,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <math.h>
 #include <string.h>
 #include <time.h>
 
@@ -41,7 +42,17 @@ typedef struct flash_dev {
 
 #define PAD_REST     50.0
 #define PAD_OUT      150.0
-#define PAD_SPEED    200.0   /* units per second, MAME's value (not measured) */
+#define PAD_SPEED    200.0   /* units per second, MAME's value (not measured); sys573_set_pad_speed */
+/* A pad something is pushing on (sys573_set_pad_push). None of these are
+ * measured from a real cabinet. */
+#define PAD_NO_LIMIT   1.0e9
+#define PAD_KNOCK_TAU  0.080   /* s: a knocked pad loses the punch's speed over about this long */
+#define PAD_BOUNCE     0.30    /* share of its speed a pad keeps when it hits the rest stop */
+#define PAD_BOUNCE_OUT 0.60    /* and the out stop: with the motor still pushing, about 2 units of bounce */
+#define PAD_BOUNCE_AWAY 1.0    /* units a pad must have been clear of a stop to bounce on it */
+#define PAD_BOUNCE_MIN 60.0    /* units/s: slower than this it just stops */
+#define PAD_STEP       0.002   /* s: integration step while a pad is disturbed */
+#define PAD_MAX_DT     0.250   /* s: longest stretch integrated in steps */
 
 struct sys573 {
     sys573_config cfg;
@@ -54,6 +65,12 @@ struct sys573 {
     ds2401 serial;
     /* pads */
     double pad_pos[SYS573_PAD_COUNT];
+    double pad_knock[SYS573_PAD_COUNT];     /* speed a push left it with, on top of the motor's (units/s) */
+    double pad_limit[SYS573_PAD_COUNT];     /* something in the way: no further out than this */
+    double pad_push_vel[SYS573_PAD_COUNT];  /* and how fast that something is moving (units/s) */
+    int pad_off_rest[SYS573_PAD_COUNT];     /* has been clear of the rest stop / the out stop */
+    int pad_off_out[SYS573_PAD_COUNT];
+    double pad_speed;                       /* motor speed, units/s */
     int pad_pressed[SYS573_PAD_COUNT];
     uint64_t pad_last_us;
     /* rtc */
@@ -97,6 +114,56 @@ static const uint8_t k_lamp_bit[SYS573_PAD_COUNT] = { 0x20, 0x02, 0x40, 0x08, 0x
 #define LAMP_BIT_START  0x01
 #define LAMP_BIT_SELECT 0x80
 
+/* One pad over `time` seconds while it is pushed, knocked or bouncing: the
+ * motor's speed plus what a push or a stop left it with, which dies away; a
+ * bounce off either end stop; and never further out than whatever is in the
+ * way. A pad bounces on a stop only after it has been clear of it, so one
+ * that the motor is holding against a stop lies still. */
+static void pad_disturbed(sys573 *s, int i, double drive, double time, double *pos, double *knock) {
+    double p = *pos, k = *knock;
+    double left = time > PAD_MAX_DT ? PAD_MAX_DT : time;
+    for (;;) {
+        double h = left > PAD_STEP ? PAD_STEP : left;
+        if (h > 0.0) {
+            double decay = exp(-h / PAD_KNOCK_TAU);
+            p += drive * h + k * PAD_KNOCK_TAU * (1.0 - decay);
+            k *= decay;
+            if (fabs(k) < 1.0) k = 0.0;
+        }
+        if (p > PAD_REST + PAD_BOUNCE_AWAY) s->pad_off_rest[i] = 1;
+        if (p < PAD_OUT - PAD_BOUNCE_AWAY) s->pad_off_out[i] = 1;
+        if (p <= PAD_REST) {
+            double v = drive + k;
+            p = PAD_REST;
+            if (s->pad_off_rest[i] && v < -PAD_BOUNCE_MIN) k = -v * PAD_BOUNCE - drive;
+            else if (k < 0.0) k = 0.0;
+            s->pad_off_rest[i] = 0;
+        }
+        if (p >= PAD_OUT) {
+            double v = drive + k;
+            p = PAD_OUT;
+            if (s->pad_off_out[i] && v > PAD_BOUNCE_MIN) k = -v * PAD_BOUNCE_OUT - drive;
+            else if (k > 0.0) k = 0.0;
+            s->pad_off_out[i] = 0;
+        }
+        if (p > s->pad_limit[i]) {
+            p = s->pad_limit[i] < PAD_REST ? PAD_REST : s->pad_limit[i];
+            if (k > s->pad_push_vel[i] - drive) k = s->pad_push_vel[i] - drive;
+        }
+        left -= h;
+        if (left <= 0.0) break;
+    }
+    if (time > PAD_MAX_DT) {            /* a long gap: the knock is spent, the motor does the rest */
+        k = 0.0;
+        p += drive * (time - PAD_MAX_DT);
+        if (p <= PAD_REST) { p = PAD_REST; s->pad_off_rest[i] = 0; }
+        if (p >= PAD_OUT) { p = PAD_OUT; s->pad_off_out[i] = 0; }
+        if (p > s->pad_limit[i]) p = s->pad_limit[i] < PAD_REST ? PAD_REST : s->pad_limit[i];
+    }
+    *pos = p;
+    *knock = k;
+}
+
 static void pads_update(sys573 *s) {
     uint64_t t = now_us(s);
     double dt = (t > s->pad_last_us) ? (double)(t - s->pad_last_us) / 1e6 : 0.0;
@@ -104,12 +171,37 @@ static void pads_update(sys573 *s) {
     for (int i = 0; i < SYS573_PAD_COUNT; i++) {
         if (s->pad_pressed[i]) {
             s->pad_pos[i] = PAD_REST;
+            s->pad_knock[i] = 0.0;
+            s->pad_off_rest[i] = 0; s->pad_off_out[i] = 1;
             continue;
         }
-        double p = s->pad_pos[i] + PAD_SPEED * dt * s->out.motor[i];
-        if (p < PAD_REST) p = PAD_REST;
-        if (p > PAD_OUT) p = PAD_OUT;
+        double drive = s->pad_speed * s->out.motor[i];
+        double p = s->pad_pos[i], k = s->pad_knock[i];
+        if (k == 0.0 && s->pad_limit[i] >= PAD_OUT) {
+            /* Undisturbed: the motor alone at a steady speed, as in MAME, up
+             * to the moment it runs the pad into its out stop. */
+            double p0 = p;
+            p = p0 + drive * dt;
+            if (p0 < PAD_OUT - PAD_BOUNCE_AWAY) s->pad_off_out[i] = 1;
+            if (p > PAD_REST + PAD_BOUNCE_AWAY) s->pad_off_rest[i] = 1;
+            if (p <= PAD_REST) { p = PAD_REST; s->pad_off_rest[i] = 0; }
+            if (p >= PAD_OUT) {
+                double after = drive > 0.0 ? dt - (PAD_OUT - p0) / drive : 0.0;   /* time left after arriving */
+                p = PAD_OUT;
+                if (s->pad_off_out[i] && drive > PAD_BOUNCE_MIN) {
+                    /* It arrives at speed: a small bounce back off the stop,
+                     * then the motor presses it home. */
+                    s->pad_off_out[i] = 0;
+                    k = -drive * PAD_BOUNCE_OUT - drive;
+                    pad_disturbed(s, i, drive, after > 0.0 ? after : 0.0, &p, &k);
+                }
+                s->pad_off_out[i] = p < PAD_OUT - PAD_BOUNCE_AWAY;
+            }
+        } else {
+            pad_disturbed(s, i, drive, dt, &p, &k);
+        }
         s->pad_pos[i] = p;
+        s->pad_knock[i] = k;
     }
 }
 
@@ -438,8 +530,14 @@ void sys573_reset(sys573 *s) {
     ds2401_init(&s->serial, s->cfg.cart_id);
     for (int i = 0; i < SYS573_PAD_COUNT; i++) {
         s->pad_pos[i] = PAD_REST;
+        s->pad_knock[i] = 0.0;
+        s->pad_limit[i] = PAD_NO_LIMIT;
+        s->pad_push_vel[i] = 0.0;
+        s->pad_off_rest[i] = 0;
+        s->pad_off_out[i] = 1;
         s->pad_pressed[i] = 0;
     }
+    if (!(s->pad_speed > 0.0)) s->pad_speed = PAD_SPEED;
     s->pad_last_us = now_us(s);
     s->rtc_frozen = 0;
     memset(&s->out, 0, sizeof s->out);
@@ -478,7 +576,26 @@ void sys573_set_pad_pressed(sys573 *s, int pad, int pressed) {
     if (pad < 0 || pad >= SYS573_PAD_COUNT) return;
     pads_update(s);
     s->pad_pressed[pad] = pressed != 0;
-    if (pressed) s->pad_pos[pad] = PAD_REST;
+    if (pressed) { s->pad_pos[pad] = PAD_REST; s->pad_knock[pad] = 0.0; }
+}
+
+void sys573_set_pad_speed(sys573 *s, double units_per_second) {
+    if (!(units_per_second >= 20.0 && units_per_second <= 2000.0)) return;
+    pads_update(s);
+    s->pad_speed = units_per_second;
+}
+
+void sys573_set_pad_push(sys573 *s, int pad, double limit, double velocity) {
+    if (pad < 0 || pad >= SYS573_PAD_COUNT) return;
+    pads_update(s);                     /* up to now under the old push */
+    if (!(limit < PAD_OUT)) {           /* nothing in the way (also NaN) */
+        s->pad_limit[pad] = PAD_NO_LIMIT;
+        s->pad_push_vel[pad] = 0.0;
+        return;
+    }
+    s->pad_limit[pad] = limit < PAD_REST ? PAD_REST : limit;
+    s->pad_push_vel[pad] = velocity == velocity ? velocity : 0.0;
+    pads_update(s);                     /* and the new one takes hold at once */
 }
 
 double sys573_pad_position(sys573 *s, int pad) {

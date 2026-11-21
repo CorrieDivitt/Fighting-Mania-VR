@@ -3,10 +3,15 @@
  * images, for checking the model. Development tool, not part of the game.
  *
  * Linux, SDL2 (a hidden window; under Xvfb if there is no display):
- *   gcc -std=c99 -O1 -o /tmp/vr_preview tools/vr_preview.c port/fm_vr.c \
+ *   gcc -std=gnu99 -O1 -o /tmp/vr_preview tools/vr_preview.c port/fm_vr.c port/fm_vr_model.c \
  *       -Iport -Iruntime573/include -Ipsxrecomp/runtime/include \
  *       $(sdl2-config --cflags --libs) -lGL -lm
- *   FM573_DATA=data573 /tmp/vr_preview out_prefix [pad_out 0..1] [lamps hex]
+ *   FM573_DATA=data573 /tmp/vr_preview out_prefix [pad_out 0..1] [lamps hex] [gloves 0/1] [selftest 0/1]
+ * Writes out_prefix_0.ppm ... _8.ppm: player's eye, front right, down into the
+ * recess, the control panel, the left side, the marquee, the room from behind
+ * the player, the player's eye looking down at the gloves, and a close view of
+ * the top left pad, the room light slider (_9) and the pad lamp slider (_10). With gloves = 1
+ * the left glove rests on Start and the right one is on the top right pad.
  * The board and OpenXR calls fm_vr.c makes are replaced by the stubs below.
  */
 #include "fm_vr.h"
@@ -26,6 +31,7 @@ const sys573_outputs *sys573_get_outputs(const sys573 *s) { (void)s; return &s_o
 int psx_mod_openxr_enable(int on) { (void)on; return 0; }
 int psx_mod_openxr_scene(PSXModOpenXRSceneDraw d, void *u, double n, double f) { (void)d; (void)u; (void)n; (void)f; return 0; }
 int psx_mod_openxr_haptic(uint32_t h, float a, uint32_t ms) { (void)h; (void)a; (void)ms; return 0; }
+void psx_mod_openxr_recenter(void) {}
 
 static void look_at(float *m, const float *eye, const float *at) {
     float f[3] = { at[0] - eye[0], at[1] - eye[1], at[2] - eye[2] };
@@ -59,16 +65,93 @@ int main(int argc, char **argv) {
     if (!ctx) { fprintf(stderr, "GL: %s\n", SDL_GetError()); return 1; }
     fm_vr_poll((sys573 *)&s_out, 0);     /* any non-NULL board: the stubs ignore it */
 
-    /* Eye at standing height where the player stands (the scene's origin is
-     * the head at recentre with identity pose), plus two outside views. */
-    const float views[4][6] = {
+    /* A stand-in for the game picture: colour bars over a grey ramp. */
+    GLuint tex = 0;
+    {
+        static unsigned char img[48][64][4];
+        static const unsigned char bars[8][3] = { {235,235,235}, {235,235,16}, {16,235,235}, {16,235,16},
+                                                  {235,16,235}, {235,16,16}, {16,16,235}, {16,16,16} };
+        for (int y = 0; y < 48; y++)
+            for (int x = 0; x < 64; x++) {
+                const unsigned char *c = bars[x / 8];
+                unsigned char g = (unsigned char)(x * 4);
+                img[y][x][0] = y < 12 ? g : c[0]; img[y][x][1] = y < 12 ? g : c[1];
+                img[y][x][2] = y < 12 ? g : c[2]; img[y][x][3] = 255;
+            }
+        glGenTextures(1, &tex);
+        glBindTexture(GL_TEXTURE_2D, tex);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 64, 48, 0, GL_RGBA, GL_UNSIGNED_BYTE, img);
+    }
+    int gloves = argc > 4 ? atoi(argv[4]) : 0;
+
+    /* Eye positions and targets in the scene's own space: the origin is the
+     * head at recentre (identity pose), 1.65 m above the floor and 0.40 m in
+     * front of the cabinet. */
+#define NVIEWS 11
+    const float views[NVIEWS][6] = {
         { 0.0f, 0.0f, 0.0f,    0.0f, -0.35f, -1.0f },   /* player's eye */
-        { 1.3f, 0.1f, 0.6f,    0.0f, -0.35f, -0.9f },   /* front right */
-        { -0.05f, 0.9f, -0.35f, 0.0f, -0.4f, -0.72f },  /* looking down into the recess */
-        { 0.0f, -0.55f, 0.15f,  0.0f, -0.85f, -0.55f }, /* the button shelf */
+        { 1.5f, 0.0f, 0.75f,   0.0f, -0.55f, -0.8f },   /* front right */
+        { 0.0f, 0.22f, 0.10f,  0.0f, -0.45f, -0.95f },  /* looking down into the recess */
+        { 0.0f, -0.45f, 0.05f, 0.0f, -0.82f, -0.60f },  /* the control panel */
+        { -2.2f, -0.6f, -0.9f, 0.0f, -0.7f, -1.0f },    /* the left side */
+        { 0.0f, -0.15f, 0.25f, 0.0f, 0.18f, -0.60f },   /* the marquee */
+        { 1.6f, 0.2f, 2.4f,    0.0f, -0.6f, -1.0f },    /* the room, from behind the player */
+        { 0.0f, 0.0f, 0.0f,    0.0f, -0.75f, -0.75f },  /* player's eye, looking down at the gloves */
+        { -0.06f, -0.06f, -0.36f, -0.22f, -0.137f, -0.70f }, /* close on the top left pad and its lamp */
+        { 0.20f, -0.30f, -0.05f, 0.47f, -0.50f, -0.74f },   /* the room light slider on the right side */
+        { -0.20f, -0.30f, -0.05f, -0.47f, -0.50f, -0.74f }, /* the pad lamp slider on the left side */
     };
+    if (argc > 5 && atoi(argv[5])) {
+        /* Self-test of the two in-headset controls, with made-up controller
+         * data: push the light slider to the top, then hold both grips and
+         * raise the hands 0.20 m. fm_vr.c saves both to FM573_DATA/vr_settings.txt
+         * (point FM573_DATA at a scratch folder holding the .fmm files). */
+        const float knob_y = 1.0f + 0.3f * 0.57735f;
+        const float steps[8][8] = {
+            /* left palm xyz,           right palm xyz (scene space),            grips, - */
+            { -0.3f, -0.5f, -0.3f,  0.495f, knob_y - 1.65f, -0.649f,  0, 0 },   /* right glove on the knob */
+            { -0.3f, -0.5f, -0.3f,  0.495f, 1.20f - 1.65f, -0.649f,  0, 0 },
+            { -0.3f, -0.5f, -0.3f,  0.495f, 1.34f - 1.65f, -0.649f,  0, 0 },    /* pushed past the top */
+            { -0.3f, -0.5f, -0.3f,  0.200f, 1.34f - 1.65f, -0.300f,  0, 0 },    /* let go */
+            { -0.2f, -0.5f, -0.3f,  0.200f, -0.5f, -0.300f,  1, 0 },            /* both grips */
+            { -0.2f, -0.4f, -0.3f,  0.200f, -0.4f, -0.300f,  1, 0 },
+            { -0.2f, -0.3f, -0.3f,  0.200f, -0.3f, -0.300f,  1, 0 },            /* hands 0.20 m higher */
+            { -0.2f, -0.3f, -0.3f,  0.200f, -0.3f, -0.300f,  0, 0 },            /* release */
+        };
+        for (int i = 0; i < 8; i++) {
+            PSXModOpenXRSceneEye e;
+            memset(&e, 0, sizeof e);
+            e.struct_size = sizeof e; e.width = W; e.height = H; e.frame = (uint64_t)i;
+            look_at(e.view, views[0], views[0] + 3);
+            e.projection[0] = e.projection[5] = 1; e.projection[10] = -1; e.projection[11] = -1; e.projection[14] = -0.1f;
+            e.hands.struct_size = sizeof e.hands; e.hands.focused = 1;
+            e.input.struct_size = sizeof e.input; e.input.focused = 1;
+            e.input.squeeze[0] = e.input.squeeze[1] = steps[i][6];
+            for (int h = 0; h < 2; h++)
+                for (int k = 0; k < 2; k++) {
+                    PSXModTrackedPose *p = &e.hands.pose[h][k];
+                    p->active = 1; p->flags = 15u;
+                    memcpy(p->position_m, &steps[i][h * 3], 3 * sizeof(float));
+                    p->orientation_xyzw[3] = 1;
+                }
+            if (!fm_vr_debug_draw(&e)) { fprintf(stderr, "scene_draw failed\n"); return 1; }
+        }
+        const char *dir = getenv("FM573_DATA");
+        char path[512];
+        float fl = -9, li = -9, v;
+        char key[32];
+        snprintf(path, sizeof path, "%s/vr_settings.txt", dir && *dir ? dir : "data573");
+        FILE *sf = fopen(path, "r");
+        while (sf && fscanf(sf, "%31s %f", key, &v) == 2) { if (!strcmp(key, "floor")) fl = v; if (!strcmp(key, "light")) li = v; }
+        if (sf) fclose(sf);
+        int ok = fabsf(fl - 0.20f) < 0.001f && fabsf(li - 3.0f) < 0.001f;
+        printf("selftest: floor %.3f (want 0.200), light %.3f (want 3.000): %s\n", (double)fl, (double)li, ok ? "PASS" : "FAIL");
+        return ok ? 0 : 1;
+    }
     unsigned char *px = (unsigned char *)malloc((size_t)W * H * 3), *row = (unsigned char *)malloc((size_t)W * 3);
-    for (int v = 0; v < 4; v++) {
+    for (int v = 0; v < NVIEWS; v++) {
         PSXModOpenXRSceneEye e;
         memset(&e, 0, sizeof e);
         e.struct_size = sizeof e; e.width = W; e.height = H;
@@ -78,6 +161,23 @@ int main(int argc, char **argv) {
         e.projection[10] = -(f + n) / (f - n); e.projection[11] = -1; e.projection[14] = -2 * f * n / (f - n);
         e.hands.struct_size = sizeof e.hands;
         e.input.struct_size = sizeof e.input;
+        e.game_texture = tex; e.game_width = 64; e.game_height = 48;
+        if (gloves) {
+            /* Left: tipped 30 degrees down, the mitt resting on Start. Right:
+             * level, knuckles on the top right pad. Aim = the punch line; the
+             * grip pose is the same place, tipped up as on a real controller. */
+            const float pos[2][3] = { { 0.0f, 0.940f - 1.65f, -0.173f - 0.40f }, { 0.18f, 1.50f - 1.65f, -0.185f - 0.40f } };
+            const float pitch[2] = { -0.5236f, 0.0f };
+            e.hands.focused = 1;
+            for (int h = 0; h < 2; h++)
+                for (int k = 0; k < 2; k++) {
+                    PSXModTrackedPose *p = &e.hands.pose[h][k];
+                    float a = pitch[h] + (k == PSX_MOD_XR_GRIP_POSE ? 0.87f : 0.0f);
+                    p->active = 1; p->flags = 15u;
+                    memcpy(p->position_m, pos[h], sizeof pos[h]);
+                    p->orientation_xyzw[0] = sinf(a * 0.5f); p->orientation_xyzw[3] = cosf(a * 0.5f);
+                }
+        }
         glViewport(0, 0, W, H);
         if (!fm_vr_debug_draw(&e)) { fprintf(stderr, "scene_draw failed\n"); return 1; }
         glFinish();

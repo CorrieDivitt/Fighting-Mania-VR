@@ -109,6 +109,22 @@ void     sys573_write(sys573 *s, uint32_t phys, uint32_t value, int size);
 void sys573_set_buttons(sys573 *s, uint32_t buttons);
 /* Holds a pad at rest while pressed, as a punch does (MAME's model). */
 void sys573_set_pad_pressed(sys573 *s, int pad, int pressed);
+/* Something pushing on a pad's face (a glove, in VR). The pad cannot be
+ * further out than `limit` (game units, 50 = rest .. 150 = fully out; 150 or
+ * more = nothing in the way), and while it is held back it moves at
+ * `velocity` units per second (negative = being pushed in). When the push
+ * ends the pad keeps that speed, loses it over about a tenth of a second,
+ * bounces a little if it reaches its rest stop, and the motor takes over
+ * again. Call it again whenever the push changes. The game sees the result
+ * through the ADC like any other pad movement: a drop of more than 15 units
+ * between two of its samples, or a pad pushed back past 65% of its travel,
+ * is a hit; a slow, short push is not. */
+void sys573_set_pad_push(sys573 *s, int pad, double limit, double velocity);
+/* How fast the motors swing the pads, in game units per second (the whole
+ * swing is 100 units). Default 200, MAME's value, which is not measured from
+ * a real cabinet. Ignored outside 20..2000. A pad that the motor runs into
+ * its out stop bounces back a couple of units before it is pressed home. */
+void sys573_set_pad_speed(sys573 *s, double units_per_second);
 /* Current pad position in game units: 50 = rest, 150 = fully out. */
 double sys573_pad_position(sys573 *s, int pad);
 
