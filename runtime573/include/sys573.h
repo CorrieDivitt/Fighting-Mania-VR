@@ -46,6 +46,10 @@ enum {
     SYS573_PAD_COUNT
 };
 
+/* Marquee dot-matrix display. */
+#define SYS573_DOT_ROWS 16
+#define SYS573_DOT_COLS 64
+
 /* Lamp bits for sys573_outputs.lamps: 1 = lit. Pad lamps use bit = pad index. */
 enum {
     SYS573_LAMP_START  = 1u << 6,
@@ -89,6 +93,13 @@ typedef struct sys573_outputs {
     uint16_t seg7;                      /* raw I/O board 7-segment word */
     uint8_t  dotmatrix_last;            /* last byte written to 0x1F600000 */
     uint32_t dotmatrix_writes;
+    /* The marquee's dot-matrix display as the game last loaded it: 16 rows
+     * of 64 two-colour LEDs. Per row, bit 63 is the first dot the game sent
+     * (taken as the left end) and bit 0 the last. A dot lit in both is
+     * orange. dot_frames counts complete refreshes (row 15 loaded). */
+    uint64_t dot_red[SYS573_DOT_ROWS];
+    uint64_t dot_green[SYS573_DOT_ROWS];
+    uint32_t dot_frames;
     uint32_t watchdog_kicks;
     uint8_t  io_out[4];                 /* raw I/O board output bytes 0-3 */
 } sys573_outputs;

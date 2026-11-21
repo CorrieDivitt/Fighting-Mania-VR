@@ -68,6 +68,9 @@ struct sys573 {
     double pad_knock[SYS573_PAD_COUNT];     /* speed a push left it with, on top of the motor's (units/s) */
     double pad_limit[SYS573_PAD_COUNT];     /* something in the way: no further out than this */
     double pad_push_vel[SYS573_PAD_COUNT];  /* and how fast that something is moving (units/s) */
+    /* dot matrix: last port value and the 64-dot shift registers */
+    uint8_t dm_prev;
+    uint64_t dm_red, dm_green;
     int pad_off_rest[SYS573_PAD_COUNT];     /* has been clear of the rest stop / the out stop */
     int pad_off_out[SYS573_PAD_COUNT];
     double pad_speed;                       /* motor speed, units/s */
@@ -231,6 +234,40 @@ static uint8_t adc_sample(void *user, int ch) {
     pads_update(s);
     int v = (int)(255.0 - s->pad_pos[ch]);
     return (uint8_t)(v < 0 ? 0 : (v > 255 ? 255 : v));
+}
+
+/* ---------------------------------------------------------- dot matrix */
+
+/* The marquee display hangs off one output port, 0x1F600000, which the game
+ * bit-bangs (dotmatrix_write, 0x8006B2E4, once a frame). From that routine:
+ *   bit 2      shift clock: a dot is taken on its rising edge
+ *   bit 3, 4   the dot being shifted in: red, green (both = orange). Which of
+ *              the two is red is inferred: the test screen shows RED, GREEN,
+ *              ORANGE in that order and the colour codes are 1, 2, 3.
+ *   bits 3-6   after the 64 dots of a row: that row's number, 0-15
+ *   bit 0      row strobe: on its rising edge the 64 dots go to that row
+ *   bit 1      pulsed inside the strobe (taken as output enable; not needed)
+ *   bit 7      flips once per refresh (not needed)
+ * Rows are sent top first. The clock is also pulsed while the strobe is high;
+ * those pulses carry no dot. */
+#define DM_STROBE 0x01u
+#define DM_CLOCK  0x04u
+#define DM_RED    0x08u
+#define DM_GREEN  0x10u
+
+static void dotmatrix_port(sys573 *s, uint8_t v) {
+    uint8_t rose = (uint8_t)(v & (uint8_t)~s->dm_prev);
+    s->dm_prev = v;
+    if ((rose & DM_CLOCK) && !(v & DM_STROBE)) {
+        s->dm_red = (s->dm_red << 1) | ((v & DM_RED) ? 1u : 0u);
+        s->dm_green = (s->dm_green << 1) | ((v & DM_GREEN) ? 1u : 0u);
+    }
+    if (rose & DM_STROBE) {
+        int row = (v >> 3) & 15;
+        s->out.dot_red[row] = s->dm_red;
+        s->out.dot_green[row] = s->dm_green;
+        if (row == SYS573_DOT_ROWS - 1) s->out.dot_frames++;
+    }
 }
 
 /* --------------------------------------------------------------- flash */
@@ -464,6 +501,7 @@ static void write16(sys573 *s, uint32_t phys, uint16_t v) {
     if (phys == 0x1F600000u) {
         s->out.dotmatrix_last = (uint8_t)v;
         s->out.dotmatrix_writes++;
+        dotmatrix_port(s, (uint8_t)v);
         return;
     }
     if (phys >= 0x1F620000u && phys < 0x1F624000u) {
@@ -539,6 +577,7 @@ void sys573_reset(sys573 *s) {
     }
     if (!(s->pad_speed > 0.0)) s->pad_speed = PAD_SPEED;
     s->pad_last_us = now_us(s);
+    s->dm_prev = 0; s->dm_red = s->dm_green = 0;
     s->rtc_frozen = 0;
     memset(&s->out, 0, sizeof s->out);
     memset(s->out.io_out, 0xFF, sizeof s->out.io_out);  /* outputs off */

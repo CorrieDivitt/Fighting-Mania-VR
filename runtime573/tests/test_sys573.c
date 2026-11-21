@@ -243,6 +243,40 @@ static void test_misc_outputs(void) {
 }
 
 /* M48T58: byte lanes 0 and 2 of each word; clock registers at 0x1FF8. */
+/* The marquee display, driven the way the game drives it: per row, 64 dots
+ * on bits 3 and 4 clocked by bit 2, then the row number on bits 3-6 and a
+ * strobe on bit 0 (with clock pulses inside it that carry no dot). */
+static void dm_row(sys573 *s, int row, uint64_t red, uint64_t green) {
+    for (int i = 63; i >= 0; i--) {
+        uint8_t v = (uint8_t)((((red >> i) & 1) << 3) | (((green >> i) & 1) << 4));
+        sys573_write(s, 0x1F600000u, v, 2);
+        sys573_write(s, 0x1F600000u, v | 4u, 2);
+    }
+    uint8_t a = (uint8_t)(4u | ((unsigned)row << 3));
+    static const uint8_t k_strobe[7] = { 0, 1, 5, 7, 5, 1, 0 };
+    sys573_write(s, 0x1F600000u, a, 2);
+    for (int i = 0; i < 7; i++) sys573_write(s, 0x1F600000u, (uint8_t)((a & 0x78u) | k_strobe[i]), 2);
+}
+
+static void test_dotmatrix(void) {
+    sys573 *s = make(0);
+    const sys573_outputs *o = sys573_get_outputs(s);
+    CHECK(o->dot_frames == 0);
+    for (int row = 0; row < SYS573_DOT_ROWS; row++)
+        dm_row(s, row, 0x8000000000000001ull + ((uint64_t)row << 20), 0x00FF00FF00FF00FFull ^ (uint64_t)row);
+    CHECK(o->dot_frames == 1);
+    for (int row = 0; row < SYS573_DOT_ROWS; row++) {
+        CHECK(o->dot_red[row] == 0x8000000000000001ull + ((uint64_t)row << 20));
+        CHECK(o->dot_green[row] == (0x00FF00FF00FF00FFull ^ (uint64_t)row));
+    }
+    /* One row on its own replaces only that row and is not a refresh. */
+    dm_row(s, 5, ~0ull, 0);
+    CHECK(o->dot_red[5] == ~0ull && o->dot_green[5] == 0);
+    CHECK(o->dot_red[4] == 0x8000000000000001ull + (4ull << 20));
+    CHECK(o->dot_frames == 1);
+    sys573_destroy(s);
+}
+
 static void test_rtc(void) {
     sys573 *s = make(0);
     w16(s, 0x1F620020u, 0x5A);                        /* NVRAM byte 0x10 */
@@ -383,6 +417,7 @@ int main(void) {
     test_pads_and_adc();
     test_lamps();
     test_misc_outputs();
+    test_dotmatrix();
     test_rtc();
     test_ds2401();
     test_x76f041();

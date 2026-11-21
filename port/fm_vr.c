@@ -49,6 +49,9 @@
  *   FM573_VR_PAD_SNAP=1   the old pad rule instead of the hinge physics: a glove
  *                         touching a pad counts as a full punch
  *   FM573_VR_GLOVES=red   red gloves instead of the machine's black ones
+ *   FM573_VR_DOT          marquee display fixes, added together: 1 mirror it
+ *                         left to right, 2 turn it upside down, 4 swap red
+ *                         and green
  *   FM573_VR_PAD_FLEX     how much a pad eases in and overshoots when the motor
  *                         starts and stops it: 0 none, 1 default, up to 4
  *
@@ -165,9 +168,10 @@ static int gl_load(void) {
 
 /* ---------------------------------------------------------------- shaders */
 /* mode 0: lit by the scene's lamps (no ambient), 1: game texture (u_color.rgb
- * = brightness), 2: unlit colour (lamps, the things that glow), 3: unlit LED
- * dot matrix (u_dots = columns, rows across uv 0..1). Colour = u_color x the
- * vertex colour. Colours are display-encoded sRGB; a linear-only swapchain
+ * = brightness), 2: unlit colour (lamps, the things that glow), 3: LED dot
+ * matrix (u_dots = columns, rows across uv 0..1; u_tex has one texel per
+ * dot, red channel = red LED on, green channel = green LED on, both =
+ * orange; u_color = a dot that is off). Colour = u_color x the vertex colour. Colours are display-encoded sRGB; a linear-only swapchain
  * gets them decoded (u_linear). A lamp is xyz = position, w = reach in
  * metres (its light halves at that distance), with a colour. A lamp may be
  * one-sided (u_ldir: xyz = the way it shines, w = how soft the edge is, in
@@ -195,8 +199,11 @@ static const char *k_fs =
     "  if (u_mode == 1) c = texture(u_tex, v_uv).rgb * u_color.rgb;\n"
     "  else if (u_mode == 2) { c = base;\n"
     "    if (u_front.w > 0.5 && dot(u_eye - v_wpos, u_front.xyz) < 0.0) c = vec3(0.01); }\n"
-    "  else if (u_mode == 3) { vec2 g = fract(v_uv * u_dots) - 0.5;\n"
-    "    c = base * smoothstep(0.42, 0.28, length(g)) + vec3(0.006); }\n"
+    "  else if (u_mode == 3) { vec2 cell = floor(v_uv * u_dots), g = fract(v_uv * u_dots) - 0.5;\n"
+    "    vec2 on = texture(u_tex, (cell + 0.5) / u_dots).rg;\n"
+    "    vec3 led = on.r > 0.5 ? (on.g > 0.5 ? vec3(1.0, 0.55, 0.05) : vec3(1.0, 0.10, 0.05))\n"
+    "                          : (on.g > 0.5 ? vec3(0.15, 1.0, 0.20) : base);\n"
+    "    c = led * smoothstep(0.42, 0.28, length(g)) + vec3(0.006); }\n"
     "  else { vec3 n = normalize(v_nrm); vec3 l = vec3(0.0);\n"
     "    for (int i = 0; i < u_nl; i++) { vec3 d = u_lpos[i].xyz - v_wpos; float r2 = dot(d, d);\n"
     "      float nl = (dot(n, d) * inversesqrt(r2 + 1e-6) + 0.3) / 1.3;\n"
@@ -266,6 +273,8 @@ static volatile uint32_t s_recentre_request;
 typedef struct { GLuint vao, vbo; GLsizei count; } fm_mesh;
 static fm_mesh s_cube, s_cyl, s_prism, s_pad_shell, s_pad_led, s_cabinet, s_room, s_glove[2];
 static int s_glove_plain;   /* 1: the stand-in glove (it carries its own colours) */
+static GLuint s_dot_tex;    /* the marquee's dots: SYS573_DOT_COLS x SYS573_DOT_ROWS, see shader mode 3 */
+static int s_dot_flags;     /* FM573_VR_DOT: 1 mirror left-right, 2 upside down, 4 swap red and green */
 
 static GLuint compile(GLenum type, const char *src) {
     GLuint sh = p_glCreateShader(type);
@@ -461,6 +470,17 @@ static int gl_setup(void) {
     s_lamp = env_float("FM573_VR_LAMP", s_lamp, 0.0f, LAMP_MAX);
     { const char *h = getenv("FM573_VR_PAD_SNAP"); s_pad_snap = h && *h && *h != '0'; }
     s_flex = env_float("FM573_VR_PAD_FLEX", 1.0f, 0.0f, 4.0f);
+    s_dot_flags = (int)env_float("FM573_VR_DOT", 0.0f, 0.0f, 7.0f);
+    {
+        static const uint8_t blank[SYS573_DOT_ROWS * SYS573_DOT_COLS * 4];
+        glGenTextures(1, &s_dot_tex);
+        glBindTexture(GL_TEXTURE_2D, s_dot_tex);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, 0x812F /* CLAMP_TO_EDGE */);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, 0x812F);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, SYS573_DOT_COLS, SYS573_DOT_ROWS, 0, GL_RGBA, GL_UNSIGNED_BYTE, blank);
+    }
     { const char *h = getenv("FM573_VR_GLOVES"); s_gloves_red = h && (*h == 'r' || *h == 'R'); }
     s_glove_pitch = env_float("FM573_VR_GLOVE_PITCH", 0.0f, -90.0f, 90.0f) * 0.0174533f;
     return s_cube.count > 0 && s_cabinet.count > 0;
@@ -967,11 +987,38 @@ static void draw_cabinet_live(const PSXModOpenXRSceneEye *e, uint8_t lamps) {
     } else {
         draw_box_in(s_deck, 0, MONITOR_Y, -MONITOR_BACK, MONITOR_W, MONITOR_H, 0.002f, 0.01f, 0.01f, 0.012f, 2);
     }
-    /* Marquee: the dot-matrix window (unlit dots until it is decoded, t707). */
+    /* Marquee: the dot-matrix display, as the game last loaded it into the
+     * board (runtime573 decodes the port). One texel per dot; the texture's
+     * bottom row is the display's bottom row. */
+    if (s_board && e->eye == 0) {
+        static uint32_t s_dot_frames = 0xFFFFFFFFu;
+        const sys573_outputs *o = sys573_get_outputs(s_board);
+        if (o->dot_frames != s_dot_frames) {
+            static uint8_t px[SYS573_DOT_ROWS * SYS573_DOT_COLS * 4];
+            s_dot_frames = o->dot_frames;
+            for (int row = 0; row < SYS573_DOT_ROWS; row++) {
+                uint64_t r = (s_dot_flags & 4) ? o->dot_green[row] : o->dot_red[row];
+                uint64_t g = (s_dot_flags & 4) ? o->dot_red[row] : o->dot_green[row];
+                int ty = (s_dot_flags & 2) ? row : SYS573_DOT_ROWS - 1 - row;
+                for (int col = 0; col < SYS573_DOT_COLS; col++) {
+                    int bit = SYS573_DOT_COLS - 1 - col;
+                    int tx = (s_dot_flags & 1) ? SYS573_DOT_COLS - 1 - col : col;
+                    uint8_t *t = &px[(ty * SYS573_DOT_COLS + tx) * 4];
+                    t[0] = ((r >> bit) & 1) ? 255 : 0;
+                    t[1] = ((g >> bit) & 1) ? 255 : 0;
+                    t[2] = 0; t[3] = 255;
+                }
+            }
+            glBindTexture(GL_TEXTURE_2D, s_dot_tex);
+            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, SYS573_DOT_COLS, SYS573_DOT_ROWS, GL_RGBA, GL_UNSIGNED_BYTE, px);
+        }
+    }
     mat4 mq;
     fm_model_marquee_frame(mq.m);
-    p_glUniform2f(u_dots, 64.0f, 16.0f);
-    draw_box_in(m_mul(s_cab, mq), 0, 0, MARQUEE_LED_Z, MARQUEE_LED_W, MARQUEE_LED_H, 0.002f, 0.16f, 0.012f, 0.010f, 3);
+    p_glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, s_dot_tex);
+    p_glUniform2f(u_dots, (float)SYS573_DOT_COLS, (float)SYS573_DOT_ROWS);
+    draw_box_in(m_mul(s_cab, mq), 0, 0, MARQUEE_LED_Z, MARQUEE_LED_W, MARQUEE_LED_H, 0.002f, 0.13f, 0.035f, 0.012f, 3);
     /* Start (round, green lamp) between the two Select arrows (one lamp).
      * A button that is held, by a glove or from the controller, sinks and
      * lights. */

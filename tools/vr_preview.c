@@ -63,6 +63,17 @@ int main(int argc, char **argv) {
     SDL_Window *win = SDL_CreateWindow("vr_preview", 0, 0, W, H, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
     SDL_GLContext ctx = win ? SDL_GL_CreateContext(win) : NULL;
     if (!ctx) { fprintf(stderr, "GL: %s\n", SDL_GetError()); return 1; }
+    /* A made-up marquee picture: an orange frame, red stripes, a green block
+     * and an orange checker, so every colour and both directions show. */
+    for (int y = 0; y < SYS573_DOT_ROWS; y++)
+        for (int x = 0; x < SYS573_DOT_COLS; x++) {
+            int edge = x == 0 || y == 0 || x == SYS573_DOT_COLS - 1 || y == SYS573_DOT_ROWS - 1;
+            int red = edge || (x >= 3 && x < 22 && ((x + y) % 4) < 2 && y >= 2 && y < 14) || (x >= 44 && x < 61 && ((x ^ y) & 1) && y >= 2 && y < 14);
+            int green = edge || (x >= 25 && x < 41 && y >= 3 && y < 13 && !(x == 30 && y > 8)) || (x >= 44 && x < 61 && ((x ^ y) & 1) && y >= 2 && y < 14);
+            if (red) s_out.dot_red[y] |= 1ull << (63 - x);
+            if (green) s_out.dot_green[y] |= 1ull << (63 - x);
+        }
+    s_out.dot_frames = 1;
     fm_vr_poll((sys573 *)&s_out, 0);     /* any non-NULL board: the stubs ignore it */
 
     /* A stand-in for the game picture: colour bars over a grey ramp. */

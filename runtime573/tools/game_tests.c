@@ -19,6 +19,10 @@
 #define FN_CART_READ       0x80114CE0u   /* boot: (key 0x8013C250, out buffer) */
 #define FN_DS2401_READ     0x80117F38u   /* reset, READ ROM (0x33), 8 bytes */
 #define CART_KEY           0x8013C250u
+#define FN_DOTMATRIX_WRITE 0x8006B2E4u   /* bit-bangs the marquee display, once a frame */
+#define DOTMATRIX_STATE    0x802D54E0u   /* +0 image, +4 width, +8 height, +0xC colour table,
+                                            +0x10 table row size, +0x18 table row, +0x1C x, +0x20 y */
+#define OUTPUTS_INHIBIT    0x801435A4u
 
 static int g_fail;
 #define CHECK(c) do { if (!(c)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); g_fail++; } } while (0)
@@ -113,6 +117,41 @@ int main(int argc, char **argv) {
     CHECK(!cpu.fault && v == 0);
     /* The chip sends the file's last byte first (family code 0x01 leads). */
     for (int i = 0; i < 8; i++) CHECK(idram[i] == id[7 - i]);
+
+    /* 4b. The marquee: a 64 x 16 picture of colour codes 0-3 through the game's
+     * own dotmatrix_write must come out dot for dot, also when scrolled. */
+    {
+        uint32_t img = 0x80310000u, tab = 0x80311000u;
+        uint8_t *pix = cpu.ram + (img & (MIPS_RAM_SIZE - 1));
+        for (int y = 0; y < 16; y++)
+            for (int x = 0; x < 64; x++) pix[y * 64 + x] = (uint8_t)((x * 7 + y * 3 + (x >> 3)) & 3);
+        for (int i = 0; i < 4; i++) cpu.ram[(tab & (MIPS_RAM_SIZE - 1)) + i] = (uint8_t)i;
+        mips_write(&cpu, OUTPUTS_INHIBIT, 0, 4);
+        for (int pass = 0; pass < 2; pass++) {
+            int sx = pass ? 5 : 0, sy = pass ? 3 : 0;
+            mips_write(&cpu, DOTMATRIX_STATE + 0x00, img, 4);
+            mips_write(&cpu, DOTMATRIX_STATE + 0x04, 64, 4);
+            mips_write(&cpu, DOTMATRIX_STATE + 0x08, 16, 4);
+            mips_write(&cpu, DOTMATRIX_STATE + 0x0C, tab, 4);
+            mips_write(&cpu, DOTMATRIX_STATE + 0x10, 4, 4);
+            mips_write(&cpu, DOTMATRIX_STATE + 0x18, 0, 4);
+            mips_write(&cpu, DOTMATRIX_STATE + 0x1C, (uint32_t)sx, 4);
+            mips_write(&cpu, DOTMATRIX_STATE + 0x20, (uint32_t)sy, 4);
+            uint32_t before = sys573_get_outputs(cpu.hw)->dot_frames;
+            (void)mips_call(&cpu, FN_DOTMATRIX_WRITE, 0, 0, 0, 0, 2000000);
+            const sys573_outputs *o = sys573_get_outputs(cpu.hw);
+            int bad = 0;
+            for (int y = 0; y < 16; y++)
+                for (int x = 0; x < 64; x++) {
+                    int want = pix[((y + sy) & 15) * 64 + ((x + sx) & 63)];
+                    int got = (int)((o->dot_red[y] >> (63 - x)) & 1) | (int)(((o->dot_green[y] >> (63 - x)) & 1) << 1);
+                    if (got != want) bad++;
+                }
+            printf("dotmatrix_write, scroll %d,%d: %d of 1024 dots wrong, %u refresh(es), %u port writes%s%s\n", sx, sy, bad,
+                   o->dot_frames - before, o->dotmatrix_writes, cpu.fault ? "  fault: " : "", cpu.fault ? cpu.fault : "");
+            CHECK(!cpu.fault && bad == 0 && o->dot_frames - before == 1);
+        }
+    }
 
     /* 5. A blank EEPROM must fail the same read (the check is real). */
     sys573_destroy(cpu.hw);
