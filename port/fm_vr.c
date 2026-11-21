@@ -133,7 +133,8 @@ static const float k_row_h[3] = { 1.513f, 1.265f, 1.017f };   /* pad row heights
 #define GRAB_OFF       0.40f
 #define LIGHT_MAX      3.0f   /* room light level with the slider at the top */
 #define LAMP_MAX       2.0f   /* pad lamp brightness with its slider at the top */
-#define BLACKLIGHT_MAX 2.0f   /* blacklight strength with its slider at the top (1 = normal, the middle) */
+#define BLACKLIGHT_MAX 1.4f   /* blacklight strength with its slider at the top; the knob follows a square law
+                                 (level = max x travel^2) for finer control at the low end; 1 = normal */
 #define PAD_FACE       0.068f /* the pad's face above its back plate, where a glove meets it */
 #define PAD_RED        0.80f, 0.10f, 0.08f   /* the pads are red on the real machine */
 #define PUSH_NONE      1000.0f /* pad limit meaning "nothing in the way" (game units) */
@@ -187,6 +188,11 @@ GLF(PFNGLVERTEXATTRIBPOINTERPROC, glVertexAttribPointer)
 GLF(PFNGLACTIVETEXTUREPROC, glActiveTexture)
 GLF(PFNGLBINDFRAMEBUFFERPROC, glBindFramebuffer)
 GLF(PFNGLGENERATEMIPMAPPROC, glGenerateMipmap)   /* optional: art textures */
+GLF(PFNGLGENQUERIESPROC, glGenQueries)            /* optional: GPU timing for the performance monitor */
+GLF(PFNGLBEGINQUERYPROC, glBeginQuery)
+GLF(PFNGLENDQUERYPROC, glEndQuery)
+GLF(PFNGLGETQUERYOBJECTIVPROC, glGetQueryObjectiv)
+GLF(PFNGLGETQUERYOBJECTUI64VPROC, glGetQueryObjectui64v)
 
 static int gl_load(void) {
 #define L(name) if (!(p_##name = (void *)SDL_GL_GetProcAddress(#name))) return 0;
@@ -200,6 +206,11 @@ static int gl_load(void) {
     L(glBindFramebuffer)
 #undef L
     p_glGenerateMipmap = (PFNGLGENERATEMIPMAPPROC)SDL_GL_GetProcAddress("glGenerateMipmap");
+    p_glGenQueries = (PFNGLGENQUERIESPROC)SDL_GL_GetProcAddress("glGenQueries");
+    p_glBeginQuery = (PFNGLBEGINQUERYPROC)SDL_GL_GetProcAddress("glBeginQuery");
+    p_glEndQuery = (PFNGLENDQUERYPROC)SDL_GL_GetProcAddress("glEndQuery");
+    p_glGetQueryObjectiv = (PFNGLGETQUERYOBJECTIVPROC)SDL_GL_GetProcAddress("glGetQueryObjectiv");
+    p_glGetQueryObjectui64v = (PFNGLGETQUERYOBJECTUI64VPROC)SDL_GL_GetProcAddress("glGetQueryObjectui64v");
     return 1;
 }
 
@@ -231,7 +242,9 @@ static int gl_load(void) {
  * Den (FM573_VR_ROOM, default): 7 the CRT's picture, an original little
  * pixel scene with scanlines (unlit, u_time in seconds); 8 a wooden plank
  * floor and 9 panelled walls with wallpaper above, made here from v_uv in
- * metres, lit by the lamps, highlights scaled by u_spec. */
+ * metres, lit by the lamps, highlights scaled by u_spec. 10: the den's
+ * posters, lit like mode 0 and glowing under the blacklight (u_glow) in
+ * their own colours, the brighter inks the most. */
 #define MAX_LIGHTS 32
 static const char *k_vs =
     "#version 330 core\n"
@@ -362,6 +375,8 @@ static const char *k_fs =
     "        c0 = mix(vec3(0.16, 0.23, 0.19), vec3(0.20, 0.28, 0.23), st);\n"
     "        vec2 m = abs(fract(vec2(p.x * 5.0 + 0.5, p.y * 3.0)) - 0.5); if (m.x + m.y < 0.06) c0 *= 1.35; }\n"
     "      c = c0 * l + sp * u_spec.x;\n"
+    "    } else if (u_mode == 10) {\n"                                                           /* den posters: fluorescent inks */
+    "      c = base * l + sp * u_spec.x + base * base * u_glow * 0.85;\n"
     "    } else if (u_mode == 6) { vec4 t = texture(u_tex, v_uv);\n"                          /* printed art */
     "      if (t.a < 0.5) discard;\n"
     "      c = t.rgb * u_color.rgb * (l + vec3(u_glow));\n"
@@ -426,12 +441,22 @@ static volatile uint32_t s_recentre_request;
 typedef struct { GLuint vao, vbo; GLsizei count; } fm_mesh;
 static fm_mesh s_cube, s_cyl, s_prism, s_pad_shell, s_pad_led, s_cabinet, s_room, s_room_floor, s_room_walls, s_glove[2];
 static int s_glove_plain;   /* 1: the stand-in glove (it carries its own colours) */
+/* Hand options, cycled with the hand panel on the cabinet's right side.
+ * 0 and 1 are the boxing gloves of vr_glove.fmm in black and red; the rest
+ * come from data573/vr_hands.txt (tools/make_vr_hands.py): one mesh each,
+ * colours baked in, mirrored for the right hand. Each has its own punch
+ * point at the front of its knuckles. */
+#define HAND_MAX 10
+static fm_mesh s_hand_mesh[HAND_MAX][2];
+static char s_hand_title[HAND_MAX][48] = { "Boxing gloves (black)", "Boxing gloves (red)" };
+static float s_hand_front[HAND_MAX];   /* palm to the front of the knuckles, metres (0: GLOVE_FRONT) */
+static int s_hand_n = 2, s_hand = 0;
 static GLuint s_dot_tex;    /* the marquee's dots: SYS573_DOT_COLS x SYS573_DOT_ROWS, see shader mode 3 */
 /* Cabinet artwork from the user's own photos (tools/make_vr_art.py writes
  * them to data573; never committed). 0 = not there: plain colours as before. */
 static GLuint s_art_topper, s_art_card;
 static fm_mesh s_topper;
-static fm_mesh s_den, s_den_glow, s_den_screen;
+static fm_mesh s_den, s_den_glow, s_den_screen, s_den_posters;
 static int s_room_style = 1;         /* FM573_VR_ROOM: 0 arcade, 1 den (default) */
 static float s_time;                 /* seconds, for the CRT's picture */
 static float s_topper_gain = 1.0f;   /* FM573_VR_TOPPER: 0 no topper, 1 normal, up to 2 brighter */
@@ -580,6 +605,71 @@ static GLuint tex_load(const char *name, float avg[2][3]) {
     return tex;
 }
 
+/* make_vr_hands.py output: "FMM2", uint32 count, count x 9 floats (position,
+ * normal, colour). Loads the left hand and its mirror image. Returns the
+ * distance from the palm to the front of the knuckles, or 0 if the file is
+ * not there. */
+static float hand_load(fm_mesh *left, fm_mesh *right, const char *name) {
+    const char *dir = getenv("FM573_DATA");
+    if (!dir || !*dir) dir = FM573_DATA_DIR;
+    char path[1024];
+    snprintf(path, sizeof path, "%s/%s", dir, name);
+    FILE *f = fopen(path, "rb");
+    if (!f) return 0.0f;
+    char magic[4];
+    uint32_t n = 0;
+    float front = 0.0f;
+    if (fread(magic, 1, 4, f) == 4 && memcmp(magic, "FMM2", 4) == 0 &&
+        fread(&n, 4, 1, f) == 1 && n > 0 && n <= 3000000u && n % 3u == 0) {
+        float *in = (float *)malloc((size_t)n * 9 * sizeof(float));
+        float *v = (float *)malloc((size_t)n * FM_VTX * sizeof(float));
+        if (in && v && fread(in, 9 * sizeof(float), n, f) == n) {
+            float zmin = 0.0f;
+            for (uint32_t i = 0; i < n; i++) {
+                const float *s9 = in + (size_t)i * 9;
+                float *o = v + (size_t)i * FM_VTX;
+                memcpy(o, s9, 6 * sizeof(float));
+                o[6] = o[7] = 0.0f;
+                memcpy(o + 8, s9 + 6, 3 * sizeof(float));
+                if (s9[2] < zmin) zmin = s9[2];
+            }
+            mesh_upload_from(left, v, n, FM_VTX, 0);
+            mesh_upload_from(right, v, n, FM_VTX, 1);
+            front = -zmin;
+        }
+        free(in); free(v);
+    }
+    fclose(f);
+    return front;
+}
+
+static void hands_load(void) {
+    const char *dir = getenv("FM573_DATA");
+    if (!dir || !*dir) dir = FM573_DATA_DIR;
+    char path[1024], line[160];
+    snprintf(path, sizeof path, "%s/vr_hands.txt", dir);
+    FILE *f = fopen(path, "r");
+    if (!f) return;
+    while (s_hand_n < HAND_MAX && fgets(line, sizeof line, f)) {
+        char name[48], file[96];
+        if (sscanf(line, "%47s", name) != 1) continue;
+        const char *title = line + strlen(name);
+        while (*title == ' ' || *title == '\t') title++;
+        snprintf(file, sizeof file, "vr_hand_%s.fmm", name);
+        float front = hand_load(&s_hand_mesh[s_hand_n][0], &s_hand_mesh[s_hand_n][1], file);
+        if (front <= 0.0f) continue;
+        snprintf(s_hand_title[s_hand_n], sizeof s_hand_title[0], "%s", title);
+        s_hand_title[s_hand_n][strcspn(s_hand_title[s_hand_n], "\r\n")] = 0;
+        s_hand_front[s_hand_n] = front < 0.03f ? 0.03f : front > 0.14f ? 0.14f : front;
+        printf("[fm_vr] hand %d: %s (%s)\n", s_hand_n, s_hand_title[s_hand_n], file);
+        s_hand_n++;
+    }
+    fclose(f);
+}
+
+/* Palm to the punch point of the hand in use. */
+static float hand_front(void) { return s_hand >= 2 && s_hand_front[s_hand] > 0.0f ? s_hand_front[s_hand] - 0.005f : GLOVE_FRONT; }
+
 static float env_float(const char *name, float fallback, float lo, float hi) {
     const char *s = getenv(name);
     if (!s || !*s) return fallback;
@@ -590,6 +680,9 @@ static float env_float(const char *name, float fallback, float lo, float hi) {
 static float s_stand = FM_VR_STAND, s_eye_height = FM_VR_EYE_HEIGHT, s_light = 1.0f, s_glove_pitch;
 static float s_floor_adjust;      /* how far the world has been raised (+) or lowered */
 static float s_lamp = 1.0f;       /* pad lamp brightness, 0..LAMP_MAX */
+static int s_perf_on;              /* performance monitor shown (B held 1 s; FM573_VR_PERF=1) */
+static int s_perf_count;           /* count triangles drawn (eye 0) */
+static uint32_t s_perf_tris;
 static int s_pad_snap;            /* FM573_VR_PAD_SNAP: touch = punch, no hinge physics */
 static float s_flex = 1.0f;       /* FM573_VR_PAD_FLEX: how loosely the drawn pads follow the board (pads_seen_update) */
 static int s_gloves_red;          /* FM573_VR_GLOVES=red */
@@ -623,7 +716,9 @@ static void settings_load(void) {
         if (!strcmp(key, "floor") && v > -1.5f && v < 1.5f) s_floor_adjust = v;
         if (!strcmp(key, "light") && v >= 0.0f && v <= LIGHT_MAX) s_light = v;
         if (!strcmp(key, "lamp") && v >= 0.0f && v <= LAMP_MAX) s_lamp = v;
-        if (!strcmp(key, "blacklight") && v >= 0.0f && v <= BLACKLIGHT_MAX) s_blacklight = v;
+        if (!strcmp(key, "blacklight") && v >= 0.0f) s_blacklight = v > BLACKLIGHT_MAX ? BLACKLIGHT_MAX : v;
+        if (!strcmp(key, "hand") && v >= 0.0f && v < (float)HAND_MAX) s_hand = (int)v;
+        if (!strcmp(key, "perf")) s_perf_on = v > 0.5f;
         if (!strcmp(key, "glove_pitch") && fabsf(v) <= FIT_PITCH_MAX) s_glove_pitch = v * 0.0174533f;
         if (!strcmp(key, "glove_fwd") && fabsf(v) <= FIT_MOVE_MAX) s_glove_fwd = v;
         if (!strcmp(key, "glove_up") && fabsf(v) <= FIT_MOVE_MAX) s_glove_up = v;
@@ -636,8 +731,8 @@ static void settings_save(void) {
     settings_path(path, sizeof path);
     FILE *f = fopen(path, "w");
     if (!f) return;
-    fprintf(f, "floor %.4f\nlight %.4f\nlamp %.4f\nblacklight %.4f\nglove_pitch %.2f\nglove_fwd %.4f\nglove_up %.4f\n",
-            (double)s_floor_adjust, (double)s_light, (double)s_lamp, (double)s_blacklight,
+    fprintf(f, "floor %.4f\nlight %.4f\nlamp %.4f\nblacklight %.4f\nhand %d\nperf %d\nglove_pitch %.2f\nglove_fwd %.4f\nglove_up %.4f\n",
+            (double)s_floor_adjust, (double)s_light, (double)s_lamp, (double)s_blacklight, s_hand, s_perf_on,
             (double)(s_glove_pitch / 0.0174533f), (double)s_glove_fwd, (double)s_glove_up);
     fclose(f);
 }
@@ -713,9 +808,9 @@ static int gl_setup(void) {
     if (b.count) mesh_upload(&s_room, b.v, b.count);
     fm_vbuf_free(&b);
     if (s_room_style == 1) {
-        void (*const build[3])(fm_vbuf *) = { fm_model_den, fm_model_den_glow, fm_model_den_screen };
-        fm_mesh *const dst[3] = { &s_den, &s_den_glow, &s_den_screen };
-        for (int i = 0; i < 3; i++) {
+        void (*const build[4])(fm_vbuf *) = { fm_model_den, fm_model_den_glow, fm_model_den_screen, fm_model_den_posters };
+        fm_mesh *const dst[4] = { &s_den, &s_den_glow, &s_den_screen, &s_den_posters };
+        for (int i = 0; i < 4; i++) {
             fm_vbuf_init(&b);
             build[i](&b);
             if (b.count) mesh_upload(dst[i], b.v, b.count);
@@ -753,6 +848,11 @@ static int gl_setup(void) {
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, SYS573_DOT_COLS, SYS573_DOT_ROWS, 0, GL_RGBA, GL_UNSIGNED_BYTE, blank);
     }
     { const char *h = getenv("FM573_VR_GLOVES"); s_gloves_red = h && (*h == 'r' || *h == 'R'); }
+    hands_load();
+    if (s_hand >= s_hand_n) s_hand = 0;
+    if (s_gloves_red) s_hand = 1;
+    s_hand = (int)env_float("FM573_VR_HAND", (float)s_hand, 0.0f, (float)(s_hand_n - 1));
+    { const char *h = getenv("FM573_VR_PERF"); s_perf_on = h && *h && *h != '0'; }
     s_glove_pitch = env_float("FM573_VR_GLOVE_PITCH", s_glove_pitch / 0.0174533f, -FIT_PITCH_MAX, FIT_PITCH_MAX) * 0.0174533f;
     s_haptic_gain = env_float("FM573_VR_HAPTICS", 1.0f, 0.0f, 1.0f);
     { const char *h = getenv("FM573_VR_SUCCESS_SOUND"); s_success_sound = h && *h && *h != '0'; }
@@ -764,6 +864,11 @@ static int gl_setup(void) {
 static mat4 m_rot_x(float a) {
     mat4 r = m_identity();
     r.m[5] = cosf(a); r.m[6] = sinf(a); r.m[9] = -sinf(a); r.m[10] = cosf(a);
+    return r;
+}
+static mat4 m_rot_y(float a) {
+    mat4 r = m_identity();
+    r.m[0] = cosf(a); r.m[2] = -sinf(a); r.m[8] = sinf(a); r.m[10] = cosf(a);
     return r;
 }
 static mat4 m_rot_z(float a) {
@@ -825,6 +930,7 @@ static void draw_mesh_a(const fm_mesh *mesh, mat4 model, float r, float g, float
     p_glUniform4f(u_color, r, g, b, a);
     p_glUniform1i(u_mode, mode);
     glDrawArrays(GL_TRIANGLES, 0, mesh->count);
+    if (s_perf_count) s_perf_tris += (uint32_t)mesh->count / 3u;
 }
 
 static void draw_mesh(const fm_mesh *mesh, mat4 model, float r, float g, float b, int mode) {
@@ -902,6 +1008,10 @@ static void draw_room(void) {
         }
         p_glUniform2f(u_spec, 0.12f, 20.0f);
         draw_mesh(&s_den, s_cab, 1, 1, 1, 0);
+        p_glUniform2f(u_spec, 0.10f, 30.0f);
+        p_glUniform1f(u_glow, s_blacklight);
+        draw_mesh(&s_den_posters, s_cab, 1, 1, 1, 10);
+        p_glUniform2f(u_spec, 0.12f, 20.0f);
         draw_mesh(&s_den_glow, s_cab, k, k, k, 2);
         p_glUniform1f(u_time, s_time);
         draw_mesh(&s_den_screen, s_cab, 0.85f, 0.85f, 0.85f, 7);
@@ -1127,6 +1237,8 @@ static void lights_update(uint8_t lamps) {
                       s_topper_col[i][0] * k, s_topper_col[i][1] * k, s_topper_col[i][2] * k);
             light_one_sided(&s_cab, 0.040f);
         }
+    /* A small lamp in the hand panel's window, so the turning hand shows. */
+    light_add(&s_cab, HANDPANEL_X, HANDPANEL_WIN_Y + 0.07f, -(SLIDER_DEPTH - 0.12f), 0.10f, 0.60f, 0.60f, 0.65f);
     if (lamps & SYS573_LAMP_START)
         light_add(&s_cab, 0, BUTTON_Y + 0.06f, -BUTTON_DEPTH, 0.09f, 0.15f, 0.8f, 0.25f);
     if (lamps & SYS573_LAMP_SELECT)
@@ -1321,7 +1433,7 @@ static int s_slider_hand[3] = { -1, -1, -1 };   /* the hand on each knob, or -1:
 static float s_slider_tick[3];
 
 static float slider_pos(int i) {            /* 0 bottom .. 1 top */
-    return i == 0 ? sqrtf(s_light / LIGHT_MAX) : i == 1 ? s_lamp / LAMP_MAX : s_blacklight / BLACKLIGHT_MAX;
+    return i == 0 ? sqrtf(s_light / LIGHT_MAX) : i == 1 ? s_lamp / LAMP_MAX : sqrtf(s_blacklight / BLACKLIGHT_MAX);
 }
 static float slider_x(int i) { return i == 0 ? SLIDER_X : i == 1 ? -SLIDER_X : -SLIDER_X3; }
 
@@ -1357,7 +1469,7 @@ static void sliders_update(const mat4 glove[2], const int glove_ok[2]) {
                 t = t < 0 ? 0.0f : t > 1 ? 1.0f : t;
                 if (i == 0) s_light = LIGHT_MAX * t * t;
                 else if (i == 1) s_lamp = LAMP_MAX * t;
-                else s_blacklight = BLACKLIGHT_MAX * t;
+                else s_blacklight = BLACKLIGHT_MAX * t * t;
                 if (fabsf(t - s_slider_tick[i]) >= 0.05f) {    /* a light tick every twentieth of the travel */
                     s_slider_tick[i] = t;
                     buzz((uint32_t)hnd, 0.25f, 15u);
@@ -1398,7 +1510,7 @@ static void hits_update(const mat4 glove[2], const int glove_ok[2]) {
         uint32_t on_pads = 0, on_buttons = 0;
         if (glove_ok[hnd]) {
             float fist[3], ball[3], c[3];
-            m_point(&glove[hnd], 0, 0, -GLOVE_FRONT, fist);
+            m_point(&glove[hnd], 0, 0, -hand_front(), fist);
             for (int pad = 0; pad < SYS573_PAD_COUNT && s_pad_snap; pad++) {
                 float dx = fist[0] - centre[pad][0], dy = fist[1] - centre[pad][1], dz = fist[2] - centre[pad][2];
                 if (out[pad] >= PAD_HIT_MIN && dx * dx + dy * dy + dz * dz < PAD_HIT_R * PAD_HIT_R)
@@ -1490,6 +1602,268 @@ static void glove_fit_update(const PSXModOpenXRInput *in, float dt) {
         }
     }
     s_fit_prev_buttons[0] = b0; s_fit_prev_buttons[1] = b1;
+}
+
+/* ------------------------------------------------------------ hand panel */
+/* Beside the room light plate on the right: put a glove on the upper
+ * button for the next hand, the lower one for the previous. A row of dots
+ * shows which of them is in use, and the window above turns a small model of
+ * it. The choice is saved (vr_settings.txt "hand"). */
+static int s_hp_held[2] = { -1, -1 };   /* per glove: the button it holds down (0 next, 1 previous) */
+
+static void hand_panel_update(const mat4 glove[2], const int glove_ok[2]) {
+    const float by[2] = { HANDPANEL_NEXT_Y, HANDPANEL_PREV_Y }, bz = -(SLIDER_DEPTH - 0.012f);
+    for (int hnd = 0; hnd < 2; hnd++) {
+        if (!glove_ok[hnd] || s_fit) { s_hp_held[hnd] = -1; continue; }
+        float ball[3], c[3];
+        m_point(&glove[hnd], 0, 0, GLOVE_BALL_Z, ball);
+        m_point_into(&s_cab, ball, c);
+        float d[2];
+        for (int k = 0; k < 2; k++) {
+            float dx = c[0] - HANDPANEL_X, dy = c[1] - by[k], dz = c[2] - bz;
+            d[k] = sqrtf(dx * dx + dy * dy + dz * dz);
+        }
+        if (s_hp_held[hnd] >= 0) {
+            if (d[s_hp_held[hnd]] > GLOVE_BALL_R + 0.035f) s_hp_held[hnd] = -1;   /* let go: lift clear */
+            continue;
+        }
+        int k = d[0] < d[1] ? 0 : 1;
+        if (d[k] < GLOVE_BALL_R + 0.008f && s_hp_held[1 - hnd] != k) {
+            s_hp_held[hnd] = k;
+            s_hand = (s_hand + (k == 0 ? 1 : s_hand_n - 1)) % s_hand_n;
+            buzz((uint32_t)hnd, 0.8f, 45u);
+            fm_sfx_play(FM_SFX_CLICK, 0.8f, 0.8f);
+            printf("[fm_vr] hand %d: %s\n", s_hand, s_hand_title[s_hand]);
+            settings_save();
+        }
+    }
+}
+
+static void hand_panel_draw(void) {
+    const float x = HANDPANEL_X, zf = -SLIDER_DEPTH;
+    /* Buttons: an up arrow (next) over a down arrow (previous). */
+    for (int k = 0; k < 2; k++) {
+        int held = s_hp_held[0] == k || s_hp_held[1] == k;
+        float y = k == 0 ? HANDPANEL_NEXT_Y : HANDPANEL_PREV_Y, h = held ? 0.006f : 0.014f, g = held ? 1.0f : 0.45f;
+        mat4 m = m_mul(s_cab, m_mul(m_translate(x, y, zf), m_mul(m_rot_z(k == 0 ? 1.5708f : -1.5708f), m_scale(0.032f, 0.032f, h))));
+        draw_mesh(&s_prism, m, 0.15f * g, 0.75f * g, 0.85f * g, 2);
+    }
+    /* Dots: one per hand, the one in use bright. */
+    float span = 0.014f * (float)(s_hand_n - 1);
+    for (int i = 0; i < s_hand_n; i++) {
+        float k = i == s_hand ? 1.0f : 0.18f;
+        draw_box_in(s_cab, x - span * 0.5f + 0.014f * (float)i, HANDPANEL_DOT_Y, zf + 0.001f, 0.008f, 0.008f, 0.002f, k, k, k, 2);
+    }
+    /* The hand in use, small, turning in the window. */
+    const fm_mesh *hm = s_hand >= 2 ? &s_hand_mesh[s_hand][0] : &s_glove[0];
+    float r = s_hand == 1 ? 0.80f : s_hand == 0 ? 0.13f : 1.0f, g = s_hand == 1 ? 0.07f : s_hand == 0 ? 0.13f : 1.0f,
+          b = s_hand == 1 ? 0.06f : s_hand == 0 ? 0.14f : 1.0f;
+    mat4 m = m_mul(s_cab, m_mul(m_translate(x, HANDPANEL_WIN_Y, zf + 0.055f),
+                                m_mul(m_rot_y(s_time * 0.8f), m_mul(m_rot_x(1.5708f), m_scale(0.40f, 0.40f, 0.40f)))));
+    draw_mesh(hm, m, r, g, b, 0);
+}
+
+/* ----------------------------------------------------- performance monitor */
+/* Hold B (right controller) for a second, or FM573_VR_PERF=1, to show a small
+ * panel in the lower left of view: the headset's frame rate and frame time,
+ * frames that came late (longer than 1.5 display periods), the scene's CPU
+ * and GPU time per frame (both eyes), the game's own frame rate, triangles
+ * and lamps per eye, and a graph of the last 128 frame times (green on time,
+ * yellow a little late, red late). Saved (vr_settings.txt "perf"). */
+#define PERF_W 320
+#define PERF_H 160
+#define PERF_HIST 128
+static GLuint s_perf_tex;
+static uint8_t s_perf_px[PERF_W * PERF_H * 4];
+static float s_perf_hist[PERF_HIST];       /* frame intervals, ms */
+static int s_perf_hist_at;
+static double s_perf_win_ms, s_perf_cpu_ms, s_perf_gpu_ms, s_perf_worst;
+static int s_perf_win_frames, s_perf_late, s_perf_gpu_frames;
+static uint64_t s_perf_cpu_ticks;          /* this frame's scene CPU time so far, both eyes */
+static uint32_t s_perf_tris_shown;
+static volatile uint32_t s_game_frames;    /* counted on the emulation thread (fm_vr_poll) */
+static uint32_t s_game_frames_seen;
+static GLuint s_perf_q[8];
+static int s_perf_q_state[8];              /* 0 free, 1 waiting for its result */
+static int s_perf_q_next;
+static mat4 s_perf_at;                     /* the panel's place this frame (from eye 0) */
+static float s_perf_b_held;
+
+static const struct { char c; uint8_t rows[7]; } k_font[] = {
+    { '%', { 0x19, 0x19, 0x02, 0x04, 0x08, 0x13, 0x13 } },
+    { '(', { 0x02, 0x04, 0x08, 0x08, 0x08, 0x04, 0x02 } },
+    { ')', { 0x08, 0x04, 0x02, 0x02, 0x02, 0x04, 0x08 } },
+    { '-', { 0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00 } },
+    { '.', { 0x00, 0x00, 0x00, 0x00, 0x00, 0x0C, 0x0C } },
+    { '/', { 0x01, 0x02, 0x02, 0x04, 0x08, 0x08, 0x10 } },
+    { '0', { 0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E } },
+    { '1', { 0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E } },
+    { '2', { 0x0E, 0x11, 0x01, 0x02, 0x04, 0x08, 0x1F } },
+    { '3', { 0x1E, 0x01, 0x01, 0x0E, 0x01, 0x01, 0x1E } },
+    { '4', { 0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02 } },
+    { '5', { 0x1F, 0x10, 0x1E, 0x01, 0x01, 0x11, 0x0E } },
+    { '6', { 0x06, 0x08, 0x10, 0x1E, 0x11, 0x11, 0x0E } },
+    { '7', { 0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08 } },
+    { '8', { 0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E } },
+    { '9', { 0x0E, 0x11, 0x11, 0x0F, 0x01, 0x02, 0x0C } },
+    { ':', { 0x00, 0x0C, 0x0C, 0x00, 0x0C, 0x0C, 0x00 } },
+    { 'A', { 0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11 } },
+    { 'B', { 0x1E, 0x11, 0x11, 0x1E, 0x11, 0x11, 0x1E } },
+    { 'C', { 0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E } },
+    { 'D', { 0x1C, 0x12, 0x11, 0x11, 0x11, 0x12, 0x1C } },
+    { 'E', { 0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F } },
+    { 'F', { 0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x10 } },
+    { 'G', { 0x0E, 0x11, 0x10, 0x17, 0x11, 0x11, 0x0F } },
+    { 'H', { 0x11, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11 } },
+    { 'I', { 0x0E, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E } },
+    { 'J', { 0x07, 0x02, 0x02, 0x02, 0x02, 0x12, 0x0C } },
+    { 'K', { 0x11, 0x12, 0x14, 0x18, 0x14, 0x12, 0x11 } },
+    { 'L', { 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1F } },
+    { 'M', { 0x11, 0x1B, 0x15, 0x15, 0x11, 0x11, 0x11 } },
+    { 'N', { 0x11, 0x11, 0x19, 0x15, 0x13, 0x11, 0x11 } },
+    { 'O', { 0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E } },
+    { 'P', { 0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10, 0x10 } },
+    { 'Q', { 0x0E, 0x11, 0x11, 0x11, 0x15, 0x12, 0x0D } },
+    { 'R', { 0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11 } },
+    { 'S', { 0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E } },
+    { 'T', { 0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04 } },
+    { 'U', { 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E } },
+    { 'V', { 0x11, 0x11, 0x11, 0x11, 0x11, 0x0A, 0x04 } },
+    { 'W', { 0x11, 0x11, 0x11, 0x15, 0x15, 0x15, 0x0A } },
+    { 'X', { 0x11, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0x11 } },
+    { 'Y', { 0x11, 0x11, 0x0A, 0x04, 0x04, 0x04, 0x04 } },
+    { 'Z', { 0x1F, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1F } },
+};
+
+static void perf_text(int x, int y, const char *t, int scale, uint8_t r, uint8_t g, uint8_t b) {
+    for (; *t; t++, x += 6 * scale) {
+        char ch = (char)(*t >= 'a' && *t <= 'z' ? *t - 32 : *t);
+        const uint8_t *rows = NULL;
+        for (size_t i = 0; i < sizeof k_font / sizeof k_font[0]; i++)
+            if (k_font[i].c == ch) { rows = k_font[i].rows; break; }
+        if (!rows) continue;
+        for (int ry = 0; ry < 7; ry++)
+            for (int rx = 0; rx < 5; rx++)
+                if (rows[ry] & (1 << (4 - rx)))
+                    for (int sy = 0; sy < scale; sy++)
+                        for (int sx = 0; sx < scale; sx++) {
+                            int px = x + rx * scale + sx, py = y + ry * scale + sy;
+                            if (px < 0 || py < 0 || px >= PERF_W || py >= PERF_H) continue;
+                            uint8_t *o = &s_perf_px[((PERF_H - 1 - py) * PERF_W + px) * 4];
+                            o[0] = r; o[1] = g; o[2] = b; o[3] = 255;
+                        }
+    }
+}
+
+static void perf_rect(int x0, int y0, int x1, int y1, uint8_t r, uint8_t g, uint8_t b) {
+    for (int y = y0; y < y1; y++)
+        for (int x = x0; x < x1; x++) {
+            if (x < 0 || y < 0 || x >= PERF_W || y >= PERF_H) continue;
+            uint8_t *o = &s_perf_px[((PERF_H - 1 - y) * PERF_W + x) * 4];
+            o[0] = r; o[1] = g; o[2] = b; o[3] = 255;
+        }
+}
+
+/* Collect GPU timings that are ready (never waits). */
+static void perf_gpu_collect(void) {
+    if (!p_glGetQueryObjectiv || !p_glGetQueryObjectui64v) return;
+    for (int i = 0; i < 8; i++) {
+        if (s_perf_q_state[i] != 1) continue;
+        GLint ready = 0;
+        p_glGetQueryObjectiv(s_perf_q[i], 0x8867 /* GL_QUERY_RESULT_AVAILABLE */, &ready);
+        if (!ready) continue;
+        GLuint64 ns = 0;
+        p_glGetQueryObjectui64v(s_perf_q[i], 0x8866 /* GL_QUERY_RESULT */, &ns);
+        s_perf_gpu_ms += (double)ns * 1e-6;
+        s_perf_gpu_frames++;
+        s_perf_q_state[i] = 0;
+    }
+}
+
+static int perf_gpu_begin(void) {   /* returns the query used, or -1 */
+    if (!p_glGenQueries || !p_glBeginQuery || !p_glEndQuery) return -1;
+    if (!s_perf_q[0]) p_glGenQueries(8, s_perf_q);
+    int i = s_perf_q_next;
+    if (s_perf_q_state[i] != 0) return -1;   /* all in flight: skip this one */
+    s_perf_q_next = (i + 1) % 8;
+    p_glBeginQuery(0x88BF /* GL_TIME_ELAPSED */, s_perf_q[i]);
+    return i;
+}
+static void perf_gpu_end(int i) {
+    if (i < 0) return;
+    p_glEndQuery(0x88BF);
+    s_perf_q_state[i] = 1;
+}
+
+/* Once a frame (eye 0): this frame's interval; every half second, redraw the
+ * panel's text and graph. */
+static void perf_frame(double interval_ms) {
+    float period_ms = 1000.0f;   /* the display's period: the shortest recent interval */
+    for (int i = 0; i < PERF_HIST; i++)
+        if (s_perf_hist[i] > 3.0f && s_perf_hist[i] < period_ms) period_ms = s_perf_hist[i];
+    if (period_ms > 40.0f) period_ms = (float)interval_ms > 3.0f ? (float)interval_ms : 11.1f;
+    s_perf_hist[s_perf_hist_at] = (float)interval_ms;
+    s_perf_hist_at = (s_perf_hist_at + 1) % PERF_HIST;
+    s_perf_win_ms += interval_ms;
+    s_perf_win_frames++;
+    if (interval_ms > s_perf_worst) s_perf_worst = interval_ms;
+    if (interval_ms > 1.5 * period_ms) s_perf_late++;
+    s_perf_cpu_ms += (double)s_perf_cpu_ticks * 1000.0 / (double)SDL_GetPerformanceFrequency();
+    s_perf_cpu_ticks = 0;
+    s_perf_tris_shown = s_perf_tris;
+    s_perf_tris = 0;
+    perf_gpu_collect();
+    if (s_perf_win_ms < 500.0 || !s_perf_win_frames) return;
+    char line[64];
+    double avg = s_perf_win_ms / s_perf_win_frames, secs = s_perf_win_ms * 0.001;
+    uint32_t gf = s_game_frames;
+    memset(s_perf_px, 0, sizeof s_perf_px);
+    perf_rect(0, 0, PERF_W, PERF_H, 6, 8, 16);
+    perf_rect(0, 0, PERF_W, 2, 60, 70, 110);
+    snprintf(line, sizeof line, "XR %5.1f FPS %5.1f MS", 1000.0 / avg, avg);
+    perf_text(6, 6, line, 2, 230, 240, 255);
+    int late_per_s = (int)((double)s_perf_late / secs + 0.5);
+    snprintf(line, sizeof line, "LATE %d/S WORST %.1f", late_per_s, s_perf_worst);
+    perf_text(6, 24, line, 2, late_per_s ? 255 : 120, late_per_s ? 110 : 230, late_per_s ? 90 : 120);
+    double gpu = s_perf_gpu_frames ? 2.0 * s_perf_gpu_ms / s_perf_gpu_frames : -1.0;   /* a query covers one eye */
+    if (gpu >= 0.0) snprintf(line, sizeof line, "CPU %.1f GPU %.1f MS", s_perf_cpu_ms / s_perf_win_frames, gpu);
+    else snprintf(line, sizeof line, "CPU %.1f MS GPU --", s_perf_cpu_ms / s_perf_win_frames);
+    perf_text(6, 42, line, 2, 230, 240, 255);
+    snprintf(line, sizeof line, "GAME %.0f FPS", (double)(gf - s_game_frames_seen) / secs);
+    perf_text(6, 60, line, 2, 230, 240, 255);
+    snprintf(line, sizeof line, "TRIS %uK LAMPS %d", (unsigned)((s_perf_tris_shown + 500) / 1000), s_nlights);
+    perf_text(6, 78, line, 2, 230, 240, 255);
+    /* Graph: the last 128 frame times; the line is one display period. */
+    int gx = 6, gy = 98, gh = 56, gw = PERF_W - 12;
+    perf_rect(gx, gy, gx + gw, gy + gh, 14, 16, 28);
+    float top = 2.5f * period_ms;
+    for (int i = 0; i < PERF_HIST; i++) {
+        float v = s_perf_hist[(s_perf_hist_at + i) % PERF_HIST];
+        if (v <= 0.0f) continue;
+        int hgt = (int)((v > top ? top : v) / top * (float)gh);
+        uint8_t r = 60, g = 220, b = 90;
+        if (v > 1.2f * period_ms) { r = 240; g = 200; b = 60; }
+        if (v > 1.5f * period_ms) { r = 255; g = 70; b = 60; }
+        int x0 = gx + i * gw / PERF_HIST, x1 = gx + (i + 1) * gw / PERF_HIST;
+        perf_rect(x0, gy + gh - hgt, x1 > x0 + 1 ? x1 - 1 : x1, gy + gh, r, g, b);
+    }
+    int ly = gy + gh - (int)(period_ms / top * (float)gh);
+    perf_rect(gx, ly, gx + gw, ly + 1, 200, 200, 220);
+    if (!s_perf_tex) {
+        glGenTextures(1, &s_perf_tex);
+        glBindTexture(GL_TEXTURE_2D, s_perf_tex);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, 0x812F);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, 0x812F);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, PERF_W, PERF_H, 0, GL_RGBA, GL_UNSIGNED_BYTE, s_perf_px);
+    } else {
+        glBindTexture(GL_TEXTURE_2D, s_perf_tex);
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, PERF_W, PERF_H, GL_RGBA, GL_UNSIGNED_BYTE, s_perf_px);
+    }
+    s_game_frames_seen = gf;
+    s_perf_win_ms = s_perf_cpu_ms = s_perf_gpu_ms = s_perf_worst = 0.0;
+    s_perf_win_frames = s_perf_late = s_perf_gpu_frames = 0;
 }
 
 /* ----------------------------------------------------------------- cords */
@@ -1692,6 +2066,7 @@ static void draw_cabinet_live(const PSXModOpenXRSceneEye *e, uint8_t lamps) {
         draw_box_in(s_cab, x, SLIDER_Y0 - 0.045f, -(SLIDER_DEPTH - 0.001f), 0.014f, 0.014f, 0.002f,
                     mark[i][0] * 0.26f, mark[i][1] * 0.26f, mark[i][2] * 0.26f, 2);
     }
+    hand_panel_draw();
     /* Coin entry: the little lamp behind the slot. */
     draw_box_in(s_cab, -0.002f, 0.581f, -(LOWER_DEPTH + 0.006f - 0.0165f), 0.030f, 0.022f, 0.001f, 0.55f, 0.05f, 0.03f, 2);
     /* Artwork from the user's photos, if there: the POP topper (a light box,
@@ -1750,8 +2125,22 @@ static void draw_pads(uint8_t lamps) {
     }
 }
 
+static int scene_draw_inner(const PSXModOpenXRSceneEye *e);
+/* The scene, timed for the performance monitor: CPU time for both eyes,
+ * and GPU time from a timer query (while the monitor is shown). */
 static int scene_draw(const PSXModOpenXRSceneEye *e, void *user) {
     (void)user;
+    uint64_t t0 = SDL_GetPerformanceCounter();
+    int q = (s_perf_on && s_ready == 1) ? perf_gpu_begin() : -1;
+    s_perf_count = e->eye == 0;
+    int r = scene_draw_inner(e);
+    s_perf_count = 0;
+    perf_gpu_end(q);
+    s_perf_cpu_ticks += SDL_GetPerformanceCounter() - t0;
+    return r;
+}
+
+static int scene_draw_inner(const PSXModOpenXRSceneEye *e) {
     if (s_ready < 0) s_ready = gl_setup();
     if (!s_ready) return 0;
     mat4 view, proj;
@@ -1781,13 +2170,28 @@ static int scene_draw(const PSXModOpenXRSceneEye *e, void *user) {
         static uint64_t s_last_time;
         float dt = 1.0f / 72.0f;
         if (s_last_time && e->predicted_time > s_last_time) {
-            dt = (float)((double)(e->predicted_time - s_last_time) * 1e-9);
+            double ivl = (double)(e->predicted_time - s_last_time) * 1e-9;
+            perf_frame(ivl * 1000.0);
+            dt = (float)ivl;
             dt = dt < 0.004f ? 0.004f : dt > 0.050f ? 0.050f : dt;
         }
         s_last_time = e->predicted_time;
         s_time = (float)fmod((double)e->predicted_time * 1e-9, 3600.0);
         glove_fit_update(&e->input, dt);
         sliders_update(glove, s_holding ? none : glove_ok);
+        hand_panel_update(glove, s_holding ? none : glove_ok);
+        /* B held for a second: the performance monitor on or off. */
+        if (e->input.focused && (e->input.buttons[1] & PSX_MOD_XR_SECONDARY)) {
+            float before = s_perf_b_held;
+            s_perf_b_held += dt;
+            if (before < 1.0f && s_perf_b_held >= 1.0f) {
+                s_perf_on = !s_perf_on;
+                buzz(1u, 0.6f, 50u);
+                settings_save();
+            }
+        } else {
+            s_perf_b_held = 0.0f;
+        }
         pads_seen_update(dt);
         s_mq_dt = dt;
         marquee_lights_update();
@@ -1836,8 +2240,10 @@ static int scene_draw(const PSXModOpenXRSceneEye *e, void *user) {
 
     for (int hnd = 0; hnd < 2; hnd++) {
         if (!glove_ok[hnd]) continue;
+        const fm_mesh *hm = s_hand >= 2 ? &s_hand_mesh[s_hand][hnd] : &s_glove[hnd];
         if (s_fit) {
-            draw_mesh(&s_glove[hnd], glove[hnd], 0.85f, 0.55f, 0.10f, 0);
+            if (s_hand >= 2) draw_mesh(hm, glove[hnd], 1.0f, 0.70f, 0.30f, 0);   /* its own colours, tinted amber */
+            else draw_mesh(hm, glove[hnd], 0.85f, 0.55f, 0.10f, 0);
             const PSXModTrackedPose *g = &hands.pose[hnd][PSX_MOD_XR_GRIP_POSE];
             if (g->active && (g->flags & 3u) == 3u) {   /* where the controller really is */
                 mat4 at = m_mul(m_translate(g->position_m[0], g->position_m[1], g->position_m[2]), m_quat(g->orientation_xyzw));
@@ -1847,11 +2253,13 @@ static int scene_draw(const PSXModOpenXRSceneEye *e, void *user) {
             continue;
         }
         if (pose_kind[hnd] == PSX_MOD_XR_GRIP_POSE) {
-            /* Black, as the machine's own gloves are; FM573_VR_GLOVES=red for the red ones. */
-            if (s_gloves_red) draw_mesh(&s_glove[hnd], glove[hnd], 0.80f, 0.07f, 0.06f, 0);
-            else draw_mesh(&s_glove[hnd], glove[hnd], 0.13f, 0.13f, 0.14f, 0);
+            /* The hand chosen on the hand panel: black gloves as the
+             * machine's own, red gloves, or one carrying its own colours. */
+            if (s_hand == 1) draw_mesh(hm, glove[hnd], 0.80f, 0.07f, 0.06f, 0);
+            else if (s_hand == 0) draw_mesh(hm, glove[hnd], 0.13f, 0.13f, 0.14f, 0);
+            else draw_mesh(hm, glove[hnd], 1.0f, 1.0f, 1.0f, 0);
         }
-        else draw_mesh(&s_glove[hnd], glove[hnd], 0.15f, 0.35f, 0.90f, 0);
+        else draw_mesh(hm, glove[hnd], 0.15f, 0.35f, 0.90f, 0);
     }
     /* Controller status lights on the front of the lower body, left and right:
      * red = the XR session is not focused (no controller data at all),
@@ -1880,6 +2288,17 @@ static int scene_draw(const PSXModOpenXRSceneEye *e, void *user) {
                 0.50f, 0.60f, 0.80f, 0.035f, 2);
     glDepthMask(GL_TRUE);
     glDisable(GL_BLEND);
+    /* The performance monitor, over everything: lower left of view, at
+     * 0.55 m, tipped toward the eyes; placed from eye 0 so both eyes see it
+     * in the same place. */
+    if (s_perf_on && s_perf_tex) {
+        if (e->eye == 0)
+            s_perf_at = m_mul(m_inv_rigid(view), m_mul(m_translate(-0.15f, -0.13f, -0.55f), m_rot_x(0.22f)));
+        glClear(GL_DEPTH_BUFFER_BIT);
+        p_glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, s_perf_tex);
+        draw_box_in(s_perf_at, 0, 0, 0, 0.26f, 0.13f, 0.001f, 1, 1, 1, 1);
+    }
     return 1;
 }
 
@@ -1939,6 +2358,7 @@ static int s_vr_state = -1;   /* -1 unchecked, 0 off, 1 registered */
 void fm_vr_poll(sys573 *board, uint64_t frame) {
     (void)frame;
     s_board = board;
+    s_game_frames++;   /* for the performance monitor */
     static uint32_t s_recentre_seen;
     if (s_vr_state == 1 && s_recentre_seen != s_recentre_request) {
         s_recentre_seen = s_recentre_request;

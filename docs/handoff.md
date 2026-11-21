@@ -741,6 +741,25 @@ Built and checked in preview renders (self-test PASS, arcade room still renders)
 - **Lamp shade and pot lenses** dim with the room-light slider all the way to dark (they had a floor of 0.15).
 - **Poster fix:** the sunset poster's grid lines ran past its frame; they are now cut at the poster's edges.
 
+**17:30 (user): "good, lock in all of the changes so far"**, committed as game repo `ffe8595` (the user pushes).
+
+### 2026-11-21 17:45: hand options and hand panel, performance monitor, glowing posters
+
+Built and checked in preview renders (self-test PASS); not yet on the headset (uncommitted).
+
+- **Hand options.** The user added models to `work\models`: `realistic` ("Challenger boxing glove", alban, 107k triangles), `glovewarm` ("Hand With Gloves", JUST: a rigged figure with both arms; we take the left arm cut at the forearm, mirrored), `humandark` ("Fist", zlgorithmy, life size in metres), `hulkhands` ("Hulk Hand", German_Martian, mm-scale units). All CC BY 4.0, credits in the script and port/README.md. Folders `stone` and `hands` were empty.
+  - **New tool `tools/make_vr_hands.py`** (Pillow): bakes texture, vertex and material colours into the vertices and writes `data573\vr_hand_<name>.fmm` in a new format "FMM2" (pos, normal, colour) plus `vr_hands.txt` (panel order and names). Orientation per model in its `MODELS` table, found by rendering each in the glove frame beside the black glove; the thumb-side check (the top slice of the fist leans toward the palm, +x) settled the mirror images. Files made in the cloud and copied to data573; the script reproduces them.
+  - **Game:** `HAND_MAX` 10. Options 0 and 1 are the boxing gloves of vr_glove.fmm in black and red (so the saved glove fit still matches); then the vr_hands.txt entries. Each hand's punch point is the front of its own knuckles (`hand_front()`; was a fixed 0.07 m). Saved as `hand` in vr_settings.txt; `FM573_VR_HAND=n`; `FM573_VR_GLOVES=red` still starts on red.
+  - **Hand panel** beside the room light plate on the right (x = `HANDPANEL_X`, 0.615 m): a window with the current hand turning in it (lit by its own small lamp; lamps now at most 32 of 32), a row of dots, an up (next) and a down (previous) button pressed with a glove (ball within 7.8 cm; let go 3.5 cm further out), with click sound and buzz.
+- **Performance monitor.** Hold B for a second (or `FM573_VR_PERF=1`; saved as `perf`). A 320 x 160 texture drawn head-locked in the lower left at 0.55 m, over everything. Shows: XR frame rate and frame time from the predicted display times; late frames per second (over 1.5 display periods, the period being the shortest recent interval) and the worst one; scene CPU time per frame (both eyes, `scene_draw` is now a timing wrapper round `scene_draw_inner`); GPU time from GL_TIME_ELAPSED queries (optional functions, read without waiting, one eye x 2); the game's frame rate (`fm_vr_poll` calls); triangles and lamps per eye; a graph of the last 128 frame times. Text from a built-in 5 x 7 font, refreshed every 0.5 s.
+- **Posters glow under the blacklight:** their own mesh (`fm_model_den_posters`) drawn in new shader mode 10 (lit, plus colour squared x u_glow).
+- **For the Quest port later:** the leather glove is 107k triangles (2 hands x 2 eyes); decimate before phase 8.
+
+**18:00 (user): "Good."** Two changes (preview only, uncommitted):
+
+- **Blacklight slider:** top lowered to 1.4 (`BLACKLIGHT_MAX`, was 2.0) and a square law (level = 1.4 x travel squared) for finer control at the low end; the default 1.0 sits at 85% of the travel. A saved value above 1.4 is clamped.
+- **Leather boxing gloves mirrored:** on the headset left and right were swapped, so `realistic` is now marked a right glove in make_vr_hands.py (`right=True`) and vr_hand_realistic.fmm was rebuilt.
+
 ### Next session
 
 State at the end of 2026-11-21 (session ended 14:57): everything built today is committed in the game repo (latest commits: marquee `0a95b16`, marquee light `d02c7a4`, arcade room `19eb520`, then glove fit + haptics + sounds). Fork psxrecomp573 is at `d534944f` (pushed). **Push from the VM is blocked; the user pushes** (`cd /d F:\FightingMania\repo && git push origin main`).
@@ -748,7 +767,7 @@ State at the end of 2026-11-21 (session ended 14:57): everything built today is 
 How to hand files to the user's PC (learned the hard way, 14:09): stage every hand-off under a NEW folder in /mnt/user-data/outputs (e.g. outputs/fm/v<time>/), commit with device_commit_files, then compare md5s (CRs stripped) on both sides before telling the user to build. Re-using a staging path can silently deliver the previous version. To commit only part of a working-tree file, write the wanted version with `git hash-object -w --path=...` and `git update-index --cacheinfo`. Note psx_sdl.h renames some SDL calls to SDL2 conventions (SDL_Init, SDL_InitSubSystem return 0 on success in the SDL3 build).
 
 Open, in the user's own order of interest:
-0. **In progress 2026-11-21 17:15: cabinet from the photos, stickers, the den (cosy games room, arcade carpet, pot lights, blacklight slider), not yet seen on the headset, uncommitted (realism pass 1 was liked but is in the same uncommitted set). Topper and card locked in as 5a03621.** See the sections above.
+0. **In progress 2026-11-21 17:45: hand options + hand panel, performance monitor (B held 1 s), glowing posters; not yet on the headset, uncommitted. Everything before it is committed (ffe8595) (realism pass 1 was liked but is in the same uncommitted set). Topper and card locked in as 5a03621.** See the sections above.
 1. **Next task after that: the user's choice.** Proposed at 02:55: a full play-through in VR past stage 1 (later bosses, special attacks, name entry, operator menu) to shake out bugs before building more (t603); then the standalone Quest port (phase 8: ARM64 Android build of the runtime + scene, APK as in Birdman64VR). Native hand tracking is OFF the plan (user, 03:02).
 2. Feedback to watch for on today's work: the success sound (off by default; does the lamp-out rule fire only on real hits?), haptic strength, sound volume, the wooden knock, the glove fit with other controllers.
 3. Testing phase: the headset's own floor level comes out very low through Virtual Desktop (t709). Upstream issues (t517). The user's wish list in the tracker notes: Android build, see-through targets, an option to hide the cabinet and move or enlarge the screen, regional versions. Cabinet colours for the lower half and the marquee still guesses.

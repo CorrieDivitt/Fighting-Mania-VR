@@ -69,6 +69,12 @@ Converts the downloads in `work\models` into the meshes the VR cabinet loads: th
 python tools\make_vr_art.py --src "F:\FightingMania\work\cabinet art" --out data573
 ```
 
+```bat
+python tools\make_vr_hands.py --src F:\FightingMania\work\models --out data573
+```
+
+Converts the extra hand and glove models in `work\models` (folders `realistic`, `glovewarm`, `humandark`, `hulkhands`: scene.gltf + scene.bin + textures) into `data573\vr_hand_<name>.fmm` and the list `vr_hands.txt`, with their colours baked in. Needs Pillow. They are other people's models (CC BY 4.0, credits in the script and port/README.md): never commit them. Cycle through them in the headset with the hand panel beside the room light slider.
+
 Turns your photos of the cabinet's artwork into textures: `mqrquee.jpg` (the POP topper sign) into `data573\vr_art_topper.fmt`, and `cabinetinstruction.png` (the "how to play" card, straightened from the slanted photo) into `data573\vr_art_card.fmt`. Needs Pillow (`pip install pillow`). Konami's artwork: never commit it (data573 is git-ignored). Without these files there is no topper and the panel under the monitor stays plain yellow.
 
 In the headset:
@@ -97,14 +103,16 @@ VR settings (type before `play_vr.bat` in the same Command Prompt, or add to the
 | `set FM573_VR_PAD_SNAP=1` | Old pad rule for comparison: a glove touching a pad is a full punch, no hinge physics |
 | `set FM573_PAD_SPEED=200` | How fast the motors swing the pads, in game units per second (a full swing is 100 units). Default 120, measured from video of a real cabinet; 200 is the old speed (MAME's guess). Works in VR and flat |
 | `set FM573_VR_PAD_FLEX=2` | How much a pad eases in and overshoots when its motor starts and stops: 0 none, 1 default, up to 4 |
-| `set FM573_VR_GLOVES=red` | Red gloves instead of the machine's black ones |
+| `set FM573_VR_GLOVES=red` | (old) Start with the red boxing gloves; same as FM573_VR_HAND=1 |
 | `set FM573_VR_HAPTICS=0.5` | Controller vibration strength: 0 off to 1 full (default 1) |
 | `set FM573_VR_SUCCESS_SOUND=1` | Turn on the bright success sound when the game takes a hit on a lit pad (default off; `=0` or unset = off) |
 | `set FM573_VR_SFX=1.5` | Volume of the cabinet's own sounds (punch thuds, pad clacks, button clicks): 0 off to 2 (default 1) |
 | `set FM573_VR_ROOM=arcade` | The neon arcade room instead of the den (the cosy games room with the arcade carpet and pot lights, default) |
-| `set FM573_VR_BLACKLIGHT=0.5` | How strongly the carpet (and in the arcade room the wall patterns) glow under the blacklight: 0 off, 1 normal (default), up to 2. Normally set in the headset with the violet slider beside the pad lamp slider; this wins over the saved value |
+| `set FM573_VR_BLACKLIGHT=0.5` | How strongly the carpet (and in the arcade room the wall patterns) glow under the blacklight: 0 off, 1 normal (default), up to 1.4. Normally set in the headset with the violet slider beside the pad lamp slider; this wins over the saved value |
 | `set FM573_VR_TOPPER=0` | The lit POP topper sign on top of the cabinet: 0 hides it, 1 normal (default), up to 2 brighter. Needs `data573\vr_art_topper.fmt` |
 | `set FM573_VR_CARD=0` | Hide the instruction card under the monitor (default 1 = shown, if `data573\vr_art_card.fmt` is there) |
+| `set FM573_VR_HAND=3` | Start with this hand (0 black boxing gloves, 1 red, then the order of vr_hands.txt); normally chosen on the hand panel and remembered |
+| `set FM573_VR_PERF=1` | Show the performance monitor from the start (normally: hold B for a second to show or hide it; remembered) |
 | `set FM573_VR_CORDS=1` | Show the glove cords (default 0 = off, until the options menu) |
 | `set FM573_VR_CORD_LEN=2.0` | Length of each glove cord in metres, 0.8 to 3 (default 1.6) |
 | `set FM573_VR_MARQUEE_LIGHT=2` | How much coloured light the marquee throws on the bars, bezel and gloves: 0 none, 1 normal (default), up to 4 |

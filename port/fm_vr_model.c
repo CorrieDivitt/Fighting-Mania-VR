@@ -561,6 +561,18 @@ void fm_model_cabinet(fm_vbuf *b) {
                  SLIDER_DEPTH - 0.001f, SLIDER_DEPTH);
         }
     }
+    /* The hand panel beside the right plate (the room lights): a plate with a
+     * dark window at the top for the turning model of the current hand. Its
+     * buttons, dots and the model are drawn by fm_vr.c. */
+    {
+        const float x0 = HW + SLIDER_PLATE_W, x1 = HW + 2.0f * SLIDER_PLATE_W;
+        colour(b, C_DARK);
+        dbox(b, x0, x1, SLIDER_Y0 - 0.075f, SLIDER_Y1 + 0.075f, SLIDER_DEPTH, SLIDER_DEPTH + 0.020f);
+        colour(b, 0.015f, 0.015f, 0.025f);
+        dbox(b, x0 + 0.010f, x1 - 0.010f, HANDPANEL_WIN_Y - 0.085f, HANDPANEL_WIN_Y + 0.085f, SLIDER_DEPTH - 0.0015f, SLIDER_DEPTH);
+        colour(b, C_STEEL);   /* a lip under the window */
+        dbox(b, x0 + 0.006f, x1 - 0.006f, HANDPANEL_WIN_Y - 0.092f, HANDPANEL_WIN_Y - 0.085f, SLIDER_DEPTH - 0.040f, SLIDER_DEPTH);
+    }
     /* A third plate beside the left one: blacklight strength. */
     {
         const float x0 = -(HW + SLIDER_PLATE_W), x1 = -(HW + 2.0f * SLIDER_PLATE_W), tx = -SLIDER_X3;
@@ -975,12 +987,6 @@ void fm_model_den(fm_vbuf *b) {
             ellipsoid(b, tx, ty, tz, 0.05f, 0.11f, 0.05f, 10, 6);
         }
     }
-    /* --- Posters: two on the back wall either side of the cabinet, one
-     * over the TV. */
-    wall_frame(b, 0, -1.45f, 0.0f); poster(b, 0, 1.55f, 0.55f, 0.78f, 0);
-    wall_frame(b, 0, 1.30f, 0.0f);  poster(b, 0, 1.60f, 0.50f, 0.70f, 1);
-    wall_frame(b, 1, DEN_TV_Z, 0.0f); poster(b, 0, 1.72f, 0.48f, 0.48f, 2);
-    set_identity(b);
     /* --- Recessed pot lights: a white trim ring in the ceiling round each
      * (the glowing lens: fm_model_den_glow). */
     {
@@ -994,6 +1000,15 @@ void fm_model_den(fm_vbuf *b) {
         }
         set_identity(b);
     }
+}
+
+/* Posters: two on the back wall either side of the cabinet, one over the
+ * TV. A mesh of their own: fm_vr.c draws them glowing under the blacklight. */
+void fm_model_den_posters(fm_vbuf *b) {
+    wall_frame(b, 0, -1.45f, 0.0f); poster(b, 0, 1.55f, 0.55f, 0.78f, 0);
+    wall_frame(b, 0, 1.30f, 0.0f);  poster(b, 0, 1.60f, 0.50f, 0.70f, 1);
+    wall_frame(b, 1, DEN_TV_Z, 0.0f); poster(b, 0, 1.72f, 0.48f, 0.48f, 2);
+    set_identity(b);
 }
 
 void fm_model_den_glow(fm_vbuf *b) {

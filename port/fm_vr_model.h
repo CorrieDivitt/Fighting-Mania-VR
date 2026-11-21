@@ -86,6 +86,15 @@
 #define SLIDER_DEPTH   0.339f   /* the plate's face */
 #define SLIDER_PLATE_W 0.120f
 #define SLIDER_X3      (SLIDER_X + SLIDER_PLATE_W)   /* the third slider (blacklight), beside the left one, x = -SLIDER_X3 */
+/* Hand panel, beside the room light plate on the right: cycles through the
+ * hand and glove options. x = HANDPANEL_X; a window for the turning model of
+ * the current hand at the top, a row of dots, next (up) and previous (down)
+ * buttons below. */
+#define HANDPANEL_X     (SLIDER_X + SLIDER_PLATE_W)
+#define HANDPANEL_WIN_Y 1.265f
+#define HANDPANEL_DOT_Y 1.150f
+#define HANDPANEL_NEXT_Y 1.075f
+#define HANDPANEL_PREV_Y 0.965f
 
 /* ------------------------------------------------------------------ mesh */
 /* Vertex: position, normal, uv, colour. */
@@ -146,6 +155,7 @@ extern const float k_den_pots[DEN_POTS][2];   /* x, z */
 
 void fm_model_room_den(fm_vbuf *b);          /* flat ceiling, wooden skirting */
 void fm_model_den(fm_vbuf *b);               /* furniture (lit, vertex colours) */
+void fm_model_den_posters(fm_vbuf *b);       /* the posters (they glow under the blacklight) */
 void fm_model_den_glow(fm_vbuf *b);          /* things that glow: pot light lenses, the lamp's shade, an LED (unlit) */
 void fm_model_den_screen(fm_vbuf *b);        /* the CRT's picture, uv 0..1 */
 

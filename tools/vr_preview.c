@@ -12,7 +12,8 @@
  * the player, the player's eye looking down at the gloves, and a close view of
  * the top left pad, the room light slider (_9), the pad lamp slider (_10) the back of the top left pad (_11), the POP topper from the player's eye (_12),
  * the instruction card close up (_13), the whole machine from the back of the room (_14),
- * and in the den (the default room) the retro TV corner (_15), the bookshelf (_16) and the back wall (_17).
+ * and in the den (the default room) the retro TV corner (_15), the bookshelf (_16), the back wall (_17),
+ * and the hand panel (_18). FM573_VR_PERF=1 shows the performance monitor in every view.
  * The topper and the card need data573/vr_art_topper.fmt and vr_art_card.fmt
  * (tools/make_vr_art.py). With gloves = 1
  * the left glove rests on Start and the right one is on the top right pad.
@@ -107,7 +108,7 @@ int main(int argc, char **argv) {
     /* Eye positions and targets in the scene's own space: the origin is the
      * head at recentre (identity pose), 1.65 m above the floor and 0.40 m in
      * front of the cabinet. */
-#define NVIEWS 18
+#define NVIEWS 19
     const float views[NVIEWS][6] = {
         { 0.0f, 0.0f, 0.0f,    0.0f, -0.35f, -1.0f },   /* player's eye */
         { 1.5f, 0.0f, 0.75f,   0.0f, -0.55f, -0.8f },   /* front right */
@@ -127,6 +128,7 @@ int main(int argc, char **argv) {
         { -0.60f, -0.05f, 2.10f, 1.70f, -0.90f, 0.85f }, /* the den's retro corner: TV, beanbag, rug */
         { 0.40f, -0.20f, 1.80f, -2.30f, -0.75f, 0.45f },  /* the den's bookshelf and left wall */
         { 0.00f, -0.10f, 0.20f,  0.0f, 0.40f, -1.20f },   /* looking up at the back wall: posters, pot lights, lamp */
+        { 0.42f, -0.42f, -0.10f, 0.615f, -0.48f, -0.75f }, /* the hand panel beside the room light slider */
     };
     if (argc > 5 && atoi(argv[5])) {
         /* Self-test of the two in-headset controls, with made-up controller
@@ -200,12 +202,20 @@ int main(int argc, char **argv) {
         return ok ? 0 : 1;
     }
     unsigned char *px = (unsigned char *)malloc((size_t)W * H * 3), *row = (unsigned char *)malloc((size_t)W * 3);
-    for (int v = 0; v < NVIEWS; v++) {
+    /* With FM573_VR_PERF=1, draw 60 frames first (11.1 ms apart) so the
+     * performance monitor has something to show in the views. */
+    uint64_t when = 1000000000ull;
+    const char *perf = getenv("FM573_VR_PERF");
+    int warm = perf && *perf && *perf != '0' ? 60 : 0;
+    for (int v = -warm; v < NVIEWS; v++) {
         PSXModOpenXRSceneEye e;
         memset(&e, 0, sizeof e);
+        when += 11111111ull;
+        e.predicted_time = when;
         e.struct_size = sizeof e; e.width = W; e.height = H;
-        look_at(e.view, views[v], views[v] + 3);
-        for (int k = 0; k < 3; k++) e.eye_position_m[k] = views[v][k];
+        int vv = v < 0 ? 0 : v;
+        look_at(e.view, views[vv], views[vv] + 3);
+        for (int k = 0; k < 3; k++) e.eye_position_m[k] = views[vv][k];
         float n = 0.05f, f = 50.0f, t = tanf(0.5f * 1.2f);   /* about 69 degrees */
         e.projection[0] = 1 / t; e.projection[5] = 1 / t;
         e.projection[10] = -(f + n) / (f - n); e.projection[11] = -1; e.projection[14] = -2 * f * n / (f - n);
@@ -230,6 +240,7 @@ int main(int argc, char **argv) {
         }
         glViewport(0, 0, W, H);
         if (!fm_vr_debug_draw(&e)) { fprintf(stderr, "scene_draw failed\n"); return 1; }
+        if (v < 0) continue;
         glFinish();
         glPixelStorei(GL_PACK_ALIGNMENT, 1);
         glReadPixels(0, 0, W, H, GL_RGB, GL_UNSIGNED_BYTE, px);
