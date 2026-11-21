@@ -491,20 +491,46 @@ void fm_model_cabinet(fm_vbuf *b) {
 void fm_model_room(fm_vbuf *b) {
     float x0 = -ROOM_HALF_W, x1 = ROOM_HALF_W, z0 = -ROOM_BACK, z1 = ROOM_FRONT, h = ROOM_H;
     set_identity(b);
-    colour(b, 0.115f, 0.110f, 0.125f);   /* floor */
-    quad_n(b, P(x0, 0, z1), P(x1, 0, z1), P(x1, 0, z0), P(x0, 0, z0), (float[3]){ 0, 1, 0 });
-    colour(b, 0.070f, 0.070f, 0.080f);   /* ceiling */
+    colour(b, 0.070f, 0.070f, 0.080f);   /* ceiling (the floor and walls: fm_model_room_floor, _walls) */
     quad_n(b, P(x0, h, z0), P(x1, h, z0), P(x1, h, z1), P(x0, h, z1), (float[3]){ 0, -1, 0 });
-    colour(b, 0.300f, 0.295f, 0.320f);   /* walls */
-    quad_n(b, P(x0, 0, z0), P(x1, 0, z0), P(x1, h, z0), P(x0, h, z0), (float[3]){ 0, 0, 1 });
-    quad_n(b, P(x1, 0, z1), P(x0, 0, z1), P(x0, h, z1), P(x1, h, z1), (float[3]){ 0, 0, -1 });
-    quad_n(b, P(x0, 0, z1), P(x0, 0, z0), P(x0, h, z0), P(x0, h, z1), (float[3]){ 1, 0, 0 });
-    quad_n(b, P(x1, 0, z0), P(x1, 0, z1), P(x1, h, z1), P(x1, h, z0), (float[3]){ -1, 0, 0 });
     colour(b, 0.050f, 0.050f, 0.055f);   /* skirting */
     box(b, x0, x1, 0, 0.09f, z0, z0 + 0.012f);
     box(b, x0, x1, 0, 0.09f, z1 - 0.012f, z1);
     box(b, x0, x0 + 0.012f, 0, 0.09f, z0, z1);
     box(b, x1 - 0.012f, x1, 0, 0.09f, z0, z1);
+}
+
+/* Quad with uv given per corner (a, c1, c2, d). */
+static void quad_uv(fm_vbuf *b, const float a[3], const float c1[3], const float c2[3], const float d[3],
+                    const float n[3], const float uv[8]) {
+    put(b, a, n, uv[0], uv[1]); put(b, c1, n, uv[2], uv[3]); put(b, c2, n, uv[4], uv[5]);
+    put(b, a, n, uv[0], uv[1]); put(b, c2, n, uv[4], uv[5]); put(b, d, n, uv[6], uv[7]);
+}
+
+/* The carpet: uv = (x, z) in metres, for the pattern drawn by the shader. */
+void fm_model_room_floor(fm_vbuf *b) {
+    float x0 = -ROOM_HALF_W, x1 = ROOM_HALF_W, z0 = -ROOM_BACK, z1 = ROOM_FRONT;
+    set_identity(b);
+    colour(b, 1, 1, 1);
+    quad_uv(b, P(x0, 0, z1), P(x1, 0, z1), P(x1, 0, z0), P(x0, 0, z0), (float[3]){ 0, 1, 0 },
+            (float[8]){ x0, z1, x1, z1, x1, z0, x0, z0 });
+}
+
+/* The four walls: uv = (metres along the walls, running on round the room
+ * from the back left corner, height in metres). */
+void fm_model_room_walls(fm_vbuf *b) {
+    float x0 = -ROOM_HALF_W, x1 = ROOM_HALF_W, z0 = -ROOM_BACK, z1 = ROOM_FRONT, h = ROOM_H;
+    float w = x1 - x0, d = z1 - z0;
+    set_identity(b);
+    colour(b, 1, 1, 1);
+    quad_uv(b, P(x0, 0, z0), P(x1, 0, z0), P(x1, h, z0), P(x0, h, z0), (float[3]){ 0, 0, 1 },
+            (float[8]){ 0, 0, w, 0, w, h, 0, h });                                         /* back */
+    quad_uv(b, P(x1, 0, z0), P(x1, 0, z1), P(x1, h, z1), P(x1, h, z0), (float[3]){ -1, 0, 0 },
+            (float[8]){ w, 0, w + d, 0, w + d, h, w, h });                                 /* right */
+    quad_uv(b, P(x1, 0, z1), P(x0, 0, z1), P(x0, h, z1), P(x1, h, z1), (float[3]){ 0, 0, -1 },
+            (float[8]){ w + d, 0, 2 * w + d, 0, 2 * w + d, h, w + d, h });                 /* front */
+    quad_uv(b, P(x0, 0, z1), P(x0, 0, z0), P(x0, h, z0), P(x0, h, z1), (float[3]){ 1, 0, 0 },
+            (float[8]){ 2 * w + d, 0, 2 * w + 2 * d, 0, 2 * w + 2 * d, h, 2 * w + d, h }); /* left */
 }
 
 void fm_model_glove(fm_vbuf *b) {

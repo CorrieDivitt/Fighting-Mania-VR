@@ -75,6 +75,8 @@ void fm_vbuf_free(fm_vbuf *b);
 void fm_model_cabinet(fm_vbuf *b);
 /* Floor, walls and ceiling, in the cabinet frame. */
 void fm_model_room(fm_vbuf *b);
+void fm_model_room_floor(fm_vbuf *b);   /* carpet, uv = x, z metres */
+void fm_model_room_walls(fm_vbuf *b);   /* uv = metres round the room, height */
 /* A plain boxing glove for the left hand, used when data573/vr_glove.fmm is
  * missing. Glove frame: origin in the palm (the controller's grip point),
  * -z out through the knuckles, +y the thumb side, +x toward the palm side. */

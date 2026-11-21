@@ -52,6 +52,8 @@
  *   FM573_VR_DOT          marquee display fixes, added together: 1 mirror it
  *                         left to right, 2 turn it upside down, 4 swap red
  *                         and green
+ *   FM573_VR_BLACKLIGHT   how strongly the carpet and wall patterns glow under
+ *                         the room's blacklight tubes: 0 off, 1 normal, up to 2
  *   FM573_VR_MARQUEE_LIGHT how much light the marquee throws on the cabinet
  *                         and the gloves: 0 none, 1 normal, up to 4
  *   FM573_VR_PAD_FLEX     how much a pad eases in and overshoots when the motor
@@ -142,6 +144,7 @@ GLF(PFNGLUNIFORM4FPROC, glUniform4f)
 GLF(PFNGLUNIFORM2FPROC, glUniform2f)
 GLF(PFNGLUNIFORM3FPROC, glUniform3f)
 GLF(PFNGLUNIFORM1IPROC, glUniform1i)
+GLF(PFNGLUNIFORM1FPROC, glUniform1f)
 GLF(PFNGLUNIFORM4FVPROC, glUniform4fv)
 GLF(PFNGLUNIFORM3FVPROC, glUniform3fv)
 GLF(PFNGLGENVERTEXARRAYSPROC, glGenVertexArrays)
@@ -159,7 +162,7 @@ static int gl_load(void) {
     L(glCreateShader) L(glShaderSource) L(glCompileShader) L(glGetShaderiv)
     L(glCreateProgram) L(glAttachShader) L(glLinkProgram) L(glGetProgramiv)
     L(glDeleteShader) L(glBindAttribLocation) L(glGetUniformLocation) L(glUseProgram)
-    L(glUniformMatrix4fv) L(glUniform4f) L(glUniform2f) L(glUniform3f) L(glUniform1i) L(glUniform4fv)
+    L(glUniformMatrix4fv) L(glUniform4f) L(glUniform2f) L(glUniform3f) L(glUniform1i) L(glUniform1f) L(glUniform4fv)
     L(glUniform3fv) L(glGenVertexArrays)
     L(glBindVertexArray) L(glGenBuffers) L(glBindBuffer) L(glBufferData)
     L(glEnableVertexAttribArray) L(glVertexAttribPointer) L(glActiveTexture)
@@ -183,7 +186,10 @@ static int gl_load(void) {
  * of it and within about one and a half times its reach, since nothing here
  * casts a shadow and its light would otherwise pass through walls. In the same way a glowing thing
  * (mode 2) can be one-faced (u_front: xyz = the way it faces, w = 1): seen
- * from behind (u_eye, the eye's position) it is dark. */
+ * from behind (u_eye, the eye's position) it is dark.
+ * 4: the carpet and 5: the walls, patterns made here from v_uv in metres,
+ * lit by the lamps like mode 0, plus a fluorescent glow of their neon
+ * colours scaled by u_glow (the blacklight). */
 #define MAX_LIGHTS 32
 static const char *k_vs =
     "#version 330 core\n"
@@ -198,7 +204,38 @@ static const char *k_fs =
     "in vec3 v_nrm; in vec2 v_uv; in vec3 v_col; in vec3 v_wpos; out vec4 o;\n"
     "uniform vec4 u_color; uniform int u_mode; uniform int u_linear; uniform sampler2D u_tex;\n"
     "uniform int u_nl; uniform vec4 u_lpos[32]; uniform vec3 u_lcol[32]; uniform vec4 u_ldir[32];\n"
-    "uniform vec2 u_dots; uniform vec3 u_eye; uniform vec4 u_front;\n"
+    "uniform vec2 u_dots; uniform vec3 u_eye; uniform vec4 u_front; uniform float u_glow;\n"
+    /* Room patterns (modes 4, 5): neon shapes scattered one per cell of a
+     * grid, each cell's shape, colour, size, place and turn from a hash of
+     * the cell; nearby cells are looked at too so shapes cross cell edges.
+     * Edges are softened by the pixel's footprint (fwidth) so the pattern
+     * does not shimmer at a distance. An original pattern in the style of
+     * 80s/90s arcade carpets, not a copy of one. */
+    "float h1(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }\n"
+    "vec3 neon(float k) { k = floor(k * 5.0);\n"
+    "  return k < 1.0 ? vec3(1.0, 0.12, 0.72) : k < 2.0 ? vec3(0.10, 0.92, 1.0) : k < 3.0 ? vec3(1.0, 0.92, 0.12)\n"
+    "       : k < 4.0 ? vec3(0.30, 1.0, 0.22) : vec3(0.62, 0.30, 1.0); }\n"
+    "float shape(vec2 q, float kind, float s, float w) {\n"
+    "  if (kind < 0.26) return abs(length(q) - s) - w;\n"                                   /* ring */
+    "  if (kind < 0.50) { vec2 a = abs(q); float t = max(a.x * 0.866 + q.y * 0.5, -q.y) - s * 0.5;\n"
+    "    return abs(t) - w; }\n"                                                             /* triangle outline */
+    "  if (kind < 0.74) { float z = (abs(fract(q.x / (s * 0.5)) - 0.5) * 2.0 - 0.5) * s * 0.45;\n"
+    "    return max(abs(q.y - z) - w, abs(q.x) - s); }\n"                                    /* zigzag */
+    "  if (kind < 0.88) { vec2 a = abs(q); return min(max(a.x - w * 1.3, a.y - s * 0.7), max(a.y - w * 1.3, a.x - s * 0.7)); }\n" /* plus */
+    "  return length(q) - s * 0.35; }\n"                                                      /* dot */
+    "vec3 scatter(vec2 p, float cell, float fill, float w) {\n"
+    "  vec3 col = vec3(0.0); float aa = max(fwidth(p.x), fwidth(p.y)) * 1.2;\n"
+    "  vec2 c0 = floor(p / cell);\n"
+    "  for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {\n"
+    "    vec2 id = c0 + vec2(i, j);\n"
+    "    if (h1(id + 0.37) > fill) continue;\n"
+    "    vec2 ctr = (id + 0.2 + 0.6 * vec2(h1(id + 1.3), h1(id + 2.9))) * cell;\n"
+    "    float a = h1(id + 4.1) * 6.2832; vec2 q = p - ctr; q = vec2(cos(a) * q.x + sin(a) * q.y, -sin(a) * q.x + cos(a) * q.y);\n"
+    "    float s = cell * (0.16 + 0.14 * h1(id + 5.7));\n"
+    "    float d = shape(q, h1(id + 7.3), s, w);\n"
+    "    float k = smoothstep(aa, -aa, d) * clamp(w * 3.0 / aa, 0.0, 1.0);\n"
+    "    col = max(col, neon(h1(id + 9.1)) * k); }\n"
+    "  return col; }\n"
     "vec3 dot_colour(vec2 on) { return on.r > 0.5 ? (on.g > 0.5 ? vec3(1.0, 0.55, 0.05) : vec3(1.0, 0.10, 0.05))\n"
     "                                            : (on.g > 0.5 ? vec3(0.15, 1.0, 0.20) : vec3(0.0)); }\n"
     "void main(){ vec3 c; vec3 base = u_color.rgb * v_col;\n"
@@ -225,7 +262,26 @@ static const char *k_fs =
     "      if (u_ldir[i].w > 0.0) side = clamp(0.5 - dot(d, u_ldir[i].xyz) / u_ldir[i].w, 0.0, 1.0)\n"
     "        * (1.0 - smoothstep(1.35 * reach, 1.75 * reach, sqrt(r2)));\n"
     "      l += u_lcol[i] * (side * max(nl, 0.0) / (1.0 + r2 / (reach * reach))); }\n"
-    "    c = base * l; }\n"
+    "    if (u_mode == 4) {\n"                                                                   /* carpet */
+    "      vec2 p = v_uv; float fib = 0.75 + 0.5 * h1(floor(p * 220.0));\n"
+    "      vec3 dye = max(scatter(p, 0.42, 0.85, 0.011), scatter(p + 7.7, 0.19, 0.70, 0.007) * 0.85);\n"
+    "      vec3 dark = vec3(0.020, 0.018, 0.045) * fib;\n"
+    "      c = mix(dark, dye * 0.55, step(0.001, dot(dye, dye))) * l + dye * fib * u_glow * 0.55;\n"
+    "    } else if (u_mode == 5) {\n"                                                            /* walls */
+    "      vec2 p = v_uv; float y = p.y, aa = fwidth(y) * 1.2;\n"
+    "      vec3 wall = y < 1.0 ? vec3(0.045, 0.030, 0.085) : vec3(0.070, 0.035, 0.110);\n"
+    "      vec2 dd = abs(fract(vec2(p.x + p.y, p.x - p.y) * 2.5) - 0.5);\n"                    /* lower wall: dark diamonds */
+    "      if (y < 0.94) wall *= 0.85 + 0.35 * step(0.25, min(dd.x, dd.y));\n"
+    "      vec3 glow = vec3(0.0);\n"
+    "      glow += vec3(1.0, 0.12, 0.72) * smoothstep(aa, -aa, abs(y - 1.000) - 0.026);\n"   /* three racing stripes */
+    "      glow += vec3(0.10, 0.92, 1.0) * smoothstep(aa, -aa, abs(y - 1.085) - 0.020);\n"
+    "      glow += vec3(1.0, 0.92, 0.12) * smoothstep(aa, -aa, abs(y - 1.155) - 0.012);\n"
+    "      if (y > 1.30 && y < 2.45) glow += scatter(p, 0.55, 0.45, 0.010) * 0.55;\n"         /* sparse neon shapes up high */
+    "      float grid = max(smoothstep(aa, -aa, abs(y - 2.50) - 0.004),\n"
+    "                       smoothstep(fwidth(p.x) * 1.2, -fwidth(p.x) * 1.2, abs(fract(p.x * 2.0) - 0.5) * 0.5 - 0.0025) * step(2.46, y));\n"
+    "      glow += vec3(0.62, 0.30, 1.0) * grid * 0.6;\n"                                    /* a thin violet line and ticks under the ceiling */
+    "      c = (wall + glow * 0.35) * l + glow * u_glow * 0.45;\n"
+    "    } else c = base * l; }\n"
     "  if (u_linear != 0) c = pow(max(c, vec3(0.0)), vec3(2.2));\n"
     "  o = vec4(c, u_color.a); }\n";
 
@@ -270,7 +326,7 @@ static const float k_cube[] = {
 
 static int s_ready = -1;            /* -1 not tried, 0 failed, 1 ready */
 static GLuint s_prog;
-static GLint u_mvp, u_model, u_color, u_mode, u_linear, u_tex, u_nl, u_lpos, u_lcol, u_ldir, u_dots, u_eye, u_front;
+static GLint u_mvp, u_model, u_color, u_mode, u_linear, u_tex, u_nl, u_lpos, u_lcol, u_ldir, u_dots, u_eye, u_front, u_glow;
 static sys573 *s_board;
 static volatile uint32_t s_vr_pads;     /* pads a fist is on, bit = pad */
 static volatile uint32_t s_vr_touch;    /* cabinet buttons a glove is on (SYS573_BTN_*) */
@@ -284,11 +340,12 @@ static volatile uint32_t s_recentre_request;
 /* A drawable: its own VAO/VBO, FM_VTX floats per vertex (pos, normal, uv,
  * colour). */
 typedef struct { GLuint vao, vbo; GLsizei count; } fm_mesh;
-static fm_mesh s_cube, s_cyl, s_prism, s_pad_shell, s_pad_led, s_cabinet, s_room, s_glove[2];
+static fm_mesh s_cube, s_cyl, s_prism, s_pad_shell, s_pad_led, s_cabinet, s_room, s_room_floor, s_room_walls, s_glove[2];
 static int s_glove_plain;   /* 1: the stand-in glove (it carries its own colours) */
 static GLuint s_dot_tex;    /* the marquee's dots: SYS573_DOT_COLS x SYS573_DOT_ROWS, see shader mode 3 */
 static int s_dot_flags;     /* FM573_VR_DOT: 1 mirror left-right, 2 upside down, 4 swap red and green */
 static float s_mq_gain = 1.0f;   /* FM573_VR_MARQUEE_LIGHT */
+static float s_blacklight = 1.0f; /* FM573_VR_BLACKLIGHT (draw_room) */
 
 static GLuint compile(GLenum type, const char *src) {
     GLuint sh = p_glCreateShader(type);
@@ -448,6 +505,7 @@ static int gl_setup(void) {
     u_ldir = p_glGetUniformLocation(s_prog, "u_ldir");
     u_eye = p_glGetUniformLocation(s_prog, "u_eye");
     u_front = p_glGetUniformLocation(s_prog, "u_front");
+    u_glow = p_glGetUniformLocation(s_prog, "u_glow");
     u_dots = p_glGetUniformLocation(s_prog, "u_dots");
     mesh_upload_from(&s_cube, k_cube, sizeof k_cube / (8 * sizeof(float)), 8, 0);
     mesh_prism(&s_cyl, 24);
@@ -475,6 +533,14 @@ static int gl_setup(void) {
     fm_model_room(&b);
     if (b.count) mesh_upload(&s_room, b.v, b.count);
     fm_vbuf_free(&b);
+    fm_vbuf_init(&b);
+    fm_model_room_floor(&b);
+    if (b.count) mesh_upload(&s_room_floor, b.v, b.count);
+    fm_vbuf_free(&b);
+    fm_vbuf_init(&b);
+    fm_model_room_walls(&b);
+    if (b.count) mesh_upload(&s_room_walls, b.v, b.count);
+    fm_vbuf_free(&b);
     s_eye_height = env_float("FM573_VR_HEIGHT", FM_VR_EYE_HEIGHT, 0.5f, 2.5f);
     { const char *h = getenv("FM573_VR_HEADSET_FLOOR"); s_headset_floor = h && *h && *h != '0'; }
     settings_load();
@@ -486,6 +552,7 @@ static int gl_setup(void) {
     s_flex = env_float("FM573_VR_PAD_FLEX", 1.0f, 0.0f, 4.0f);
     s_dot_flags = (int)env_float("FM573_VR_DOT", 0.0f, 0.0f, 7.0f);
     s_mq_gain = env_float("FM573_VR_MARQUEE_LIGHT", 1.0f, 0.0f, 4.0f);
+    s_blacklight = env_float("FM573_VR_BLACKLIGHT", 1.0f, 0.0f, 2.0f);
     {
         static const uint8_t blank[SYS573_DOT_ROWS * SYS573_DOT_COLS * 4];
         glGenTextures(1, &s_dot_tex);
@@ -615,8 +682,23 @@ static const room_lamp k_room_lamps[8] = {
     {  1.25f, 1.35f, ROOM_FRONT - WALL_OFF, 2.40f, 0.66f, 0.72f, 0.95f, 0 },
 };
 
+/* Blacklight: violet tubes along the top of every wall. Their light is what
+ * makes the carpet and wall paint glow (u_glow), on whatever the room-light
+ * slider says; FM573_VR_BLACKLIGHT sets how strongly (0 off .. 2). */
+
 static void draw_room(void) {
     draw_mesh(&s_room, s_cab, 1, 1, 1, 0);
+    p_glUniform1f(u_glow, s_blacklight);
+    draw_mesh(&s_room_floor, s_cab, 1, 1, 1, 4);
+    draw_mesh(&s_room_walls, s_cab, 1, 1, 1, 5);
+    if (s_blacklight > 0.0f) {
+        float k = 0.35f + 0.35f * (s_blacklight > 1.0f ? 1.0f : s_blacklight), y = ROOM_H - 0.06f;
+        float w = 2.0f * ROOM_HALF_W - 0.6f, d = ROOM_BACK + ROOM_FRONT - 0.6f, zc = (ROOM_FRONT - ROOM_BACK) * 0.5f;
+        draw_box_in(s_cab, 0, y, -ROOM_BACK + 0.05f, w, 0.035f, 0.035f, 0.40f * k, 0.12f * k, 1.0f * k, 2);
+        draw_box_in(s_cab, 0, y, ROOM_FRONT - 0.05f, w, 0.035f, 0.035f, 0.40f * k, 0.12f * k, 1.0f * k, 2);
+        draw_box_in(s_cab, -ROOM_HALF_W + 0.05f, y, zc, 0.035f, 0.035f, d, 0.40f * k, 0.12f * k, 1.0f * k, 2);
+        draw_box_in(s_cab, ROOM_HALF_W - 0.05f, y, zc, 0.035f, 0.035f, d, 0.40f * k, 0.12f * k, 1.0f * k, 2);
+    }
     for (int i = 0; i < 8; i++) {
         const room_lamp *l = &k_room_lamps[i];
         float k = 0.60f * (s_light > 1.0f ? 1.0f : s_light);   /* the bar itself: a soft glow, not a glare */
