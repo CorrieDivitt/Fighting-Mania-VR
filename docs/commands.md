@@ -55,7 +55,7 @@ ren error.log error_old.log
 | `play_vr.bat` | Starts the game in VR (start Quest Link, Air Link, SteamVR or Virtual Desktop first) |
 | `play_flat.bat` | Starts the game in a normal window |
 | `play_vr_test.bat` | Play test: VR with the performance monitor on; the console output goes to `repo\logs\console_last.txt` (the one before to `console_prev.txt`) and the runtime's end-of-run report is copied to `repo\logs\run_report_last.json` when the game closes |
-| `play_vr_bench.bat` | Glove benchmark: like play_vr_test.bat, but the hands cycle by themselves (every option, then none) for 6 s each and the GPU/CPU time of each goes to the play log as BENCH lines. Hold both controllers in front of you, look at the cabinet and stand still for a couple of rounds (about 45 s each), then close the game |
+| `play_vr_bench.bat` | Glove benchmark: like play_vr_test.bat, but the hands cycle by themselves (every option, then none) for 6 s each and the GPU/CPU time of each goes to the play log as BENCH lines. Hold both controllers in front of you, look at the cabinet and stand still; it stops by itself after two rounds (about 90 s) and your own hand comes back |
 
 Pasting several command lines into Command Prompt at once runs them one after another; a line with `> file` prints nothing while it runs, so it can look as if nothing happened. The batch files avoid that.
 

@@ -463,8 +463,11 @@ static int s_hand_n = 2, s_hand = 0;
 /* FM573_VR_BENCH=1: the glove benchmark. Every 6 s the next hand option is
  * drawn (all of them, then none at all as the baseline), and the scene's
  * average GPU and CPU time over the last 5 s of each is written to the play
- * log as a BENCH line. Stand still looking at the cabinet while it runs.
+ * log as a BENCH line, for BENCH_ROUNDS rounds, then it stops and the hand
+ * chosen on the panel is back. Stand still looking at the cabinet while it
+ * runs.
  * s_bench_hand: the option being measured (s_hand_n = no hands), or -1. */
+#define BENCH_ROUNDS 2   /* the benchmark stops by itself after this many rounds */
 static int s_bench_on, s_bench_hand = -1, s_bench_round;
 static double s_bench_t, s_bench_gpu, s_bench_cpu, s_bench_late;
 static int s_bench_n, s_bench_gpu_n;
@@ -1965,7 +1968,15 @@ static void perf_frame(double interval_ms) {
                      s_bench_gpu_n ? 2.0 * s_bench_gpu / s_bench_gpu_n : -1.0, s_bench_n ? s_bench_cpu / s_bench_n : -1.0,
                      (unsigned)s_bench_tris, s_bench_late / 5.0);
             s_bench_gpu = s_bench_cpu = s_bench_late = 0.0; s_bench_n = s_bench_gpu_n = 0; s_bench_t = 0.0;
-            if (++s_bench_hand > s_hand_n) { s_bench_hand = 0; log_line("BENCH round %d done", ++s_bench_round); }
+            if (++s_bench_hand > s_hand_n) {
+                s_bench_hand = 0;
+                log_line("BENCH round %d done", ++s_bench_round);
+                if (s_bench_round >= BENCH_ROUNDS) {   /* then stop: the hand chosen on the panel is back */
+                    s_bench_on = 0;
+                    s_bench_hand = -1;
+                    log_line("BENCH finished after %d rounds; back to hand %d (%s)", s_bench_round, s_hand, s_hand_title[s_hand]);
+                }
+            }
         }
     }
     s_perf_tris_shown = s_perf_tris;
