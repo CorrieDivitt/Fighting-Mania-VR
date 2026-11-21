@@ -48,6 +48,35 @@
 #define BUTTON_DX      0.090f   /* Select buttons either side of Start */
 #define BUTTON_H       0.016f   /* how far a button stands proud */
 
+/* POP topper: a lit sign on top of the cabinet with the logo artwork (the
+ * user's own picture, data573/vr_art_topper.fmt, never committed). Real
+ * cabinets come in two versions: one with the dot-matrix marquee and
+ * speakers in the head, one with this sign there instead, the full width of
+ * the cabinet with a red trim each side (user's photo, work\cabinet art\
+ * cabinetfront.png). Ours has both (user, 2026-11-21): the dot-matrix head as
+ * before, and the sign at the cabinet's width standing on top of it. The
+ * manual's "about 2,525 mm with the POP attached" is a different, much larger
+ * POP and is not used. Depth and brackets are guesses. */
+#define TOPPER_W       CAB_W
+#define TOPPER_TRIM    0.030f   /* red trim at each side */
+#define TOPPER_FRAME_T 0.022f   /* dark frame above the art */
+#define TOPPER_FRAME_B 0.028f   /* and below it */
+#define TOPPER_ART_ASPECT 2.786f /* width : height of the user's picture (833 x 299) */
+#define TOPPER_ART_W   (TOPPER_W - 2.0f * TOPPER_TRIM)
+#define TOPPER_ART_H   (TOPPER_ART_W / TOPPER_ART_ASPECT)
+#define TOPPER_BOT     (CAB_H + 0.020f)   /* bottom of the box; brackets below */
+#define TOPPER_TOP     (TOPPER_BOT + TOPPER_FRAME_B + TOPPER_ART_H + TOPPER_FRAME_T)
+#define TOPPER_DEPTH   0.170f   /* front of the box's frame */
+#define TOPPER_BOX_D   0.100f
+#define TOPPER_ART_Y   (TOPPER_BOT + TOPPER_FRAME_B + 0.5f * TOPPER_ART_H)   /* centre of the art */
+#define TOPPER_ART_DEPTH (TOPPER_DEPTH + 0.006f)   /* the art sits a little back in its frame */
+
+/* Instruction card ("how to play"): on the yellow panel under the monitor,
+ * behind the glass (user, 2026-11-21). Its real size is not known; this fills
+ * the panel's height at the card's 1.6 : 1. Art: data573/vr_art_card.fmt. */
+#define CARD_H         0.172f
+#define CARD_W         (CARD_H * 1.6f)
+
 /* Two sliders (not on the real machine): a small plate on the outside of
  * each side panel, facing the player, with an upright track. Right: room
  * lights. Left: pad lamp brightness. */
@@ -73,6 +102,13 @@ void fm_vbuf_free(fm_vbuf *b);
 /* The cabinet without its moving and lit parts (pads, buttons, picture,
  * dot-matrix window, glass), in the cabinet frame. */
 void fm_model_cabinet(fm_vbuf *b);
+/* The POP topper's box, frame and brackets, without the art (fm_vr.c draws
+ * that). Drawn only when the topper art is there. */
+void fm_model_topper(fm_vbuf *b);
+/* Where the yellow panel under the monitor is: centre height, and the depth
+ * of its face (the card goes just in front of it). */
+float fm_model_card_y(void);
+float fm_model_card_depth(void);
 /* Floor, walls and ceiling, in the cabinet frame. */
 void fm_model_room(fm_vbuf *b);
 void fm_model_room_floor(fm_vbuf *b);   /* carpet, uv = x, z metres */

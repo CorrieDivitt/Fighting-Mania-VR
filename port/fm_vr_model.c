@@ -269,6 +269,13 @@ static void arc_x(fm_vbuf *b, float x0, float x1, float cy, float cz, float r, f
 #define C_YELLOW  0.850f, 0.680f, 0.120f   /* instruction panel under the monitor (no text) */
 #define C_BLACK   0.020f, 0.020f, 0.022f
 
+/* The yellow panel under the monitor (see the monitor section below). */
+float fm_model_card_y(void) {
+    float oh = MONITOR_H * 0.5f + 0.030f;
+    return 0.5f * ((SHELF_H + 0.050f) + (MONITOR_Y - oh - 0.078f));
+}
+float fm_model_card_depth(void) { return PAD_PLANE_DEPTH + GLASS_BACK + 0.0015f; }
+
 void fm_model_marquee_frame(float out[16]) {
     float uy = CAB_H - 0.006f - MARQUEE_BOT_H, uz = MARQUEE_BOT_DEPTH - MARQUEE_TOP_DEPTH;   /* up the face */
     float len = sqrtf(uy * uy + uz * uz);
@@ -378,8 +385,8 @@ void fm_model_cabinet(fm_vbuf *b) {
             dbox(b, -bw, bw, my - oh - 0.064f, my - oh, d0, d1);
             dbox(b, -bw, -ow, my - oh, my + oh, d0, d1);
             dbox(b, ow, bw, my - oh, my + oh, d0, d1);
-            colour(b, C_YELLOW);
-            dbox(b, -bw + 0.012f, bw - 0.012f, SHELF_H + 0.050f, my - oh - 0.078f, d0, d1);
+            colour(b, C_YELLOW);   /* 1 mm further back: the instruction card goes in front of it */
+            dbox(b, -bw + 0.012f, bw - 0.012f, SHELF_H + 0.050f, my - oh - 0.078f, fm_model_card_depth(), d1 + 0.001f);
         }
         /* A thin frame round the glass. */
         colour(b, C_STEEL);
@@ -486,6 +493,29 @@ void fm_model_cabinet(fm_vbuf *b) {
         }
     }
     set_identity(b);
+}
+
+/* POP topper: a light box at the cabinet's width on two brackets on the
+ * cabinet's flat top, a red trim up each side as on the user's photo. The art
+ * window is left open at the front; fm_vr.c draws the lit art in it. */
+#define C_TRIM    0.700f, 0.080f, 0.060f   /* topper side trims: red */
+void fm_model_topper(fm_vbuf *b) {
+    const float hw = TOPPER_W * 0.5f, d0 = TOPPER_DEPTH, d1 = TOPPER_DEPTH + TOPPER_BOX_D;
+    const float art_bot = TOPPER_ART_Y - 0.5f * TOPPER_ART_H, art_top = art_bot + TOPPER_ART_H, ax = TOPPER_ART_W * 0.5f;
+    set_identity(b);
+    colour(b, C_DARK);
+    dbox(b, -hw, hw, TOPPER_BOT, TOPPER_TOP, d0 + 0.012f, d1);                 /* the box, behind the art */
+    dbox(b, -ax, ax, art_top, TOPPER_TOP, d0, d0 + 0.012f);                    /* frame: top */
+    dbox(b, -ax, ax, TOPPER_BOT, art_bot, d0, d0 + 0.012f);                    /*   bottom */
+    colour(b, C_TRIM);                                                          /* red trims, a little proud */
+    dbox(b, -hw, -ax, TOPPER_BOT, TOPPER_TOP, d0 - 0.006f, d0 + 0.012f);
+    dbox(b, ax, hw, TOPPER_BOT, TOPPER_TOP, d0 - 0.006f, d0 + 0.012f);
+    colour(b, C_STEEL);                                                         /* brackets down to the top */
+    for (int i = -1; i <= 1; i += 2) {
+        float x = (float)i * 0.300f;
+        dbox(b, x - 0.030f, x + 0.030f, CAB_H, TOPPER_BOT, d0 + 0.015f, d1 - 0.005f);
+        dbox(b, x - 0.050f, x + 0.050f, CAB_H, CAB_H + 0.006f, d0 + 0.005f, d1 + 0.040f);   /* foot plate */
+    }
 }
 
 void fm_model_room(fm_vbuf *b) {

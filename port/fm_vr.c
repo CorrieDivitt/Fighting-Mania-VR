@@ -174,6 +174,7 @@ GLF(PFNGLENABLEVERTEXATTRIBARRAYPROC, glEnableVertexAttribArray)
 GLF(PFNGLVERTEXATTRIBPOINTERPROC, glVertexAttribPointer)
 GLF(PFNGLACTIVETEXTUREPROC, glActiveTexture)
 GLF(PFNGLBINDFRAMEBUFFERPROC, glBindFramebuffer)
+GLF(PFNGLGENERATEMIPMAPPROC, glGenerateMipmap)   /* optional: art textures */
 
 static int gl_load(void) {
 #define L(name) if (!(p_##name = (void *)SDL_GL_GetProcAddress(#name))) return 0;
@@ -186,6 +187,7 @@ static int gl_load(void) {
     L(glEnableVertexAttribArray) L(glVertexAttribPointer) L(glActiveTexture)
     L(glBindFramebuffer)
 #undef L
+    p_glGenerateMipmap = (PFNGLGENERATEMIPMAPPROC)SDL_GL_GetProcAddress("glGenerateMipmap");
     return 1;
 }
 
@@ -207,7 +209,10 @@ static int gl_load(void) {
  * from behind (u_eye, the eye's position) it is dark.
  * 4: the carpet and 5: the walls, patterns made here from v_uv in metres,
  * lit by the lamps like mode 0, plus a fluorescent glow of their neon
- * colours scaled by u_glow (the blacklight). */
+ * colours scaled by u_glow (the blacklight).
+ * 6: printed artwork (u_tex, RGBA): lit by the lamps like mode 0, plus u_glow
+ * of its own colour (light that reaches it from nowhere in particular);
+ * where alpha is under 0.5 (outside a card's rounded corners) nothing is drawn. */
 #define MAX_LIGHTS 32
 static const char *k_vs =
     "#version 330 core\n"
@@ -299,6 +304,9 @@ static const char *k_fs =
     "                       smoothstep(fwidth(p.x) * 1.2, -fwidth(p.x) * 1.2, abs(fract(p.x * 2.0) - 0.5) * 0.5 - 0.0025) * step(2.46, y));\n"
     "      glow += vec3(0.62, 0.30, 1.0) * grid * 0.6;\n"                                    /* a thin violet line and ticks under the ceiling */
     "      c = (wall + glow * 0.35) * l + glow * u_glow * 0.45;\n"
+    "    } else if (u_mode == 6) { vec4 t = texture(u_tex, v_uv);\n"                          /* printed art */
+    "      if (t.a < 0.5) discard;\n"
+    "      c = t.rgb * u_color.rgb * (l + vec3(u_glow));\n"
     "    } else c = base * l; }\n"
     "  if (u_linear != 0) c = pow(max(c, vec3(0.0)), vec3(2.2));\n"
     "  o = vec4(c, u_color.a); }\n";
@@ -361,6 +369,13 @@ typedef struct { GLuint vao, vbo; GLsizei count; } fm_mesh;
 static fm_mesh s_cube, s_cyl, s_prism, s_pad_shell, s_pad_led, s_cabinet, s_room, s_room_floor, s_room_walls, s_glove[2];
 static int s_glove_plain;   /* 1: the stand-in glove (it carries its own colours) */
 static GLuint s_dot_tex;    /* the marquee's dots: SYS573_DOT_COLS x SYS573_DOT_ROWS, see shader mode 3 */
+/* Cabinet artwork from the user's own photos (tools/make_vr_art.py writes
+ * them to data573; never committed). 0 = not there: plain colours as before. */
+static GLuint s_art_topper, s_art_card;
+static fm_mesh s_topper;
+static float s_topper_gain = 1.0f;   /* FM573_VR_TOPPER: 0 no topper, 1 normal, up to 2 brighter */
+static float s_card_on = 1.0f;       /* FM573_VR_CARD: 0 hides the instruction card */
+static float s_topper_col[2][3];     /* average colour of the left and right halves of the topper art */
 static int s_dot_flags;     /* FM573_VR_DOT: 1 mirror left-right, 2 upside down, 4 swap red and green */
 static float s_mq_gain = 1.0f;   /* FM573_VR_MARQUEE_LIGHT */
 static float s_blacklight = 1.0f; /* FM573_VR_BLACKLIGHT (draw_room) */
@@ -448,6 +463,59 @@ static void mesh_load(fm_mesh *m, fm_mesh *mirrored, const char *name) {
         free(in);
     }
     fclose(f);
+}
+
+/* tools/make_vr_art.py output: "FMT1", uint32 width, height, then RGBA bytes,
+ * bottom row first. Returns 0 if the file is not there. Mipmapped, so the art
+ * does not shimmer from a distance. avg (optional): the average colour of the
+ * left and right halves. */
+static GLuint tex_load(const char *name, float avg[2][3]) {
+    const char *dir = getenv("FM573_DATA");
+    if (!dir || !*dir) dir = FM573_DATA_DIR;
+    char path[1024];
+    snprintf(path, sizeof path, "%s/%s", dir, name);
+    FILE *f = fopen(path, "rb");
+    if (!f) return 0;
+    char magic[4];
+    uint32_t wh[2] = { 0, 0 };
+    GLuint tex = 0;
+    if (fread(magic, 1, 4, f) == 4 && memcmp(magic, "FMT1", 4) == 0 && fread(wh, 4, 2, f) == 2 &&
+        wh[0] > 0 && wh[1] > 0 && wh[0] <= 4096 && wh[1] <= 4096) {
+        size_t n = (size_t)wh[0] * wh[1] * 4;
+        uint8_t *px = (uint8_t *)malloc(n);
+        if (px && fread(px, 1, n, f) == n) {
+            glGenTextures(1, &tex);
+            glBindTexture(GL_TEXTURE_2D, tex);
+            glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, (GLsizei)wh[0], (GLsizei)wh[1], 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, 0x812F /* CLAMP_TO_EDGE */);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, 0x812F);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+            if (p_glGenerateMipmap) {
+                p_glGenerateMipmap(GL_TEXTURE_2D);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+            } else {
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+            }
+            if (avg) {
+                double sum[2][3] = { { 0 } };
+                size_t cnt[2] = { 0, 0 };
+                for (uint32_t y = 0; y < wh[1]; y += 4)
+                    for (uint32_t x = 0; x < wh[0]; x += 4) {
+                        const uint8_t *t = &px[((size_t)y * wh[0] + x) * 4];
+                        int half = x >= wh[0] / 2;
+                        for (int k = 0; k < 3; k++) sum[half][k] += t[k] / 255.0;
+                        cnt[half]++;
+                    }
+                for (int h = 0; h < 2; h++)
+                    for (int k = 0; k < 3; k++) avg[h][k] = cnt[h] ? (float)(sum[h][k] / (double)cnt[h]) : 0.0f;
+            }
+            printf("[fm_vr] cabinet art: %s (%u x %u)\n", name, wh[0], wh[1]);
+        }
+        free(px);
+    }
+    fclose(f);
+    return tex;
 }
 
 static float env_float(const char *name, float fallback, float lo, float hi) {
@@ -562,6 +630,16 @@ static int gl_setup(void) {
     fm_model_cabinet(&b);
     if (b.count) mesh_upload(&s_cabinet, b.v, b.count);
     fm_vbuf_free(&b);
+    s_topper_gain = env_float("FM573_VR_TOPPER", 1.0f, 0.0f, 2.0f);
+    s_card_on = env_float("FM573_VR_CARD", 1.0f, 0.0f, 1.0f);
+    if (s_topper_gain > 0.0f) s_art_topper = tex_load("vr_art_topper.fmt", s_topper_col);
+    if (s_card_on > 0.0f) s_art_card = tex_load("vr_art_card.fmt", NULL);
+    if (s_art_topper) {
+        fm_vbuf_init(&b);
+        fm_model_topper(&b);
+        if (b.count) mesh_upload(&s_topper, b.v, b.count);
+        fm_vbuf_free(&b);
+    }
     fm_vbuf_init(&b);
     fm_model_room(&b);
     if (b.count) mesh_upload(&s_room, b.v, b.count);
@@ -916,6 +994,16 @@ static void lights_update(uint8_t lamps) {
             }
         }
     marquee_lights();
+    /* The lit POP topper: two soft lamps in front of its face in the colours
+     * of the art's left and right halves, shining toward the player (the
+     * ceiling, the marquee's top, gloves raised high). */
+    if (s_art_topper)
+        for (int i = 0; i < 2; i++) {
+            float k = 0.22f * s_topper_gain;
+            light_add(&s_cab, i ? 0.22f : -0.22f, TOPPER_ART_Y, -(TOPPER_ART_DEPTH - 0.07f), 0.35f,
+                      s_topper_col[i][0] * k, s_topper_col[i][1] * k, s_topper_col[i][2] * k);
+            light_one_sided(&s_cab, 0.040f);
+        }
     if (lamps & SYS573_LAMP_START)
         light_add(&s_cab, 0, BUTTON_Y + 0.06f, -BUTTON_DEPTH, 0.09f, 0.15f, 0.8f, 0.25f);
     if (lamps & SYS573_LAMP_SELECT)
@@ -1354,6 +1442,23 @@ static void draw_cabinet_live(const PSXModOpenXRSceneEye *e, uint8_t lamps) {
     }
     /* Coin entry: the little lamp behind the slot. */
     draw_box_in(s_cab, -0.002f, 0.581f, -(LOWER_DEPTH + 0.006f - 0.0165f), 0.030f, 0.022f, 0.001f, 0.55f, 0.05f, 0.03f, 2);
+    /* Artwork from the user's photos, if there: the POP topper (a light box,
+     * so drawn unlit at its own brightness) and the instruction card on the
+     * yellow panel under the monitor (printed, so lit by the lamps, with a
+     * little light of its own so it can be read in the dark recess). */
+    if (s_art_topper) {
+        float g = 0.90f * s_topper_gain;
+        draw_mesh(&s_topper, s_cab, 1, 1, 1, 0);
+        p_glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, s_art_topper);
+        draw_box_in(s_cab, 0, TOPPER_ART_Y, -(TOPPER_ART_DEPTH + 0.001f), TOPPER_ART_W, TOPPER_ART_H, 0.002f, g, g, g, 1);
+    }
+    if (s_art_card) {
+        p_glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, s_art_card);
+        p_glUniform1f(u_glow, 0.10f);
+        draw_box_in(s_cab, 0, fm_model_card_y(), -(fm_model_card_depth() - 0.0006f), CARD_W, CARD_H, 0.0006f, 1, 1, 1, 6);
+    }
 }
 
 static void draw_pads(uint8_t lamps) {

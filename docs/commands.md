@@ -65,6 +65,12 @@ python tools\make_vr_models.py --src F:\FightingMania\work\models --out data573
 
 Converts the downloads in `work\models` into the meshes the VR cabinet loads: the Thingiverse pad STLs into `data573\vr_pad_shell.fmm` and `vr_pad_led.fmm`, and the Sketchfab glove (`work\models\gloves\scene.gltf` + `scene.bin`) into `data573\vr_glove.fmm`. Run once, or again if a download changes. Glove options if another model is used: `--glove <file>`, `--glove-forward +x`, `--glove-thumb +z`, `--glove-right`.
 
+```bat
+python tools\make_vr_art.py --src "F:\FightingMania\work\cabinet art" --out data573
+```
+
+Turns your photos of the cabinet's artwork into textures: `mqrquee.jpg` (the POP topper sign) into `data573\vr_art_topper.fmt`, and `cabinetinstruction.png` (the "how to play" card, straightened from the slanted photo) into `data573\vr_art_card.fmt`. Needs Pillow (`pip install pillow`). Konami's artwork: never commit it (data573 is git-ignored). Without these files there is no topper and the panel under the monitor stays plain yellow.
+
 In the headset:
 
 | Do this | What it does |
@@ -96,6 +102,8 @@ VR settings (type before `play_vr.bat` in the same Command Prompt, or add to the
 | `set FM573_VR_SUCCESS_SOUND=1` | Turn on the bright success sound when the game takes a hit on a lit pad (default off; `=0` or unset = off) |
 | `set FM573_VR_SFX=1.5` | Volume of the cabinet's own sounds (punch thuds, pad clacks, button clicks): 0 off to 2 (default 1) |
 | `set FM573_VR_BLACKLIGHT=0.5` | How strongly the carpet and wall patterns glow under the blacklight: 0 off, 1 normal (default), up to 2 |
+| `set FM573_VR_TOPPER=0` | The lit POP topper sign on top of the cabinet: 0 hides it, 1 normal (default), up to 2 brighter. Needs `data573\vr_art_topper.fmt` |
+| `set FM573_VR_CARD=0` | Hide the instruction card under the monitor (default 1 = shown, if `data573\vr_art_card.fmt` is there) |
 | `set FM573_VR_MARQUEE_LIGHT=2` | How much coloured light the marquee throws on the bars, bezel and gloves: 0 none, 1 normal (default), up to 4 |
 | `set FM573_VR_DOT=1` | Fix the marquee display if it is wrong: 1 mirrors it left to right, 2 turns it upside down, 4 swaps red and green; add them together (5 = mirrored and colours swapped) |
 
@@ -106,7 +114,7 @@ gcc -std=gnu99 -O1 -o /tmp/vr_preview tools/vr_preview.c port/fm_vr.c port/fm_vr
 FM573_DATA=data573 xvfb-run -a /tmp/vr_preview /tmp/pv 1.0 05 1
 ```
 
-Linux only (development; needs `libsdl2-dev`): draws the VR scene with no headset to `/tmp/pv_0.ppm` ... `_10.ppm` (player's eye, front right, into the recess, control panel, left side, marquee, the room, looking down at the gloves, a pad close up, the two sliders). Arguments: output prefix, pad extension 0 to 1, lamp byte in hex (bits 0-5 pads, 40 Start, 80 Select), 1 to add the gloves (left on Start, right on the top right pad), 1 to run the self-test of the grip and slider controls instead (point `FM573_DATA` at a scratch copy of the .fmm files: it writes `vr_settings.txt` there).
+Linux only (development; needs `libsdl2-dev`): draws the VR scene with no headset to `/tmp/pv_0.ppm` ... `_14.ppm` (player's eye, front right, into the recess, control panel, left side, marquee, the room, looking down at the gloves, a pad close up, the two sliders, the back of a pad, the POP topper, the instruction card, the whole machine). Arguments: output prefix, pad extension 0 to 1, lamp byte in hex (bits 0-5 pads, 40 Start, 80 Select), 1 to add the gloves (left on Start, right on the top right pad), 1 to run the self-test of the grip and slider controls instead (point `FM573_DATA` at a scratch copy of the .fmm files: it writes `vr_settings.txt` there).
 
 ## fm-runtime (the recompiled game; full steps in port/README.md)
 
