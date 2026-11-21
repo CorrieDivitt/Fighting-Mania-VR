@@ -89,7 +89,7 @@ A pad key is a punch: it holds that pad at rest for at least 0.1 s, long enough 
 
 The runtime's own hotkeys stay as they were: Tab fast-forward, F fps readout, F5 to F10 save states and menus, numpad + and - volume.
 
-## VR (R7, first version)
+## VR (R7)
 
 Configure once with OpenXR (the first configure downloads the OpenXR SDK), build, then start with VR turned on. A PC VR runtime must be active (Quest Link / Air Link, SteamVR or Virtual Desktop):
 
@@ -101,11 +101,14 @@ set FM573_VR=1
 build\port\FightingManiaVR.exe --bios psxrecomp\bios\700b01.22g --game game\game.toml --renderer opengl --no-launcher
 ```
 
-- Stand where you want to play and put the headset on before the game starts: the cabinet appears about 1 m in front of where your head is when the session starts, facing the way you face.
-- The cabinet is plain boxes for now: the screen shows the game, the six pads move out and light up as the game drives them, and red boxes follow your controllers. Push a controller into a lit, extended pad to punch it.
+- Stand where you want to play and put the headset on before the game starts: the cabinet's front appears about 0.45 m in front of where your head is when the session starts, facing the way you face.
+- The cabinet is at the real machine's size (870 x 1,240 x 1,905 mm, from Konami's manual). The monitor shows the game; the six pads rest folded against the side walls and swing out on their hinges to face you as the game drives them; a pad's window glows red when its lamp is on. Punch a swung-out pad with a glove.
+- Start (round, green when lit) and the two Select arrows (amber when lit) sit on the shelf below the pads. Touch one with a glove to press it.
+- Pad model: run `python tools\make_vr_models.py --src F:\FightingMania\work\models --out data573` once on the Thingiverse STLs (jencolr, thing:6893886, CC BY-SA). Without `data573\vr_pad_shell.fmm` the pads are plain blocks.
 - If the floor is at the wrong height, set `FM573_VR_HEIGHT` to your eye height in metres before starting (default 1.65).
-- A controller buzzes when your fist enters a pad: strongly on a lit pad, lightly on any other.
+- A controller buzzes when your fist lands on a pad: strongly on a lit pad, lightly on any other.
 - Touch controllers: **Y** = coin, **A** = Start, push **either stick left** = Select L, **either stick right** = Select R, **click the right stick** = Test (operator menu). The keyboard keys still work.
+- Lights under the shelf, left and right, show each controller's state: green = tracked, yellow = not in view, orange = not active, red = session not focused.
 
 ## Testing without a keyboard
 

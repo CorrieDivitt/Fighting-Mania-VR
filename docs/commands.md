@@ -57,6 +57,21 @@ ren error.log error_old.log
 
 Pasting several command lines into Command Prompt at once runs them one after another; a line with `> file` prints nothing while it runs, so it can look as if nothing happened. The batch files avoid that.
 
+## VR models and preview
+
+```bat
+python tools\make_vr_models.py --src F:\FightingMania\work\models --out data573
+```
+
+Converts the Thingiverse pad STLs into `data573\vr_pad_shell.fmm` and `vr_pad_led.fmm`, which the VR cabinet loads. Run once, or again if the STLs change.
+
+```sh
+gcc -std=gnu99 -O1 -o /tmp/vr_preview tools/vr_preview.c port/fm_vr.c -Iport -Iruntime573/include -Ipsxrecomp/runtime/include $(sdl2-config --cflags --libs) -lGL -lm
+FM573_DATA=data573 /tmp/vr_preview /tmp/pv 1.0 05
+```
+
+Linux only (development): draws the VR cabinet with no headset to `/tmp/pv_0.ppm` ... `_3.ppm`. Arguments: output prefix, pad extension 0 to 1, lamp byte in hex (bits 0-5 pads, 40 Start, 80 Select).
+
 ## fm-runtime (the recompiled game; full steps in port/README.md)
 
 Build commands run in the MSYS2 MINGW64 shell from `/f/FightingMania/repo`.

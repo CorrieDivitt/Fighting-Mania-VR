@@ -56,7 +56,7 @@ PSXRecomp's usual title layout commits the recompiled game C under `generated/` 
 | R4 | Recompile `GQ918_EAA_main.exe` with seeds from Ghidra | Done 2026-11-20 |
 | R5 | Through boot: RTC, cartridge, pad initialization | Done 2026-11-20: attract mode runs |
 | R6 | Sound and a full fight, keyboard input | Done 2026-11-20 on Windows: full fights with music; frame-by-frame MAME comparison not done |
-| R7 | PCVR: 3D cabinet with the game on its screen and six working pads, played with Touch controllers | In progress: first version of steps 1-4 written 2026-11-20, not yet run on a headset |
+| R7 | PCVR: 3D cabinet with the game on its screen and six working pads, played with Touch controllers | In progress: playable on a Quest (Virtual Desktop) since 2026-11-20 with real-size cabinet, hinged pad meshes, lamps and haptics; cabinet model, gloves and marquee still to do |
 
 ## R7 plan: PCVR cabinet
 
@@ -69,6 +69,8 @@ Decision (2026-11-20): extend psxrecomp573's own OpenXR backend (Win32/OpenGL, `
 5. **Comfort.** Recentre (seat the cabinet in front of the player), cabinet height for standing play, coin and start on controller buttons.
 
 **Status 2026-11-20 (first version, untested on a headset).** Step 1 is `psx_mod_openxr_scene` in psxrecomp573 (gpu_gl_renderer.c, psx_openxr.c, documented in psxrecomp/docs/OPENXR_RENDERING.md). Steps 2-4 are port/fm_vr.c with boxes at estimated sizes: the screen shows the game, pads extend and light from the game's outputs, and a controller inside an extended pad's face counts as that pad's key in fm_board.c (0.1 s minimum hold, no push-back physics or haptics yet). Turned on with `FM573_VR=1` and `PSX_OPENXR_ENABLE=1` in a `-DPSX_OPENXR=ON` build; `FM573_VR_HEIGHT` sets the eye height above the floor (default 1.65 m). Step 5 not started.
+
+**Status 2026-11-20 (late).** Working on a Quest through Virtual Desktop: scene on its own XR thread at the headset's rate, gloves, punches with haptics, Touch buttons, clean exit, fast boot. Then, confirmed on the headset the same night ("works very well"): cabinet at the manual's dimensions, pads as jencolr's mesh swinging on hinges, pad window lights, and Start/Select buttons that light and can be pressed with a glove (handoff, "R7 pads on hinges"). Known issue: the virtual Start/Select buttons are hard to press with the gloves (t708, deferred to the glove work). Still to do in R7: marquee dot-matrix display (t707), a proper cabinet model and artwork-free materials, push-back when a pad is punched, recentre on a button.
 
 Constraints carried from earlier phases: the game's 2-4 frame ADC read latency (handoff, "Pad state machine and judging") and the XR frame being submitted at the guest's 60 Hz present. The headset reprojects between frames; independent headset-rate rendering of the cabinet is a later improvement.
 
