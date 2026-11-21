@@ -47,6 +47,16 @@ ren error.log error_old.log
 | `ctest --test-dir build/runtime573 -C Debug --output-on-failure` | Run the unit tests (`-C Debug` is needed with Visual Studio; use `-C Release` for a Release build) |
 | `cmake -S runtime573 -B build/runtime573 -DFM_EXE=F:/FightingMania/work/GQ918_EAA_main.exe -DFM_CART_EEPROM=F:/FightingMania/work/cart/gq918eaa.u1 -DFM_CART_ID=F:/FightingMania/work/cart/gq918eaa.u6` | Also register the test that runs the game's own hardware routines (needs files from your dump) |
 
+## Shortcuts (double-click in F:\FightingMania)
+
+| File | What it does |
+| --- | --- |
+| `build_fm.bat` | Rebuilds FightingManiaVR.exe with the cmake-clang-v1 pack; output in `work\r6\build_vr_log.txt`, says OK or FAILED and waits for a key |
+| `play_vr.bat` | Starts the game in VR (start Quest Link, Air Link, SteamVR or Virtual Desktop first) |
+| `play_flat.bat` | Starts the game in a normal window |
+
+Pasting several command lines into Command Prompt at once runs them one after another; a line with `> file` prints nothing while it runs, so it can look as if nothing happened. The batch files avoid that.
+
 ## fm-runtime (the recompiled game; full steps in port/README.md)
 
 Build commands run in the MSYS2 MINGW64 shell from `/f/FightingMania/repo`.

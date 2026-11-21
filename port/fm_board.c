@@ -27,6 +27,14 @@
  * needs to see the drop. The lit pad lamps show in the on-screen diagnostics
  * row, since a keyboard player has no cabinet to look at.
  *
+ * VR (FM573_VR=1, port/fm_vr.c): a controller pushed into a pad counts as
+ * that pad's key, with the same minimum hold. Touch: either stick left/right =
+ * Select L/R, A = Start, Y = coin, right stick click = Test.
+ *
+ * Fast boot (default on, FM573_FAST_BOOT=0 to turn off): the runtime's
+ * fast-forward is held through the first 2,850 frames (BIOS boot, pad
+ * calibration, the game's flash check), or until a coin, start or test press.
+ *
  * $FM573_SCRIPT drives the same inputs from a timeline, for headless tests:
  * "frame:token+token,frame:token,..." where each entry sets exactly the held
  * inputs from that 60 Hz guest frame on ("-" = nothing held). Tokens: coin,
@@ -41,6 +49,7 @@
  *   "tap <tokens> <n>" hold them for n frames, then release
  */
 #include "sys573.h"
+#include "fm_vr.h"
 
 #include "psx_exp1.h"
 #include "sio.h"
@@ -291,6 +300,31 @@ static void lamps_show(sys573 *b, uint64_t frame) {
     host_osd_set_diagnostics(line, NULL);
 }
 
+/* Fast boot: the BIOS boot, pad calibration and the game's flash check
+ * ("CHECKING... %") take about 2,800 frames (47 s). Hold the runtime's
+ * fast-forward through them, like holding Tab; guest timing stays exact, so
+ * nothing the game sees changes. Ends at FM_FAST_BOOT_FRAMES or on the first
+ * coin, start or test input. FM573_FAST_BOOT=0 turns it off. */
+#define FM_FAST_BOOT_FRAMES 2850u
+static int s_fast_boot = -1;     /* -1 unset, 1 running, 0 done/off */
+
+static void fast_boot(uint64_t frame) {
+    if (s_fast_boot < 0) {
+        const char *e = getenv("FM573_FAST_BOOT");
+        s_fast_boot = !(e && *e == '0');
+        if (s_fast_boot) psx_mod_set_fast_forward(1);
+        return;
+    }
+    if (s_fast_boot && frame >= FM_FAST_BOOT_FRAMES) {
+        s_fast_boot = 0;
+        psx_mod_set_fast_forward(0);
+    }
+}
+
+static void fast_boot_cancel(void) {
+    if (s_fast_boot == 1) { s_fast_boot = 0; psx_mod_set_fast_forward(0); }
+}
+
 static void input_poll(sys573 *b) {
     uint64_t now = board_now_us(NULL);
     if (s_last_poll_us != UINT64_MAX && now - s_last_poll_us < FM_INPUT_POLL_US)
@@ -299,7 +333,10 @@ static void input_poll(sys573 *b) {
     if (!s_script_loaded)
         script_load();
     uint64_t frame = now * 60u / 1000000u;
-    uint32_t held = input_held(frame);
+    fast_boot(frame);
+    fm_vr_poll(b, frame);
+    uint32_t held = input_held(frame) | (fm_vr_pads() << 16) | fm_vr_buttons();
+    if (held & (SYS573_BTN_COIN | SYS573_BTN_START | SYS573_BTN_TEST)) fast_boot_cancel();
     sys573_set_buttons(b, held & 0xFFFFu);
     for (int i = 0; i < SYS573_PAD_COUNT; i++) {
         int key = (held & (FM_IN_PAD0 << i)) != 0;

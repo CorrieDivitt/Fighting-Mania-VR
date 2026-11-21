@@ -32,3 +32,8 @@ scan_out/
 __pycache__/
 data573/
 build/
+
+# Run reports and freeze dumps the runtime writes into the working folder
+psx_freeze_dump*.json
+psx_freeze_heartbeat.json
+psx_last_run_report.json

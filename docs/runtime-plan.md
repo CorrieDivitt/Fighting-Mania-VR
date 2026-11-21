@@ -52,10 +52,27 @@ PSXRecomp's usual title layout commits the recompiled game C under `generated/` 
 | --- | --- | --- |
 | R1 | `runtime573` core devices with unit tests | Done 2026-11-19 |
 | R2 | DS2401 and X76F041 cartridge emulation (port of MAME's BSD-3 devices), loading the EEPROM dump from `fghtmn.zip` | Done 2026-11-19: the game's own cartridge read and DS2401 read pass |
-| R3 | PSXRecomp fork: Expansion 1 hook, 4 MB RAM, flash-EXE boot | A PS1 test program still runs; the hook sees 573 accesses |
-| R4 | Recompile `GQ918_EAA_main.exe` with seeds from Ghidra | Boots to the "CHECKING..." flash checksum |
-| R5 | Through boot: RTC, cartridge, pad initialization | Attract mode runs |
-| R6 | Sound and a full fight, compared against MAME | Matches MAME frame for frame at chosen checkpoints |
+| R3 | PSXRecomp fork: Expansion 1 hook, 4 MB RAM, flash-EXE boot | Done 2026-11-20: the recompiled 700B01 BIOS boots and enters the flash game |
+| R4 | Recompile `GQ918_EAA_main.exe` with seeds from Ghidra | Done 2026-11-20 |
+| R5 | Through boot: RTC, cartridge, pad initialization | Done 2026-11-20: attract mode runs |
+| R6 | Sound and a full fight, keyboard input | Done 2026-11-20 on Windows: full fights with music; frame-by-frame MAME comparison not done |
+| R7 | PCVR: 3D cabinet with the game on its screen and six working pads, played with Touch controllers | In progress: first version of steps 1-4 written 2026-11-20, not yet run on a headset |
+
+## R7 plan: PCVR cabinet
+
+Decision (2026-11-20): extend psxrecomp573's own OpenXR backend (Win32/OpenGL, `-DPSX_OPENXR=ON`) rather than write a separate VR shell. The backend already owns the session, swapchains, Touch controller poses and recentring, but it can only show the game head-locked or as one flat surface. R7 adds what the cabinet needs:
+
+1. **Fork: host-drawn scene.** A generic plugin API, `psx_mod_openxr_scene(draw, user)`: at each native present the runtime copies the composed game frame into a texture, opens an XR frame and calls the plugin's draw function once per eye with that eye's pose and field of view (raw OpenXR LOCAL space), a depth buffer and the game texture. The runtime handles the sRGB swapchain encoding. Nothing in it is specific to this game, so it can also go upstream.
+2. **Cabinet and screen** (port/fm_vr.c). A cabinet at real size (about 1.88 m tall, 0.86 m wide, 1.22 m deep) with the game texture on its monitor, placed in front of the player at recentre.
+3. **Pads.** Six pads at the cabinet's positions, moved by the motor directions the game writes (runtime573's model, 50 rest to 150 out) and lit from the lamp bits.
+4. **Punches.** Touch controller grip poses tested against each pad every frame; a fist inside a pad's volume pushes it back toward rest, so the reported position drops by more than the game's 15-unit hit threshold. Haptics on hit.
+5. **Comfort.** Recentre (seat the cabinet in front of the player), cabinet height for standing play, coin and start on controller buttons.
+
+**Status 2026-11-20 (first version, untested on a headset).** Step 1 is `psx_mod_openxr_scene` in psxrecomp573 (gpu_gl_renderer.c, psx_openxr.c, documented in psxrecomp/docs/OPENXR_RENDERING.md). Steps 2-4 are port/fm_vr.c with boxes at estimated sizes: the screen shows the game, pads extend and light from the game's outputs, and a controller inside an extended pad's face counts as that pad's key in fm_board.c (0.1 s minimum hold, no push-back physics or haptics yet). Turned on with `FM573_VR=1` and `PSX_OPENXR_ENABLE=1` in a `-DPSX_OPENXR=ON` build; `FM573_VR_HEIGHT` sets the eye height above the floor (default 1.65 m). Step 5 not started.
+
+Constraints carried from earlier phases: the game's 2-4 frame ADC read latency (handoff, "Pad state machine and judging") and the XR frame being submitted at the guest's 60 Hz present. The headset reprojects between frames; independent headset-rate rendering of the cabinet is a later improvement.
+
+Quest (phase 8) needs an Android/GLES version of the backend; the scene API is meant to carry over unchanged.
 
 ## Licences
 
