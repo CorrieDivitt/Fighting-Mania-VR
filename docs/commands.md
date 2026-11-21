@@ -92,6 +92,7 @@ VR settings (type before `play_vr.bat` in the same Command Prompt, or add to the
 | `set FM573_PAD_SPEED=200` | How fast the motors swing the pads, in game units per second (a full swing is 100 units). Default 120, measured from video of a real cabinet; 200 is the old speed (MAME's guess). Works in VR and flat |
 | `set FM573_VR_PAD_FLEX=2` | How much a pad eases in and overshoots when its motor starts and stops: 0 none, 1 default, up to 4 |
 | `set FM573_VR_GLOVES=red` | Red gloves instead of the machine's black ones |
+| `set FM573_VR_MARQUEE_LIGHT=2` | How much coloured light the marquee throws on the bars, bezel and gloves: 0 none, 1 normal (default), up to 4 |
 | `set FM573_VR_DOT=1` | Fix the marquee display if it is wrong: 1 mirrors it left to right, 2 turns it upside down, 4 swaps red and green; add them together (5 = mirrored and colours swapped) |
 
 Virtual Desktop: Streaming -> **Track Controllers** must be on, or the game gets no controllers.

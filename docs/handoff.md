@@ -628,7 +628,7 @@ Built in the cloud (Linux), rendered with no headset through `tools/vr_preview.c
 
 ### 2026-11-21: marquee dot-matrix display decoded and shown (t707)
 
-Decoder checked against the game's own routine in the MIPS test harness (0 of 1,024 dots wrong, also when scrolled); the VR display checked in a preview render with a made-up picture. **Not yet seen on the headset with the real game when this was written, and three things are inferred, not known:** which of the two colour bits is red, which end of a row is the left, and that row 0 is the top. `FM573_VR_DOT` fixes any of them without a rebuild (1 mirror, 2 upside down, 4 swap red and green; add them together).
+Decoder checked against the game's own routine in the MIPS test harness (0 of 1,024 dots wrong, also when scrolled); the VR display checked in a preview render with a made-up picture. **Ninth headset test (user, 2026-11-21 02:44): "the marquee looks great", locked in with the defaults** (so red = bit 3, first dot sent = left, row 0 = top are right as far as the user could see). The user pushed the earlier commits (fork `d534944f`, game repo `600b1ee`, `b0f3dc4`). `FM573_VR_DOT` fixes any of them without a rebuild (1 mirror, 2 upside down, 4 swap red and green; add them together).
 
 - **The display:** 16 rows of 64 two-colour LEDs (red, green, both = orange), on one output port, 0x1F600000, bit-banged by `dotmatrix_write` (0x8006B2E4), which the frame loop calls once a frame (one call site, 0x800685B4). 2,178 port writes per refresh.
 - **Protocol (from the routine):** bit 2 is the shift clock, a dot is taken on its rising edge; bits 3 and 4 carry the dot (colour code bit 0 and bit 1); after 64 dots the row number 0 to 15 is put on bits 3 to 6 and bit 0 is raised: on that rising edge the 64 dots belong to that row. Inside the strobe bit 2 and bit 1 are pulsed again (no dots; bit 1 taken as output enable). Bit 7 flips once per refresh. Rows go out in order 0 to 15; the first dot sent is the picture's column x-scroll + 0.
@@ -637,7 +637,16 @@ Decoder checked against the game's own routine in the MIPS test harness (0 of 1,
 - **runtime573:** `dotmatrix_port()` in sys573.c decodes the port into `sys573_outputs.dot_red[16]`, `dot_green[16]` (bit 63 = first dot sent) and `dot_frames` (refresh count). `SYS573_DOT_ROWS`, `SYS573_DOT_COLS`.
 - **Test:** `runtime573/tools/game_tests.c` step 4b writes a 64 x 16 picture of colour codes into the interpreter's RAM, fills the state block, runs the game's `dotmatrix_write`, and compares all 1,024 dots, plain and scrolled by (5, 3). Needs the user's EXE and cartridge files, like the other game-routine tests.
 - **VR:** fm_vr.c copies the rows into a 64 x 16 texture when `dot_frames` changes (one texel per dot: red channel, green channel) and shader mode 3 draws each dot as a round LED in its colour; dots that are off are a dim red-brown. The window is 0.38 x 0.11 m on the marquee face.
-- **Not done:** light from the marquee onto its surroundings; the marquee in the flat (non-VR) window; which animations play when (they will simply play, since the game drives them).
+- **Not done:** the marquee in the flat (non-VR) window.
+
+### 2026-11-21: marquee light (after the marquee was locked in as `0a95b16`)
+
+**Tenth headset test (user, 2026-11-21 02:55): "that change was good, lock it in".**
+
+- **Light it throws:** the display is split into 4 zones across (`MQ_ZONES`); each is a one-sided lamp 25 mm in front of its quarter of the window, shining out of the face, reach 0.30 m (`MQ_REACH`). Its colour comes from that quarter's lit dots (red LED light, green LED light, both = orange) and its brightness from the share of dots lit, up to `MQ_GAIN` 1.2 with every dot lit. So text that scrolls carries its light across. The light eases in over 40 ms and out over 80 ms so flashing animations do not strobe the cabinet. It reaches the bezel, the tops of the safety bars and the gloves when they are up high; one-sided, so nothing behind the marquee is lit. `FM573_VR_MARQUEE_LIGHT` scales it (0 to 4).
+- **The dots themselves:** a lit dot has a hotter, whiter centre and a soft halo that spills onto its neighbours and the black between them (shader mode 3 samples the 3 x 3 dots round each one).
+- Lamps: `MAX_LIGHTS` raised from 28 to 32 (8 room + monitor + up to 12 pad + 4 marquee + 3 buttons = 28 at most).
+- First try (gain 2.2, reach 0.42 m) lit the orange bar sleeves like neon right down to the pads; toned down before handing over.
 
 ### Next session
 

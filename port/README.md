@@ -111,7 +111,7 @@ build\port\FightingManiaVR.exe --bios psxrecomp\bios\700b01.22g --game game\game
 - A slider on a plate at the cabinet's right side dims and brightens the room, and one on the left side (red) does the same for the pad lamps: push a knob up or down with a glove. Also remembered.
 - Pads swing on their hinges when a glove pushes them (`sys573_set_pad_push` in runtime573): the game reads the pad's position as on the real machine, so a punch or a firm push is a hit and a light tap only moves the pad. `FM573_VR_PAD_SNAP=1` goes back to the old rule (any touch is a punch).
 - Hold the left stick pressed in for a second to recentre.
-- The marquee's dot-matrix display shows what the game sends it (runtime573 decodes the display's port). `FM573_VR_DOT` mirrors it (1), turns it upside down (2) or swaps red and green (4) if it comes out wrong.
+- The marquee's dot-matrix display shows what the game sends it (runtime573 decodes the display's port). `FM573_VR_DOT` mirrors it (1), turns it upside down (2) or swaps red and green (4) if it comes out wrong. Its lit dots also throw their colour on the bezel, the tops of the bars and the gloves; `FM573_VR_MARQUEE_LIGHT` (0 to 4, default 1) sets how much.
 - The pads swing at the speed measured from video of a real cabinet (about 108 degrees per second; `FM573_PAD_SPEED`, default 120 units/s, MAME's guess is 200), and the drawn pads ease in and run a little past where the motor leaves them before settling (`FM573_VR_PAD_FLEX`).
 - Virtual Desktop: Streaming -> Track Controllers must be on, or the game gets no controllers.
 - A controller buzzes when your glove lands on a pad: harder for a faster punch, and more on a lit pad.

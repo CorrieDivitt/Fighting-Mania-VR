@@ -52,6 +52,8 @@
  *   FM573_VR_DOT          marquee display fixes, added together: 1 mirror it
  *                         left to right, 2 turn it upside down, 4 swap red
  *                         and green
+ *   FM573_VR_MARQUEE_LIGHT how much light the marquee throws on the cabinet
+ *                         and the gloves: 0 none, 1 normal, up to 4
  *   FM573_VR_PAD_FLEX     how much a pad eases in and overshoots when the motor
  *                         starts and stops it: 0 none, 1 default, up to 4
  *
@@ -171,7 +173,9 @@ static int gl_load(void) {
  * = brightness), 2: unlit colour (lamps, the things that glow), 3: LED dot
  * matrix (u_dots = columns, rows across uv 0..1; u_tex has one texel per
  * dot, red channel = red LED on, green channel = green LED on, both =
- * orange; u_color = a dot that is off). Colour = u_color x the vertex colour. Colours are display-encoded sRGB; a linear-only swapchain
+ * orange; u_color = a dot that is off). A lit dot has a hotter centre and a
+ * soft halo that spills a little onto its neighbours and the dark between
+ * them, as LEDs behind a smoked window do. Colour = u_color x the vertex colour. Colours are display-encoded sRGB; a linear-only swapchain
  * gets them decoded (u_linear). A lamp is xyz = position, w = reach in
  * metres (its light halves at that distance), with a colour. A lamp may be
  * one-sided (u_ldir: xyz = the way it shines, w = how soft the edge is, in
@@ -180,7 +184,7 @@ static int gl_load(void) {
  * casts a shadow and its light would otherwise pass through walls. In the same way a glowing thing
  * (mode 2) can be one-faced (u_front: xyz = the way it faces, w = 1): seen
  * from behind (u_eye, the eye's position) it is dark. */
-#define MAX_LIGHTS 28
+#define MAX_LIGHTS 32
 static const char *k_vs =
     "#version 330 core\n"
     "in vec3 a_pos; in vec3 a_nrm; in vec2 a_uv; in vec3 a_col;\n"
@@ -193,17 +197,26 @@ static const char *k_fs =
     "#version 330 core\n"
     "in vec3 v_nrm; in vec2 v_uv; in vec3 v_col; in vec3 v_wpos; out vec4 o;\n"
     "uniform vec4 u_color; uniform int u_mode; uniform int u_linear; uniform sampler2D u_tex;\n"
-    "uniform int u_nl; uniform vec4 u_lpos[28]; uniform vec3 u_lcol[28]; uniform vec4 u_ldir[28];\n"
+    "uniform int u_nl; uniform vec4 u_lpos[32]; uniform vec3 u_lcol[32]; uniform vec4 u_ldir[32];\n"
     "uniform vec2 u_dots; uniform vec3 u_eye; uniform vec4 u_front;\n"
+    "vec3 dot_colour(vec2 on) { return on.r > 0.5 ? (on.g > 0.5 ? vec3(1.0, 0.55, 0.05) : vec3(1.0, 0.10, 0.05))\n"
+    "                                            : (on.g > 0.5 ? vec3(0.15, 1.0, 0.20) : vec3(0.0)); }\n"
     "void main(){ vec3 c; vec3 base = u_color.rgb * v_col;\n"
     "  if (u_mode == 1) c = texture(u_tex, v_uv).rgb * u_color.rgb;\n"
     "  else if (u_mode == 2) { c = base;\n"
     "    if (u_front.w > 0.5 && dot(u_eye - v_wpos, u_front.xyz) < 0.0) c = vec3(0.01); }\n"
     "  else if (u_mode == 3) { vec2 cell = floor(v_uv * u_dots), g = fract(v_uv * u_dots) - 0.5;\n"
     "    vec2 on = texture(u_tex, (cell + 0.5) / u_dots).rg;\n"
-    "    vec3 led = on.r > 0.5 ? (on.g > 0.5 ? vec3(1.0, 0.55, 0.05) : vec3(1.0, 0.10, 0.05))\n"
-    "                          : (on.g > 0.5 ? vec3(0.15, 1.0, 0.20) : base);\n"
-    "    c = led * smoothstep(0.42, 0.28, length(g)) + vec3(0.006); }\n"
+    "    vec3 led = dot_colour(on);\n"
+    "    float r = length(g), lit = max(on.r, on.g);\n"
+    "    c = mix(base, led, lit) * smoothstep(0.42, 0.28, r)\n"
+    "      + lit * led * vec3(0.45, 0.55, 0.45) * smoothstep(0.20, 0.0, r) + vec3(0.006);\n"
+    "    for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) {\n"
+    "      vec2 nc = cell + vec2(dx, dy);\n"
+    "      if (nc.x < 0.0 || nc.y < 0.0 || nc.x >= u_dots.x || nc.y >= u_dots.y) continue;\n"
+    "      vec2 n = texture(u_tex, (nc + 0.5) / u_dots).rg;\n"
+    "      vec2 d = g - vec2(dx, dy);\n"
+    "      c += dot_colour(n) * max(n.r, n.g) * 0.28 * exp(-4.5 * dot(d, d)); } }\n"
     "  else { vec3 n = normalize(v_nrm); vec3 l = vec3(0.0);\n"
     "    for (int i = 0; i < u_nl; i++) { vec3 d = u_lpos[i].xyz - v_wpos; float r2 = dot(d, d);\n"
     "      float nl = (dot(n, d) * inversesqrt(r2 + 1e-6) + 0.3) / 1.3;\n"
@@ -275,6 +288,7 @@ static fm_mesh s_cube, s_cyl, s_prism, s_pad_shell, s_pad_led, s_cabinet, s_room
 static int s_glove_plain;   /* 1: the stand-in glove (it carries its own colours) */
 static GLuint s_dot_tex;    /* the marquee's dots: SYS573_DOT_COLS x SYS573_DOT_ROWS, see shader mode 3 */
 static int s_dot_flags;     /* FM573_VR_DOT: 1 mirror left-right, 2 upside down, 4 swap red and green */
+static float s_mq_gain = 1.0f;   /* FM573_VR_MARQUEE_LIGHT */
 
 static GLuint compile(GLenum type, const char *src) {
     GLuint sh = p_glCreateShader(type);
@@ -471,6 +485,7 @@ static int gl_setup(void) {
     { const char *h = getenv("FM573_VR_PAD_SNAP"); s_pad_snap = h && *h && *h != '0'; }
     s_flex = env_float("FM573_VR_PAD_FLEX", 1.0f, 0.0f, 4.0f);
     s_dot_flags = (int)env_float("FM573_VR_DOT", 0.0f, 0.0f, 7.0f);
+    s_mq_gain = env_float("FM573_VR_MARQUEE_LIGHT", 1.0f, 0.0f, 4.0f);
     {
         static const uint8_t blank[SYS573_DOT_ROWS * SYS573_DOT_COLS * 4];
         glGenTextures(1, &s_dot_tex);
@@ -688,6 +703,69 @@ static mat4 pad_frame(int pad, float out) {
     return m_mul(s_deck, m);
 }
 
+/* The marquee's dot matrix lights what is in front of it: the rim and the
+ * speaker panels beside it, the tops of the bars, the gloves when they are up
+ * high, a little of the player's side of the room. The display is split into
+ * MQ_ZONES zones across; each is a one-sided lamp in front of its part of the
+ * window, coloured by its lit dots and as bright as the share of them lit, so
+ * a word that scrolls across carries its light with it. Brightened only
+ * slowly (MQ_TAU) and dimmed a little slower, as a big light source reads to
+ * the eye, so flashing animations do not strobe the cabinet. Eye 0 only. */
+#define MQ_ZONES 4
+#define MQ_REACH 0.30f
+#define MQ_GAIN  1.2f      /* a zone with every dot lit, red */
+#define MQ_TAU   0.04f
+static float s_mq_light[MQ_ZONES][3];
+static float s_mq_dt;      /* time since the last update, set by scene_draw */
+
+static int bits64(uint64_t v) { int n = 0; while (v) { v &= v - 1; n++; } return n; }
+
+static void marquee_lights_update(void) {
+    float want[MQ_ZONES][3];
+    memset(want, 0, sizeof want);
+    if (s_board) {
+        const sys573_outputs *o = sys573_get_outputs(s_board);
+        for (int z = 0; z < MQ_ZONES; z++) {
+            int w = SYS573_DOT_COLS / MQ_ZONES;
+            uint64_t mask = (w >= 64 ? ~0ull : ((1ull << w) - 1)) << (SYS573_DOT_COLS - w * (z + 1));
+            int nr = 0, ng = 0;
+            for (int row = 0; row < SYS573_DOT_ROWS; row++) {
+                nr += bits64(o->dot_red[row] & mask);
+                ng += bits64(o->dot_green[row] & mask);
+            }
+            if (s_dot_flags & 4) { int t = nr; nr = ng; ng = t; }
+            float fr = (float)nr / (float)(w * SYS573_DOT_ROWS), fg = (float)ng / (float)(w * SYS573_DOT_ROWS);
+            int zz = (s_dot_flags & 1) ? MQ_ZONES - 1 - z : z;
+            /* red LED light, green LED light; both lit add up to orange */
+            float k = MQ_GAIN * s_mq_gain;
+            want[zz][0] = k * (1.00f * fr + 0.15f * fg);
+            want[zz][1] = k * (0.08f * fr + 0.85f * fg);
+            want[zz][2] = k * (0.03f * fr + 0.12f * fg);
+        }
+    }
+    static int s_first = 1;
+    float dt = s_first ? 1e9f : s_mq_dt > 0.1f ? 0.1f : s_mq_dt;   /* the first time: straight to it */
+    s_first = 0;
+    for (int z = 0; z < MQ_ZONES; z++)
+        for (int c = 0; c < 3; c++) {
+            float tau = want[z][c] > s_mq_light[z][c] ? MQ_TAU : 2.0f * MQ_TAU;
+            s_mq_light[z][c] += (want[z][c] - s_mq_light[z][c]) * (1.0f - expf(-dt / tau));
+        }
+}
+
+static void marquee_lights(void) {
+    mat4 mq;
+    fm_model_marquee_frame(mq.m);
+    mq = m_mul(s_cab, mq);
+    for (int z = 0; z < MQ_ZONES; z++) {
+        const float *c = s_mq_light[z];
+        if (c[0] + c[1] + c[2] < 0.004f) continue;
+        float x = MARQUEE_LED_W * (((float)z + 0.5f) / (float)MQ_ZONES - 0.5f);
+        light_add(&mq, x, 0, MARQUEE_LED_Z + 0.025f, MQ_REACH, c[0], c[1], c[2]);
+        light_one_sided(&mq, 0.020f);
+    }
+}
+
 /* All the lamps for this frame, in XR space, handed to the shader. */
 static void lights_update(uint8_t lamps) {
     s_nlights = 0;
@@ -713,6 +791,7 @@ static void lights_update(uint8_t lamps) {
                 light_one_sided(&f, 0.006f);
             }
         }
+    marquee_lights();
     if (lamps & SYS573_LAMP_START)
         light_add(&s_cab, 0, BUTTON_Y + 0.06f, -BUTTON_DEPTH, 0.09f, 0.15f, 0.8f, 0.25f);
     if (lamps & SYS573_LAMP_SELECT)
@@ -1128,6 +1207,8 @@ static int scene_draw(const PSXModOpenXRSceneEye *e, void *user) {
         s_last_time = e->predicted_time;
         sliders_update(glove, s_holding ? none : glove_ok);
         pads_seen_update(dt);
+        s_mq_dt = dt;
+        marquee_lights_update();
         pads_touch_update(glove, s_holding ? none : glove_ok, dt, lamps);
         hits_update(glove, s_holding ? none : glove_ok);
         buttons_update(&e->input, e->frame);
