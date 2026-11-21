@@ -10,7 +10,7 @@
  * Writes out_prefix_0.ppm ... _8.ppm: player's eye, front right, down into the
  * recess, the control panel, the left side, the marquee, the room from behind
  * the player, the player's eye looking down at the gloves, and a close view of
- * the top left pad, the room light slider (_9) and the pad lamp slider (_10). With gloves = 1
+ * the top left pad, the room light slider (_9), the pad lamp slider (_10) and the back of the top left pad (_11). With gloves = 1
  * the left glove rests on Start and the right one is on the top right pad.
  * The board and OpenXR calls fm_vr.c makes are replaced by the stubs below.
  */
@@ -89,7 +89,7 @@ int main(int argc, char **argv) {
     /* Eye positions and targets in the scene's own space: the origin is the
      * head at recentre (identity pose), 1.65 m above the floor and 0.40 m in
      * front of the cabinet. */
-#define NVIEWS 11
+#define NVIEWS 12
     const float views[NVIEWS][6] = {
         { 0.0f, 0.0f, 0.0f,    0.0f, -0.35f, -1.0f },   /* player's eye */
         { 1.5f, 0.0f, 0.75f,   0.0f, -0.55f, -0.8f },   /* front right */
@@ -102,6 +102,7 @@ int main(int argc, char **argv) {
         { -0.06f, -0.06f, -0.36f, -0.22f, -0.137f, -0.70f }, /* close on the top left pad and its lamp */
         { 0.20f, -0.30f, -0.05f, 0.47f, -0.50f, -0.74f },   /* the room light slider on the right side */
         { -0.20f, -0.30f, -0.05f, -0.47f, -0.50f, -0.74f }, /* the pad lamp slider on the left side */
+        { -0.16f, -0.10f, -0.86f, -0.22f, -0.137f, -0.70f }, /* the back of the top left pad, from inside the recess */
     };
     if (argc > 5 && atoi(argv[5])) {
         /* Self-test of the two in-headset controls, with made-up controller
@@ -156,6 +157,7 @@ int main(int argc, char **argv) {
         memset(&e, 0, sizeof e);
         e.struct_size = sizeof e; e.width = W; e.height = H;
         look_at(e.view, views[v], views[v] + 3);
+        for (int k = 0; k < 3; k++) e.eye_position_m[k] = views[v][k];
         float n = 0.05f, f = 50.0f, t = tanf(0.5f * 1.2f);   /* about 69 degrees */
         e.projection[0] = 1 / t; e.projection[5] = 1 / t;
         e.projection[10] = -(f + n) / (f - n); e.projection[11] = -1; e.projection[14] = -2 * f * n / (f - n);

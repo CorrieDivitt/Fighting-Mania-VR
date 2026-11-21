@@ -135,6 +135,7 @@ GLF(PFNGLUSEPROGRAMPROC, glUseProgram)
 GLF(PFNGLUNIFORMMATRIX4FVPROC, glUniformMatrix4fv)
 GLF(PFNGLUNIFORM4FPROC, glUniform4f)
 GLF(PFNGLUNIFORM2FPROC, glUniform2f)
+GLF(PFNGLUNIFORM3FPROC, glUniform3f)
 GLF(PFNGLUNIFORM1IPROC, glUniform1i)
 GLF(PFNGLUNIFORM4FVPROC, glUniform4fv)
 GLF(PFNGLUNIFORM3FVPROC, glUniform3fv)
@@ -153,7 +154,7 @@ static int gl_load(void) {
     L(glCreateShader) L(glShaderSource) L(glCompileShader) L(glGetShaderiv)
     L(glCreateProgram) L(glAttachShader) L(glLinkProgram) L(glGetProgramiv)
     L(glDeleteShader) L(glBindAttribLocation) L(glGetUniformLocation) L(glUseProgram)
-    L(glUniformMatrix4fv) L(glUniform4f) L(glUniform2f) L(glUniform1i) L(glUniform4fv)
+    L(glUniformMatrix4fv) L(glUniform4f) L(glUniform2f) L(glUniform3f) L(glUniform1i) L(glUniform4fv)
     L(glUniform3fv) L(glGenVertexArrays)
     L(glBindVertexArray) L(glGenBuffers) L(glBindBuffer) L(glBufferData)
     L(glEnableVertexAttribArray) L(glVertexAttribPointer) L(glActiveTexture)
@@ -168,7 +169,13 @@ static int gl_load(void) {
  * dot matrix (u_dots = columns, rows across uv 0..1). Colour = u_color x the
  * vertex colour. Colours are display-encoded sRGB; a linear-only swapchain
  * gets them decoded (u_linear). A lamp is xyz = position, w = reach in
- * metres (its light halves at that distance), with a colour. */
+ * metres (its light halves at that distance), with a colour. A lamp may be
+ * one-sided (u_ldir: xyz = the way it shines, w = how soft the edge is, in
+ * metres; w = 0: it shines all round): it lights only what is on that side
+ * of it and within about one and a half times its reach, since nothing here
+ * casts a shadow and its light would otherwise pass through walls. In the same way a glowing thing
+ * (mode 2) can be one-faced (u_front: xyz = the way it faces, w = 1): seen
+ * from behind (u_eye, the eye's position) it is dark. */
 #define MAX_LIGHTS 28
 static const char *k_vs =
     "#version 330 core\n"
@@ -182,17 +189,22 @@ static const char *k_fs =
     "#version 330 core\n"
     "in vec3 v_nrm; in vec2 v_uv; in vec3 v_col; in vec3 v_wpos; out vec4 o;\n"
     "uniform vec4 u_color; uniform int u_mode; uniform int u_linear; uniform sampler2D u_tex;\n"
-    "uniform int u_nl; uniform vec4 u_lpos[28]; uniform vec3 u_lcol[28]; uniform vec2 u_dots;\n"
+    "uniform int u_nl; uniform vec4 u_lpos[28]; uniform vec3 u_lcol[28]; uniform vec4 u_ldir[28];\n"
+    "uniform vec2 u_dots; uniform vec3 u_eye; uniform vec4 u_front;\n"
     "void main(){ vec3 c; vec3 base = u_color.rgb * v_col;\n"
     "  if (u_mode == 1) c = texture(u_tex, v_uv).rgb * u_color.rgb;\n"
-    "  else if (u_mode == 2) c = base;\n"
+    "  else if (u_mode == 2) { c = base;\n"
+    "    if (u_front.w > 0.5 && dot(u_eye - v_wpos, u_front.xyz) < 0.0) c = vec3(0.01); }\n"
     "  else if (u_mode == 3) { vec2 g = fract(v_uv * u_dots) - 0.5;\n"
     "    c = base * smoothstep(0.42, 0.28, length(g)) + vec3(0.006); }\n"
     "  else { vec3 n = normalize(v_nrm); vec3 l = vec3(0.0);\n"
     "    for (int i = 0; i < u_nl; i++) { vec3 d = u_lpos[i].xyz - v_wpos; float r2 = dot(d, d);\n"
     "      float nl = (dot(n, d) * inversesqrt(r2 + 1e-6) + 0.3) / 1.3;\n"
     "      float reach = u_lpos[i].w;\n"
-    "      l += u_lcol[i] * max(nl, 0.0) / (1.0 + r2 / (reach * reach)); }\n"
+    "      float side = 1.0;\n"
+    "      if (u_ldir[i].w > 0.0) side = clamp(0.5 - dot(d, u_ldir[i].xyz) / u_ldir[i].w, 0.0, 1.0)\n"
+    "        * (1.0 - smoothstep(1.35 * reach, 1.75 * reach, sqrt(r2)));\n"
+    "      l += u_lcol[i] * (side * max(nl, 0.0) / (1.0 + r2 / (reach * reach))); }\n"
     "    c = base * l; }\n"
     "  if (u_linear != 0) c = pow(max(c, vec3(0.0)), vec3(2.2));\n"
     "  o = vec4(c, u_color.a); }\n";
@@ -238,7 +250,7 @@ static const float k_cube[] = {
 
 static int s_ready = -1;            /* -1 not tried, 0 failed, 1 ready */
 static GLuint s_prog;
-static GLint u_mvp, u_model, u_color, u_mode, u_linear, u_tex, u_nl, u_lpos, u_lcol, u_dots;
+static GLint u_mvp, u_model, u_color, u_mode, u_linear, u_tex, u_nl, u_lpos, u_lcol, u_ldir, u_dots, u_eye, u_front;
 static sys573 *s_board;
 static volatile uint32_t s_vr_pads;     /* pads a fist is on, bit = pad */
 static volatile uint32_t s_vr_touch;    /* cabinet buttons a glove is on (SYS573_BTN_*) */
@@ -410,6 +422,9 @@ static int gl_setup(void) {
     u_nl = p_glGetUniformLocation(s_prog, "u_nl");
     u_lpos = p_glGetUniformLocation(s_prog, "u_lpos");
     u_lcol = p_glGetUniformLocation(s_prog, "u_lcol");
+    u_ldir = p_glGetUniformLocation(s_prog, "u_ldir");
+    u_eye = p_glGetUniformLocation(s_prog, "u_eye");
+    u_front = p_glGetUniformLocation(s_prog, "u_front");
     u_dots = p_glGetUniformLocation(s_prog, "u_dots");
     mesh_upload_from(&s_cube, k_cube, sizeof k_cube / (8 * sizeof(float)), 8, 0);
     mesh_prism(&s_cyl, 24);
@@ -529,7 +544,7 @@ static void draw_box_in(mat4 f, float x, float y, float z, float sx, float sy, f
 }
 
 /* ----------------------------------------------------------------- lamps */
-static float s_lpos[MAX_LIGHTS * 4], s_lcol[MAX_LIGHTS * 3];
+static float s_lpos[MAX_LIGHTS * 4], s_lcol[MAX_LIGHTS * 3], s_ldir[MAX_LIGHTS * 4];
 static int s_nlights;
 
 static void light_add(const mat4 *frame, float x, float y, float z, float reach, float r, float g, float b) {
@@ -537,7 +552,16 @@ static void light_add(const mat4 *frame, float x, float y, float z, float reach,
     m_point(frame, x, y, z, &s_lpos[s_nlights * 4]);
     s_lpos[s_nlights * 4 + 3] = reach;
     s_lcol[s_nlights * 3] = r; s_lcol[s_nlights * 3 + 1] = g; s_lcol[s_nlights * 3 + 2] = b;
+    memset(&s_ldir[s_nlights * 4], 0, 4 * sizeof(float));
     s_nlights++;
+}
+
+/* Make the lamp just added one-sided: it shines along the frame's +z only,
+ * fading out over `soft` metres around its own level. */
+static void light_one_sided(const mat4 *frame, float soft) {
+    if (!s_nlights) return;
+    float *d = &s_ldir[(s_nlights - 1) * 4];
+    d[0] = frame->m[8]; d[1] = frame->m[9]; d[2] = frame->m[10]; d[3] = soft;
 }
 
 /* The room's lamps: an upright light bar on the wall and the soft pool it
@@ -661,9 +685,13 @@ static void lights_update(uint8_t lamps) {
             /* Brightness: up to 1 the lamp just gets stronger; past 1 it turns
              * white-hot and its light reaches a little further out of the pocket. */
             float over = s_lamp > 1.0f ? s_lamp - 1.0f : 0.0f, k = s_lamp * (1.0f + 0.4f * over);
-            for (int i = -1; i <= 1; i += 2)
-                light_add(&f, PAD_LAMP_X, (float)i * 0.034f, PAD_LAMP_Z + 0.010f, 0.030f + 0.010f * over,
+            for (int i = -1; i <= 1; i += 2) {
+                /* Just above the LED board, shining out of the face only: the
+                 * back of the pad and the wall behind it stay dark. */
+                light_add(&f, PAD_LAMP_X, (float)i * 0.034f, PAD_LAMP_Z + 0.004f, 0.034f + 0.010f * over,
                           2.6f * k, 0.20f * k, 0.10f * k);
+                light_one_sided(&f, 0.006f);
+            }
         }
     if (lamps & SYS573_LAMP_START)
         light_add(&s_cab, 0, BUTTON_Y + 0.06f, -BUTTON_DEPTH, 0.09f, 0.15f, 0.8f, 0.25f);
@@ -674,6 +702,7 @@ static void lights_update(uint8_t lamps) {
     if (s_nlights) {
         p_glUniform4fv(u_lpos, s_nlights, s_lpos);
         p_glUniform3fv(u_lcol, s_nlights, s_lcol);
+        p_glUniform4fv(u_ldir, s_nlights, s_ldir);
     }
 }
 
@@ -991,9 +1020,19 @@ static void draw_pads(uint8_t lamps) {
              * down in the pocket on the hinge side: that glows red when lit
              * and lights the pocket's walls (lights_update). */
             draw_mesh(&s_pad_shell, f, PAD_RED, 0);
+            /* The replica shell is open behind the lamp (the real pad's LED
+             * board closes it). A black plate the shape of the board's holder,
+             * a little larger and just behind it, shuts the hole so the lamp
+             * cannot be seen from the back of the pad. */
+            draw_mesh(&s_pad_led, m_mul(f, m_mul(m_translate(PAD_LAMP_X, 0, -0.007f),
+                                                 m_mul(m_scale(1.14f, 1.10f, 1.0f), m_translate(-PAD_LAMP_X, 0, 0)))),
+                      0.02f, 0.02f, 0.022f, 0);
             if (lit) {   /* s_lamp: 0 dark .. 1 full red .. 2 white-hot */
                 float k = s_lamp < 1.0f ? s_lamp : 1.0f, over = s_lamp > 1.0f ? s_lamp - 1.0f : 0.0f;
+                /* It glows toward the front of the pad only. */
+                p_glUniform4f(u_front, f.m[8], f.m[9], f.m[10], 1.0f);
                 draw_mesh(&s_pad_led, f, k, k * 0.07f + over * 0.45f, k * 0.04f + over * 0.30f, 2);
+                p_glUniform4f(u_front, 0, 0, 0, 0);
             } else {
                 draw_mesh(&s_pad_led, f, 0.20f, 0.02f, 0.02f, 0);
             }
@@ -1069,6 +1108,8 @@ static int scene_draw(const PSXModOpenXRSceneEye *e, void *user) {
     p_glUseProgram(s_prog);
     p_glUniform1i(u_linear, e->linear_target ? 1 : 0);
     p_glUniform1i(u_tex, 0);
+    p_glUniform3f(u_eye, (float)e->eye_position_m[0], (float)e->eye_position_m[1], (float)e->eye_position_m[2]);
+    p_glUniform4f(u_front, 0, 0, 0, 0);
 
     lights_update(lamps);
     draw_room();
