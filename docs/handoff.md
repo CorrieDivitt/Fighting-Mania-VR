@@ -1052,6 +1052,20 @@ Test of 00:45: "that's better". The CREDIT/coin text along the bottom was incons
 - CABINET button: fourth row on the picture plate (rows 1.32/1.20/1.08/0.96), two dots. s_cab_on replaces "screen mode >= SCREEN_BARE" everywhere the cabinet is concerned (cabinet mesh, marquee lights, topper, glass, status lights, the bare plates); the floating tube's casing still follows mode 3. Pressing SCREEN sets the cabinet to that mode's usual state (on for 0-2, off for 3-5), then CABINET overrides. Saved as cabinet; settings files from before follow the screen mode. Env FM573_VR_CABINET; FM573_VR_SCREEN alone also brings its usual cabinet. With the cabinet off, both sides now get four plates.
 - Files: handoff_pop_6 (fm_vr.c 0c41876a, fm_vr_model.c 0b13388c, fm_vr_model.h 95069e95). The fork is unchanged since 00:20.
 
+### 2026-11-22 00:30: LOCKED IN, and the tracker reviewed
+
+The user confirmed the pop-out, depth, screen, cabinet and see-through settings ("those are good").
+- Fork psxrecomp573 (sys573): b64e6a07 "Sprite layers: hand the game's draws to the host with their place and texels".
+- Game repo (main): 7e6939c "VR: pop-out labels, depth layers, wall screen, see-through pads, cabinet button", including the submodule bump and tools/gpu_census.py and tools/census_sheet.py. This handoff entry is in the commit after it.
+- Push from the VM is blocked: the user pushes the fork first, then the game repo.
+
+Tracker review (stale statuses fixed):
+- To Done, already finished: t202 (Ghidra import), t203 (seed list, by t514), t206 (no code loaded from data), t502-t507 (573 devices hooked and in daily use; direct boot), t601 (recompiler configured), t604 (autoplay), t702 (pads), t713 (picture looks), t901 (pop-out/depth), t902 (internal resolution in use), t701 (cabinet; leftovers moved to the new t715).
+- To Done as not needed (superseded by the running recompile): t301, t302 (MAME tracing), t401, t402 (pad test bench).
+- t714 is now "HD texture packs", Not started (filtering tried and dropped).
+- Stale notes fixed: t705 and t508 (both committed), t516.
+- Still open: t209 attack patterns, t517 upstream issues, t603 full play-through, t704 disc check and first-launch build, t709 headset floor, t714, t715, t515 (Vulkan 2 MB), phase 8 (Quest), t903 (region).
+
 ### Next session
 
 State at the end of the 2026-11-21 evening session (about 21:30): all changes committed: fork psxrecomp573 `sys573` at `8b75590b`, game repo `main` at `9f504ea` (submodule bumped) plus this handoff update. **Push from the assistant's VM is still blocked (403, tried again); the user pushes, fork first:** `cd /d F:\FightingMania\repo\psxrecomp && git push origin sys573`, then `cd /d F:\FightingMania\repo && git push origin main`. Git in the bridge shell needs delete permission (device_request_delete_permission on F:\FightingMania) or it leaves .lock files; run it with `-c core.autocrlf=true` and add files by name.
