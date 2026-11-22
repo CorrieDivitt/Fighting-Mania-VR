@@ -40,6 +40,48 @@ int psx_mod_openxr_scene(PSXModOpenXRSceneDraw d, void *u, double n, double f) {
 static int s_buzzes;
 int psx_mod_openxr_haptic(uint32_t h, float a, uint32_t ms) { (void)h; (void)a; (void)ms; s_buzzes++; return 0; }
 void psx_mod_openxr_recenter(void) {}
+uint32_t psx_mod_display_height(void) { return 240; }
+/* Sprite layers: FM573_PREVIEW_SPRITES=file gives the game's sprites
+ * (int32 count; per sprite int32 layer, w, h, float x0, y0, x1, y1 on the
+ * picture, then w*h RGBA). Made from a census with your own game; never commit one. */
+int psx_mod_sprite_rules(const PSXModSpriteRule *r, int n) { (void)r; (void)n; return 1; }
+uint8_t psx_mod_read_byte(uint32_t a) { return a == 0x80180A2Cu ? 3 : 0; }   /* "in play", for the depth layers */
+int psx_mod_sprite_frame(PSXModSprite *out, int max, uint8_t *pool, uint32_t pool_texels, uint32_t *seq) {
+    static PSXModSprite sp[64]; static uint8_t *px; static uint32_t used; static int n = -1;
+    if (n < 0) {
+        n = 0;
+        px = (uint8_t *)malloc((size_t)PSX_MOD_SPRITE_POOL * 4u);
+        const char *fn = getenv("FM573_PREVIEW_SPRITES");
+        FILE *f = fn && *fn && px ? fopen(fn, "rb") : NULL;
+        int32_t cnt = 0;
+        if (f && fread(&cnt, 4, 1, f) == 1)
+            for (int i = 0; i < cnt && n < 64; i++) {
+                int32_t hd[3]; float b[4];
+                if (fread(hd, 4, 3, f) != 3 || fread(b, 4, 4, f) != 4) break;
+                PSXModSprite *o = &sp[n];
+                memset(o, 0, sizeof *o);
+                /* hd[0]: layer tag | draw-order key << 8 */
+                o->layer = (uint8_t)(hd[0] & 0xFF); o->key = (uint16_t)(hd[0] >> 8);
+                o->w = (uint16_t)hd[1]; o->h = (uint16_t)hd[2];
+                o->nv = 4; o->flags = PSX_MOD_SPRITE_TEXTURED;
+                for (int c = 0; c < 4; c++) o->color[c] = 0x808080;
+                o->s[0] = 0; o->t[0] = 0; o->s[1] = 1; o->t[1] = 0; o->s[2] = 0; o->t[2] = 1; o->s[3] = 1; o->t[3] = 1;
+                o->x[0] = b[0]; o->y[0] = b[1]; o->x[1] = b[2]; o->y[1] = b[1];
+                o->x[2] = b[0]; o->y[2] = b[3]; o->x[3] = b[2]; o->y[3] = b[3];
+                if (used + (uint32_t)o->w * o->h > PSX_MOD_SPRITE_POOL) break;
+                o->pix = used;
+                if (fread(px + (size_t)used * 4u, 4, (size_t)o->w * o->h, f) != (size_t)o->w * o->h) break;
+                used += (uint32_t)o->w * o->h;
+                n++;
+            }
+        if (f) fclose(f);
+    }
+    if (seq) *seq = 1;
+    int k = n < max ? n : max;
+    if (out) for (int i = 0; i < k; i++) out[i] = sp[i];
+    if (pool && px) memcpy(pool, px, (size_t)(used < pool_texels ? used : pool_texels) * 4u);
+    return out ? k : n;
+}
 static int s_mirror_keep;
 int psx_mod_openxr_mirror_vsync(int keep) { if (keep >= 0) s_mirror_keep = keep ? 1 : 0; return s_mirror_keep; }
 
@@ -104,6 +146,28 @@ int main(int argc, char **argv) {
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 64, 48, 0, GL_RGBA, GL_UNSIGNED_BYTE, img);
+        /* FM573_PREVIEW_PICTURE=file.ppm (binary P6): use it as the game's
+         * picture instead of the bars (your own screenshot; never commit one). */
+        const char *pic = getenv("FM573_PREVIEW_PICTURE");
+        FILE *pf = pic && *pic ? fopen(pic, "rb") : NULL;
+        int pw = 0, ph = 0, pmax = 0;
+        if (pf && fscanf(pf, "P6 %d %d %d", &pw, &ph, &pmax) == 3 && pw > 0 && ph > 0 && pw <= 4096 && ph <= 4096 && pmax == 255) {
+            unsigned char *rgb = (unsigned char *)malloc((size_t)pw * ph * 3), *rgba = (unsigned char *)malloc((size_t)pw * ph * 4);
+            fgetc(pf);
+            if (rgb && rgba && fread(rgb, 3, (size_t)pw * ph, pf) == (size_t)pw * ph) {
+                for (int y = 0; y < ph; y++)        /* bottom row first, like the runtime's picture */
+                    for (int x = 0; x < pw; x++) {
+                        const unsigned char *in = rgb + ((size_t)(ph - 1 - y) * pw + x) * 3;
+                        unsigned char *out = rgba + ((size_t)y * pw + x) * 4;
+                        out[0] = in[0]; out[1] = in[1]; out[2] = in[2]; out[3] = 255;
+                    }
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+                glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, pw, ph, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+            }
+            free(rgb); free(rgba);
+        }
+        if (pf) fclose(pf);
     }
     int gloves = argc > 4 ? atoi(argv[4]) : 0;
 

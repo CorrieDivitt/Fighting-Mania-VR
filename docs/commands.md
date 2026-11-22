@@ -57,6 +57,9 @@ ren error.log error_old.log
 | `play_vr_test.bat` | Play test: VR with the performance monitor on; the console output goes to `repo\logs\console_last.txt` (the one before to `console_prev.txt`) and the runtime's end-of-run report is copied to `repo\logs\run_report_last.json` when the game closes |
 | `play_vr_bench.bat` | Glove benchmark: like play_vr_test.bat, but the hands cycle by themselves (every option, then none) for 6 s each and the GPU/CPU time of each goes to the play log as BENCH lines. Hold both controllers in front of you, look at the cabinet and stand still; it stops by itself after two rounds (about 90 s) and your own hand comes back |
 | `play_vr_ab.bat` | A/B test of the runtime's mirror-vsync fix: like play_vr_test.bat, but FIX (desktop mirror without vsync) and OLD (with vsync) switch every 30 s; the monitor shows AB FIX / AB OLD; play 5 minutes or more; the comparison prints at the end. In any VR run with the performance monitor on, touching its screen with a glove switches by hand |
+| `build_fm_census.bat` | One-off: builds a second copy of the game with the runtime's debug tools into `build\port_dbg` (as long as a first build), needed by play_vr_census.bat |
+| `play_vr_census.bat` | The play test plus a second window that records what the game draws (30 shots, one every 4 s, into `repo\logs\census`), for finding sprites to pop out of the screen. Coin up, autoplay on, let it play 2 minutes |
+| `play_vr_smooth.bat` | The play test with the game's textures filtered smooth (`PSX_TEXTURE_FILTER=1`) instead of sharp pixels, to compare |
 
 Pasting several command lines into Command Prompt at once runs them one after another; a line with `> file` prints nothing while it runs, so it can look as if nothing happened. The batch files avoid that.
 
@@ -118,6 +121,10 @@ VR settings (type before `play_vr.bat` in the same Command Prompt, or add to the
 | `python tools\analyse_play_log.py` | Summarise the newest play log in `logs` (or give a log's path): frame rate, late frames, CPU/GPU per hand, the benchmark, punches, hits, misses, reaction times, markers |
 | `python tools\analyse_play_log.py --compare logs\play_A.txt=fix logs\play_B.txt=old` | Put play logs side by side (the label after `=` is optional; a log with A/B switches gives a column per mode). `--skip 30` leaves out the first 30 s (default 20) |
 | `set FM573_SKIP_WARNINGS=0` | Turn off "Start skips the warning screens" (the copyright warning in the attract loop, the safety pages after Start) |
+| `set FM573_VR_SCREEN=1` / `set FM573_VR_CRT=2` / `set FM573_VR_GLOW=0` | Picture settings for one run (normally the three buttons on the far-right plate): screen 0 monitor, 1 big, 2 big and close, 3 floating (no cabinet), 4 wall (floating size), 5 projector on the back wall (no cabinet); CRT look 0 off, 1 subtle, 2 strong; screen glow 0 off, 1 soft, 2 full |
+| `set FM573_VR_POP_GOOD=1` / `set FM573_VR_POP_COMBO=0` | Pop-out for one run (normally the GOOD and COMBO buttons on the far-left POP plate): 0 off, 1 copy (on the screen and popped out), 2 move (only popped out, the default) |
+| `python tools\census_sheet.py 12` | Contact sheet of every sprite in census shot 12 (logs\census\sheet_012.png) |
+| `python tools\gpu_census.py --shots 40 --every 3` | Record what the game draws while it runs (what play_vr_census.bat starts) |
 | `set FM573_LOG=0` | No play log (default: one file per session, `repo\logs\play_YYYYMMDD_HHMMSS.txt`) |
 | `set FM573_LOG_DIR=F:\FightingMania\work\logs` | Put the play logs in another folder |
 | `set FM573_VR_PERF=1` | Show the performance monitor from the start (normally: hold B for a second to show or hide it; remembered) |
@@ -159,3 +166,7 @@ Build commands run in the MSYS2 MINGW64 shell from `/f/FightingMania/repo`.
 | Command | What it does |
 | --- | --- |
 | `mame.exe fghtmn -bios dsem2 -window -debug -debugscript F:\FightingMania\repo\mame\debugscripts\sound_fix_test2.txt` | Fighting Mania on the 700B01 BIOS (`dsem2`, the BIOS fm-runtime uses; the default `std` is 700A01) with both sound patches, for an A/B against fm-runtime. Stock MAME is silent |
+
+- `set FM573_VR_POP_DEPTH=0..4`: general depth (every layer the game draws, each a step in front of the last): 0 off, 1-4 = 20/40/60/80 mm between layers. Same as the DEPTH button on the POP plate.
+- `set FM573_VR_PAD_SEE=0..1`: pads see-through for one run (0 solid, 1 most see-through). Normally the PADS slider on the far-right plate.
+- `set FM573_VR_CABINET=0` / `=1`: cabinet off or on for one run, in any screen mode. Normally the CABINET button on the picture plate.

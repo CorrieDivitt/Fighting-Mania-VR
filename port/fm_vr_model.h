@@ -86,6 +86,7 @@
 #define SLIDER_DEPTH   0.339f   /* the plate's face */
 #define SLIDER_PLATE_W 0.120f
 #define SLIDER_X3      (SLIDER_X + SLIDER_PLATE_W)   /* the third slider (blacklight), beside the left one, x = -SLIDER_X3 */
+#define SLIDER_X4      (SLIDER_X + 3.0f * SLIDER_PLATE_W)   /* the fourth (pads see-through), the right's fourth plate, x = +SLIDER_X4 */
 /* Hand panel, beside the room light plate on the right: cycles through the
  * hand and glove options. x = HANDPANEL_X; a window for the turning model of
  * the current hand at the top, a row of dots, next (up) and previous (down)
@@ -101,6 +102,20 @@
 #define AUTOPANEL_X     (-(SLIDER_X + 2.0f * SLIDER_PLATE_W))
 #define AUTOPANEL_BTN_Y 1.060f
 #define AUTOPANEL_ICON_Y 1.230f
+/* Picture panel, a third plate on the far right, beside the hand panel:
+ * three buttons (screen place, CRT look, screen glow), each with a label
+ * above and three dots below. */
+#define PICPANEL_X      (SLIDER_X + 2.0f * SLIDER_PLATE_W)
+#define PICPANEL_ROW0_Y 1.320f
+#define PICPANEL_ROW1_Y 1.200f
+#define PICPANEL_ROW2_Y 1.080f
+#define PICPANEL_ROW3_Y 0.960f   /* CABINET */
+/* Pop-out plate, a fourth plate on the far left, beyond the autoplay
+ * plate: two buttons (GOOD, COMBO) with a label above and three dots below. */
+#define POPPANEL_X      (-(SLIDER_X + 3.0f * SLIDER_PLATE_W))
+#define POPPANEL_ROW0_Y 1.300f
+#define POPPANEL_ROW1_Y 1.150f
+#define POPPANEL_ROW2_Y 1.000f
 
 /* ------------------------------------------------------------------ mesh */
 /* Vertex: position, normal, uv, colour. */

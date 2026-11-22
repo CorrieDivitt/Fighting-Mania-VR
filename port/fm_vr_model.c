@@ -596,6 +596,33 @@ void fm_model_cabinet(fm_vbuf *b) {
         colour(b, 0.015f, 0.015f, 0.025f);   /* a dark window for the lamp */
         dbox(b, x1 + 0.014f, x0 - 0.014f, AUTOPANEL_ICON_Y - 0.060f, AUTOPANEL_ICON_Y + 0.060f, SLIDER_DEPTH - 0.0015f, SLIDER_DEPTH);
     }
+    /* The pop-out plate, far left beyond the autoplay plate: its buttons,
+     * dots and labels are drawn by fm_vr.c. */
+    {
+        const float x0 = -(HW + 3.0f * SLIDER_PLATE_W), x1 = -(HW + 4.0f * SLIDER_PLATE_W);
+        colour(b, C_DARK);
+        dbox(b, x0, x1, SLIDER_Y0 - 0.075f, SLIDER_Y1 + 0.075f, SLIDER_DEPTH, SLIDER_DEPTH + 0.020f);
+    }
+    /* The picture plate, far right: its buttons, dots and labels are drawn
+     * by fm_vr.c. */
+    {
+        const float x0 = HW + 2.0f * SLIDER_PLATE_W, x1 = HW + 3.0f * SLIDER_PLATE_W;
+        colour(b, C_DARK);
+        dbox(b, x0, x1, SLIDER_Y0 - 0.075f, SLIDER_Y1 + 0.075f, SLIDER_DEPTH, SLIDER_DEPTH + 0.020f);
+    }
+    /* A fourth plate on the right, beyond the picture plate: the pads
+     * see-through slider (track and ticks; knob and label drawn by fm_vr.c). */
+    {
+        const float x0 = HW + 3.0f * SLIDER_PLATE_W, x1 = HW + 4.0f * SLIDER_PLATE_W, tx = SLIDER_X4;
+        colour(b, C_DARK);
+        dbox(b, x0, x1, SLIDER_Y0 - 0.075f, SLIDER_Y1 + 0.075f, SLIDER_DEPTH, SLIDER_DEPTH + 0.020f);
+        colour(b, C_STEEL);
+        dbox(b, tx - 0.005f, tx + 0.005f, SLIDER_Y0 - 0.012f, SLIDER_Y1 + 0.012f, SLIDER_DEPTH - 0.002f, SLIDER_DEPTH);
+        for (int k = 0; k <= 10; k++) {
+            float y = SLIDER_Y0 + (SLIDER_Y1 - SLIDER_Y0) * (float)k / 10.0f, w = (k % 5) ? 0.012f : 0.020f;
+            dbox(b, tx + 0.030f, tx + 0.030f + w, y - 0.0015f, y + 0.0015f, SLIDER_DEPTH - 0.001f, SLIDER_DEPTH);
+        }
+    }
     /* --- Marquee face: the raised dot-matrix housing in the middle and a
      * speaker panel each side. */
     fm_model_marquee_frame(b->m);

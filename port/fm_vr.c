@@ -202,6 +202,11 @@ GLF(PFNGLBEGINQUERYPROC, glBeginQuery)
 GLF(PFNGLENDQUERYPROC, glEndQuery)
 GLF(PFNGLGETQUERYOBJECTIVPROC, glGetQueryObjectiv)
 GLF(PFNGLGETQUERYOBJECTUI64VPROC, glGetQueryObjectui64v)
+GLF(PFNGLGENFRAMEBUFFERSPROC, glGenFramebuffers)          /* optional: the screen's light (reads the picture's colours) */
+GLF(PFNGLFRAMEBUFFERTEXTURE2DPROC, glFramebufferTexture2D)
+GLF(PFNGLMAPBUFFERRANGEPROC, glMapBufferRange)
+GLF(PFNGLUNMAPBUFFERPROC, glUnmapBuffer)
+GLF(PFNGLBLENDEQUATIONPROC, glBlendEquation)    /* optional: the game's subtractive sprites */
 
 static int gl_load(void) {
 #define L(name) if (!(p_##name = (void *)SDL_GL_GetProcAddress(#name))) return 0;
@@ -215,6 +220,11 @@ static int gl_load(void) {
     L(glBindFramebuffer)
 #undef L
     p_glGenerateMipmap = (PFNGLGENERATEMIPMAPPROC)SDL_GL_GetProcAddress("glGenerateMipmap");
+    p_glGenFramebuffers = (PFNGLGENFRAMEBUFFERSPROC)SDL_GL_GetProcAddress("glGenFramebuffers");
+    p_glFramebufferTexture2D = (PFNGLFRAMEBUFFERTEXTURE2DPROC)SDL_GL_GetProcAddress("glFramebufferTexture2D");
+    p_glMapBufferRange = (PFNGLMAPBUFFERRANGEPROC)SDL_GL_GetProcAddress("glMapBufferRange");
+    p_glUnmapBuffer = (PFNGLUNMAPBUFFERPROC)SDL_GL_GetProcAddress("glUnmapBuffer");
+    p_glBlendEquation = (PFNGLBLENDEQUATIONPROC)SDL_GL_GetProcAddress("glBlendEquation");
     p_glGenQueries = (PFNGLGENQUERIESPROC)SDL_GL_GetProcAddress("glGenQueries");
     p_glBeginQuery = (PFNGLBEGINQUERYPROC)SDL_GL_GetProcAddress("glBeginQuery");
     p_glEndQuery = (PFNGLENDQUERYPROC)SDL_GL_GetProcAddress("glEndQuery");
@@ -254,7 +264,7 @@ static int gl_load(void) {
  * metres, lit by the lamps, highlights scaled by u_spec. 10: the den's
  * posters, lit like mode 0 and glowing under the blacklight (u_glow) in
  * their own colours, the brighter inks the most. */
-#define MAX_LIGHTS 32
+#define MAX_LIGHTS 40
 static const char *k_vs =
     "#version 330 core\n"
     "in vec3 a_pos; in vec3 a_nrm; in vec2 a_uv; in vec3 a_col;\n"
@@ -267,8 +277,9 @@ static const char *k_fs =
     "#version 330 core\n"
     "in vec3 v_nrm; in vec2 v_uv; in vec3 v_col; in vec3 v_wpos; out vec4 o;\n"
     "uniform vec4 u_color; uniform int u_mode; uniform int u_linear; uniform sampler2D u_tex;\n"
-    "uniform int u_nl; uniform vec4 u_lpos[32]; uniform vec3 u_lcol[32]; uniform vec4 u_ldir[32];\n"
+    "uniform int u_nl; uniform vec4 u_lpos[40]; uniform vec3 u_lcol[40]; uniform vec4 u_ldir[40];\n"
     "uniform vec2 u_dots; uniform vec3 u_eye; uniform vec4 u_front; uniform float u_glow; uniform vec2 u_spec; uniform float u_time;\n"
+    "uniform vec4 u_crt;\n"   /* the game picture as a CRT: strength 0..2, scanlines, phosphor triads across, curvature */
     /* Room patterns (modes 4, 5): neon shapes scattered one per cell of a
      * grid, each cell's shape, colour, size, place and turn from a hash of
      * the cell; nearby cells are looked at too so shapes cross cell edges.
@@ -304,6 +315,39 @@ static const char *k_fs =
     "                                            : (on.g > 0.5 ? vec3(0.15, 1.0, 0.20) : vec3(0.0)); }\n"
     "void main(){ vec3 c; vec3 base = u_color.rgb * v_col;\n"
     "  if (u_mode == 1) c = texture(u_tex, v_uv).rgb * u_color.rgb;\n"
+    /* Mode 11, the game picture on a CRT tube: the glass bulges a little
+     * (the picture bows, the corners are round and darker), bright parts
+     * bleed into their surroundings, each scanline is a bright band with a
+     * dark gap, and the phosphor stripes show from close up. Scanlines and
+     * stripes fade out by themselves when they get too fine for the
+     * headset's pixels (fwidth), so they never shimmer from a distance. */
+    "  else if (u_mode == 13) { vec4 t = texture(u_tex, v_uv); if (t.a < 0.5) discard;\n"   /* a popped-out game sprite */
+    "    c = t.rgb * u_color.rgb; }\n"
+    "  else if (u_mode == 14) { vec4 t = v_uv.x < -0.5 ? vec4(1.0) : texture(u_tex, v_uv); if (t.a < 0.5) discard;\n"   /* the general layers: atlas texels (or none) x the game's colours */
+    "    c = min(t.rgb * v_col, vec3(1.0)); }\n"
+    "  else if (u_mode == 11) { float k = u_crt.x; vec2 cc = v_uv - 0.5; float r2 = dot(cc, cc);\n"
+    "    vec2 uv = 0.5 + cc * (1.0 + u_crt.w * (r2 - 0.25));\n"
+    "    vec2 ed = abs(uv - 0.5) * 2.0; float rc = 0.07;\n"
+    "    float inside = (1.0 - smoothstep(0.80, 1.0, length(max(ed - (1.0 - rc), 0.0)) / rc)) * step(ed.x, 1.0) * step(ed.y, 1.0);\n"
+    "    vec3 t = texture(u_tex, clamp(uv, 0.0, 1.0)).rgb; vec3 hl = vec3(0.0);\n"
+    "    for (int i = 0; i < 8; i++) { float a = float(i) * 0.7854 + 0.39;\n"
+    "      hl += texture(u_tex, clamp(uv + vec2(cos(a) * 0.012, sin(a) * 0.016) * (1.0 + 0.5 * float(i & 1)), 0.003, 0.997)).rgb; }\n"
+    "    t += max(hl * 0.125 - 0.30, 0.0) * 0.45 * k;\n"
+    "    vec3 lin = t * t; float lum = dot(lin, vec3(0.3, 0.6, 0.1));\n"
+    "    float ly = uv.y * u_crt.y, vis = clamp(1.0 - fwidth(ly) * 1.7, 0.0, 1.0);\n"
+    "    float gap = min(0.80 * k, 0.95) * (1.0 - 0.55 * lum) * vis;\n"
+    "    lin *= (1.0 - gap * (0.5 - 0.5 * cos(6.2832 * ly))) * (1.0 + 0.60 * gap);\n"
+    "    float mx = uv.x * u_crt.z, visx = clamp(1.0 - fwidth(mx) * 2.2, 0.0, 1.0) * 0.22 * k;\n"
+    "    lin *= 1.0 + visx * cos(6.2832 * (mx - vec3(0.0, 0.3333, 0.6667)));\n"
+    "    lin *= 1.0 - 0.42 * k * r2;\n"
+    "    c = sqrt(max(lin, vec3(0.0))) * inside * u_color.rgb; }\n"
+    /* Mode 12, not drawn in the world: the picture's average colour per
+     * zone, into a tiny target (u_dots = its size) that is read back for
+     * the screen's light. */
+    "  else if (u_mode == 12) { vec3 a = vec3(0.0); vec2 f = floor(gl_FragCoord.xy);\n"
+    "    for (int j = 0; j < 8; j++) for (int i = 0; i < 8; i++)\n"
+    "      a += texture(u_tex, (f + (vec2(float(i), float(j)) + 0.5) / 8.0) / u_dots).rgb;\n"
+    "    c = a / 64.0; }\n"
     "  else if (u_mode == 2) { c = base;\n"
     "    if (u_front.w > 0.5 && dot(u_eye - v_wpos, u_front.xyz) < 0.0) c = vec3(0.01); }\n"
     "  else if (u_mode == 7) {\n"                                                                   /* the den's CRT */
@@ -435,7 +479,7 @@ static const float k_cube[] = {
 
 static int s_ready = -1;            /* -1 not tried, 0 failed, 1 ready */
 static GLuint s_prog;
-static GLint u_mvp, u_model, u_color, u_mode, u_linear, u_tex, u_nl, u_lpos, u_lcol, u_ldir, u_dots, u_eye, u_front, u_glow, u_spec, u_time;
+static GLint u_mvp, u_model, u_color, u_mode, u_linear, u_tex, u_nl, u_lpos, u_lcol, u_ldir, u_dots, u_eye, u_front, u_glow, u_spec, u_time, u_crt;
 static sys573 *s_board;
 static volatile uint32_t s_vr_pads;     /* pads a fist is on, bit = pad */
 static volatile uint32_t s_vr_touch;    /* cabinet buttons a glove is on (SYS573_BTN_*) */
@@ -448,6 +492,58 @@ static volatile uint32_t s_vr_touch;    /* cabinet buttons a glove is on (SYS573
 static volatile int s_autoplay;
 static volatile uint32_t s_auto_pads, s_auto_buttons;   /* held by the autoplayer now */
 static volatile uint32_t s_auto_thud;                   /* pads hit since the XR thread last looked */
+/* The picture (the three buttons on the far-right plate; saved in
+ * vr_settings.txt as screen / crt / glow; FM573_VR_SCREEN, FM573_VR_CRT,
+ * FM573_VR_GLOW set them for one run):
+ *   screen  0 the cabinet's 20-inch monitor, 1 a big tube filling the recess
+ *           at the glass, 2 big and close: just behind the pads,
+ *           3 floating: the cabinet is gone (the pads, the buttons and the
+ *           side plates stay) and a 1.6 m tube hangs in the air behind the pads,
+ *           4 wall: the cabinet is gone and the picture is projected on the
+ *           wall behind where it stood at the floating size (1.6 m),
+ *           5 projector: the same, 3 m wide (both flat pictures: no CRT look)
+ *   crt     the CRT look: 0 off (the plain picture), 1 subtle, 2 strong
+ *   glow    the picture's own colours lighting the cabinet, the gloves and
+ *           the floor in front: 0 off (a constant soft glow), 1 soft, 2 full */
+#define SCREEN_MODES 6
+#define SCREEN_BARE 3    /* from this mode on the cabinet is not drawn */
+#define SCREEN_WALL 4    /* from this mode on the picture is projected on the back wall */
+static int s_screen_mode, s_crt = 1, s_glow = 1;
+static int s_cab_on = 1;            /* the cabinet drawn (CABINET button; follows the screen mode until pressed) */
+static int s_cab_saved;             /* vr_settings.txt had a cabinet line */
+static float s_pad_see;             /* pads see-through 0 solid .. 1 most see-through (right slider plate) */
+#define PAD_SEE_MIN_ALPHA 0.15f      /* the pads at the top of the slider */
+static const struct { float w, h, y, depth; } k_screen[SCREEN_MODES] = {   /* depth: behind the pad plane */
+    { MONITOR_W, MONITOR_H, MONITOR_Y, MONITOR_BACK },
+    { 0.640f, 0.480f, 1.300f, GLASS_BACK - 0.004f },
+    { 0.640f, 0.480f, 1.265f, 0.045f },       /* right behind the pads, level with their middle row */
+    { 1.600f, 1.200f, 1.400f, 0.750f },       /* floating: about 1.5 m from the player's eyes */
+    { 1.600f, 1.200f, 1.400f, ROOM_BACK - 0.030f - PAD_PLANE_DEPTH },   /* on the wall, the floating size */
+    { 3.000f, 2.250f, 1.300f, ROOM_BACK - 0.030f - PAD_PLANE_DEPTH },   /* on the wall behind the cabinet, 3 m */
+};
+static volatile uint32_t s_disp_lines;        /* the game's picture height in lines (emulation thread) */
+#define SCR_ZX 2
+#define SCR_ZY 2
+static float s_scr_light[SCR_ZX * SCR_ZY][3]; /* the picture's light per zone (bottom row first), eased */
+static int s_scr_have;                        /* zone colours have been read at least once */
+/* Pop-out (t901): game sprites taken off the picture and drawn in the room,
+ * through the runtime's sprite layers (psx_mod_sprite_rules). Each has three
+ * settings (the buttons on the far-left POP plate; saved as pop_good and
+ * pop_combo; FM573_VR_POP_GOOD / FM573_VR_POP_COMBO for one run):
+ * 0 off (as the game draws it), 1 copy (on the picture AND popped out),
+ * 2 move (only popped out).
+ *   GOOD   GOOD! and BAD! appear on the face of the pad that was hit, where
+ *          it stood while lit (the game's place for them tells the pad).
+ *   COMBO  the combo number and its COMBO label come forward to the depth of
+ *          the pads' back faces, keeping their layout from the picture. */
+static int s_pop_good = 2, s_pop_combo = 2;
+static int s_pop_depth = 2;   /* general depth: 0 off, 1..POP_DEPTH_LEVELS-1 the spacing (k_pop_step) */
+#define POP_DEPTH_LEVELS 5
+static float s_pad_lit_out[SYS573_PAD_COUNT] = { 0.85f, 0.85f, 0.85f, 0.85f, 0.85f, 0.85f };   /* pad's opening while lit */
+enum { POP_LAYER_JUDGE = 1, POP_LAYER_COMBO = 2, POP_LAYER_GENERAL = 3, POP_LAYER_KEEP = 4 };   /* KEEP: matched only to stay in the picture */
+static void pop_rules_apply(void);
+enum { LABEL_SCREEN, LABEL_CRT, LABEL_GLOW, LABEL_AUTO, LABEL_GOOD, LABEL_COMBO, LABEL_DEPTH, LABEL_CAB, LABEL_PADS, LABEL_N };   /* lit labels on the plates */
+static void label_draw(int which, float x, float y);
 static volatile uint32_t s_vr_buttons;  /* cabinet buttons held on the Touch controllers */
 /* Gloves against pads, for the emulation thread (fm_vr_pad_pushes): the
  * furthest in each pad has been held since the last time it was taken. */
@@ -458,7 +554,7 @@ static volatile uint32_t s_recentre_request;
 /* A drawable: its own VAO/VBO, FM_VTX floats per vertex (pos, normal, uv,
  * colour). */
 typedef struct { GLuint vao, vbo; GLsizei count; } fm_mesh;
-static fm_mesh s_cube, s_cyl, s_prism, s_pad_shell, s_pad_led, s_cabinet, s_room, s_room_floor, s_room_walls, s_glove[2];
+static fm_mesh s_card, s_cube, s_cyl, s_prism, s_pad_shell, s_pad_led, s_cabinet, s_room, s_room_floor, s_room_walls, s_glove[2];
 static int s_glove_plain;   /* 1: the stand-in glove (it carries its own colours) */
 /* Hand options, cycled with the hand panel on the cabinet's right side.
  * 0 and 1 are the boxing gloves of vr_glove.fmm in black and red; the rest
@@ -799,6 +895,14 @@ static void settings_load(void) {
         if (!strcmp(key, "blacklight") && v >= 0.0f) s_blacklight = v > BLACKLIGHT_MAX ? BLACKLIGHT_MAX : v;
         if (!strcmp(key, "hand") && v >= 0.0f && v < (float)HAND_MAX) s_hand = (int)v;
         if (!strcmp(key, "perf")) s_perf_on = v > 0.5f;
+        if (!strcmp(key, "screen") && v >= 0.0f && v < (float)SCREEN_MODES) s_screen_mode = (int)v;
+        if (!strcmp(key, "cabinet")) { s_cab_on = v > 0.5f; s_cab_saved = 1; }
+        if (!strcmp(key, "pad_see") && v >= 0.0f && v <= 1.0f) s_pad_see = v;
+        if (!strcmp(key, "crt") && v >= 0.0f && v <= 2.0f) s_crt = (int)v;
+        if (!strcmp(key, "glow") && v >= 0.0f && v <= 2.0f) s_glow = (int)v;
+        if (!strcmp(key, "pop_good") && v >= 0.0f && v <= 2.0f) s_pop_good = (int)v;
+        if (!strcmp(key, "pop_combo") && v >= 0.0f && v <= 2.0f) s_pop_combo = (int)v;
+        if (!strcmp(key, "pop_depth") && v >= 0.0f && v < (float)POP_DEPTH_LEVELS) s_pop_depth = (int)v;
         if (!strcmp(key, "glove_pitch") && fabsf(v) <= FIT_PITCH_MAX) s_glove_pitch = v * 0.0174533f;
         if (!strcmp(key, "glove_fwd") && fabsf(v) <= FIT_MOVE_MAX) s_glove_fwd = v;
         if (!strcmp(key, "glove_up") && fabsf(v) <= FIT_MOVE_MAX) s_glove_up = v;
@@ -807,16 +911,16 @@ static void settings_load(void) {
 }
 
 static void settings_save(void) {
-    log_line("SETTINGS floor %+.3f m, room light %.2f, pad lamps %.2f, blacklight %.2f, hand %d, perf monitor %s, glove fit %.1f deg %.3f m %.3f m",
+    log_line("SETTINGS floor %+.3f m, room light %.2f, pad lamps %.2f, blacklight %.2f, hand %d, perf monitor %s, glove fit %.1f deg %.3f m %.3f m, screen %d, crt %d, glow %d, pop good %d combo %d depth %d, cabinet %s, pads see-through %.2f",
              (double)s_floor_adjust, (double)s_light, (double)s_lamp, (double)s_blacklight, s_hand, s_perf_on ? "on" : "off",
-             (double)(s_glove_pitch / 0.0174533f), (double)s_glove_fwd, (double)s_glove_up);
+             (double)(s_glove_pitch / 0.0174533f), (double)s_glove_fwd, (double)s_glove_up, s_screen_mode, s_crt, s_glow, s_pop_good, s_pop_combo, s_pop_depth, s_cab_on ? "on" : "off", (double)s_pad_see);
     char path[1024];
     settings_path(path, sizeof path);
     FILE *f = fopen(path, "w");
     if (!f) return;
-    fprintf(f, "floor %.4f\nlight %.4f\nlamp %.4f\nblacklight %.4f\nhand %d\nperf %d\nglove_pitch %.2f\nglove_fwd %.4f\nglove_up %.4f\n",
+    fprintf(f, "floor %.4f\nlight %.4f\nlamp %.4f\nblacklight %.4f\nhand %d\nperf %d\nglove_pitch %.2f\nglove_fwd %.4f\nglove_up %.4f\nscreen %d\ncrt %d\nglow %d\npop_good %d\npop_combo %d\npop_depth %d\ncabinet %d\npad_see %.3f\n",
             (double)s_floor_adjust, (double)s_light, (double)s_lamp, (double)s_blacklight, s_hand, s_perf_on,
-            (double)(s_glove_pitch / 0.0174533f), (double)s_glove_fwd, (double)s_glove_up);
+            (double)(s_glove_pitch / 0.0174533f), (double)s_glove_fwd, (double)s_glove_up, s_screen_mode, s_crt, s_glow, s_pop_good, s_pop_combo, s_pop_depth, s_cab_on, (double)s_pad_see);
     fclose(f);
 }
 
@@ -844,6 +948,7 @@ static void log_open(void) {
             s_art_topper ? "on" : "off", s_art_card ? "on" : "off", s_success_sound ? "on" : "off", (double)s_haptic_gain);
     if (s_ab_period > 0.0f)
         fprintf(s_log, "A/B test: desktop mirror vsync fix and old behaviour alternate every %.0f s (FM573_VR_AB)\n", (double)s_ab_period);
+    fprintf(s_log, "Picture: screen %d (0 monitor, 1 big, 2 close, 3 floating, 4 wall, 5 projector), CRT look %d, screen glow %d; pop-out GOOD %d COMBO %d (0 off, 1 copy, 2 move), depth layers %d (0 off); cabinet %s, pads see-through %.2f\n", s_screen_mode, s_crt, s_glow, s_pop_good, s_pop_combo, s_pop_depth, s_cab_on ? "on" : "off", (double)s_pad_see);
     fprintf(s_log, "Clock: SDL_GetTicks %u ms at 0.000 (to line up with the console's hitch lines)\n", (unsigned)SDL_GetTicks());
     fprintf(s_log, "Hands available:");
     for (int i = 0; i < s_hand_n; i++) fprintf(s_log, " %d=%s;", i, s_hand_title[i]);
@@ -883,8 +988,10 @@ static int gl_setup(void) {
     u_glow = p_glGetUniformLocation(s_prog, "u_glow");
     u_spec = p_glGetUniformLocation(s_prog, "u_spec");
     u_time = p_glGetUniformLocation(s_prog, "u_time");
+    u_crt = p_glGetUniformLocation(s_prog, "u_crt");
     u_dots = p_glGetUniformLocation(s_prog, "u_dots");
     mesh_upload_from(&s_cube, k_cube, sizeof k_cube / (8 * sizeof(float)), 8, 0);
+    mesh_upload_from(&s_card, k_cube, 6, 8, 0);   /* the cube's front face alone: a flat card */
     mesh_prism(&s_cyl, 24);
     mesh_prism(&s_prism, 3);
     mesh_load(&s_pad_shell, NULL, "vr_pad_shell.fmm");
@@ -970,6 +1077,16 @@ static int gl_setup(void) {
     s_hand = (int)env_float("FM573_VR_HAND", (float)s_hand, 0.0f, (float)(s_hand_n - 1));
     { const char *h = getenv("FM573_VR_PERF"); if (h && *h) s_perf_on = *h != '0'; }
     { const char *h = getenv("FM573_VR_BENCH"); s_bench_on = h && *h && *h != '0'; }
+    s_screen_mode = (int)env_float("FM573_VR_SCREEN", (float)s_screen_mode, 0.0f, (float)(SCREEN_MODES - 1));
+    if (!s_cab_saved) s_cab_on = s_screen_mode < SCREEN_BARE;   /* settings from before the CABINET button */
+    { const char *ev = getenv("FM573_VR_SCREEN"); if (ev && *ev && !getenv("FM573_VR_CABINET")) s_cab_on = s_screen_mode < SCREEN_BARE; }
+    s_cab_on = env_float("FM573_VR_CABINET", (float)s_cab_on, 0.0f, 1.0f) > 0.5f;
+    s_pad_see = env_float("FM573_VR_PAD_SEE", s_pad_see, 0.0f, 1.0f);
+    s_crt = (int)env_float("FM573_VR_CRT", (float)s_crt, 0.0f, 2.0f);
+    s_glow = (int)env_float("FM573_VR_GLOW", (float)s_glow, 0.0f, 2.0f);
+    s_pop_good = (int)env_float("FM573_VR_POP_GOOD", (float)s_pop_good, 0.0f, 2.0f);
+    s_pop_combo = (int)env_float("FM573_VR_POP_COMBO", (float)s_pop_combo, 0.0f, 2.0f);
+    s_pop_depth = (int)env_float("FM573_VR_POP_DEPTH", (float)s_pop_depth, 0.0f, (float)(POP_DEPTH_LEVELS - 1));
     s_ab_period = env_float("FM573_VR_AB", 0.0f, 0.0f, 3600.0f);
     if (s_ab_period > 0.0f && s_ab_period < 5.0f) s_ab_period = 5.0f;
     log_open();
@@ -1328,8 +1445,26 @@ static void lights_update(uint8_t lamps) {
         float *d = &s_ldir[(s_nlights - 1) * 4];
         d[0] = -s_cab.m[0]; d[1] = -s_cab.m[1]; d[2] = -s_cab.m[2]; d[3] = 0.06f;   /* the cabinet frame's -x */
     }
-    /* The monitor's glow on the recess, the pads and the control panel. */
-    light_add(&s_deck, 0, MONITOR_Y, -GLASS_BACK + 0.10f, 0.30f, 0.42f, 0.48f, 0.60f);
+    /* The picture's light on the recess, the pads, the control panel and
+     * the gloves: one lamp per zone of the picture in that zone's colour,
+     * shining out of the screen only. With the glow off (or before the first
+     * colours are read) a constant soft glow, as before. */
+    if (s_glow > 0 && s_scr_have) {
+        const float w = k_screen[s_screen_mode].w, h = k_screen[s_screen_mode].h;
+        /* A bigger picture throws its light further. */
+        const float size = w / 0.64f < 1.0f ? 1.0f : w / 0.64f > 3.0f ? 3.0f : w / 0.64f;
+        const float reach = (s_glow > 1 ? 0.55f : 0.45f) * powf(size, 0.9f);
+        for (int zy = 0; zy < SCR_ZY; zy++)
+            for (int zx = 0; zx < SCR_ZX; zx++) {
+                const float *c = s_scr_light[zy * SCR_ZX + zx];
+                if (c[0] + c[1] + c[2] < 0.004f) continue;
+                light_add(&s_deck, w * (((float)zx + 0.5f) / SCR_ZX - 0.5f), k_screen[s_screen_mode].y + h * (((float)zy + 0.5f) / SCR_ZY - 0.5f),
+                          -k_screen[s_screen_mode].depth + 0.03f, reach, c[0], c[1], c[2]);
+                light_one_sided(&s_deck, 0.05f);
+            }
+    } else {
+        light_add(&s_deck, 0, MONITOR_Y, -GLASS_BACK + 0.10f, 0.30f, 0.42f, 0.48f, 0.60f);
+    }
     /* A lit pad: its lamp is down in the pocket on the pad's hinge side, so
      * the light stays on the pocket's walls and does not wash over the face. */
     for (int pad = 0; pad < SYS573_PAD_COUNT; pad++)
@@ -1346,11 +1481,11 @@ static void lights_update(uint8_t lamps) {
                 light_one_sided(&f, 0.006f);
             }
         }
-    marquee_lights();
+    if (s_cab_on) marquee_lights();
     /* The lit POP topper: two soft lamps in front of its face in the colours
      * of the art's left and right halves, shining toward the player (the
      * ceiling, the marquee's top, gloves raised high). */
-    if (s_art_topper)
+    if (s_art_topper && s_cab_on)
         for (int i = 0; i < 2; i++) {
             float k = 0.22f * s_topper_gain;
             light_add(&s_cab, i ? 0.22f : -0.22f, TOPPER_ART_Y, -(TOPPER_ART_DEPTH - 0.07f), 0.35f,
@@ -1589,21 +1724,24 @@ static void pads_touch_update(const mat4 glove[2], const int glove_ok[2], float 
  * the square of the knob's travel, so the low end is fine-grained; the lamp
  * brightness goes straight with it. Once per frame (eye 0), after the cabinet
  * frame is built. */
-static int s_slider_hand[3] = { -1, -1, -1 };   /* the hand on each knob, or -1: room light, pad lamps, blacklight */
-static float s_slider_tick[3];
+#define SLIDERS 4
+static int s_slider_hand[SLIDERS] = { -1, -1, -1, -1 };   /* the hand on each knob, or -1: room light, pad lamps, blacklight, pads see-through */
+static float s_slider_tick[SLIDERS];
 
 static float slider_pos(int i) {            /* 0 bottom .. 1 top */
-    return i == 0 ? sqrtf(s_light / LIGHT_MAX) : i == 1 ? s_lamp / LAMP_MAX : sqrtf(s_blacklight / BLACKLIGHT_MAX);
+    return i == 0 ? sqrtf(s_light / LIGHT_MAX) : i == 1 ? s_lamp / LAMP_MAX : i == 2 ? sqrtf(s_blacklight / BLACKLIGHT_MAX) : s_pad_see;
 }
-static float slider_x(int i) { return i == 0 ? SLIDER_X : i == 1 ? -SLIDER_X : -SLIDER_X3; }
+static float slider_x(int i) { return i == 0 ? SLIDER_X : i == 1 ? -SLIDER_X : i == 2 ? -SLIDER_X3 : SLIDER_X4; }
 
 static void sliders_update(const mat4 glove[2], const int glove_ok[2]) {
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < SLIDERS; i++) {
         float x = slider_x(i);
         float knob_y = SLIDER_Y0 + (SLIDER_Y1 - SLIDER_Y0) * slider_pos(i);
         for (int hnd = 0; hnd < 2; hnd++) {
             if (s_slider_hand[i] >= 0 && s_slider_hand[i] != hnd) continue;
-            if (s_slider_hand[i] < 0 && (s_slider_hand[(i + 1) % 3] == hnd || s_slider_hand[(i + 2) % 3] == hnd)) continue;   /* busy with another knob */
+            int busy = 0;
+            for (int o = 0; o < SLIDERS; o++) if (o != i && s_slider_hand[o] == hnd) busy = 1;
+            if (s_slider_hand[i] < 0 && busy) continue;   /* busy with another knob */
             float ball[3], c[3] = { 0, 0, 0 };
             int near_plate = 0;
             if (glove_ok[hnd]) {
@@ -1629,11 +1767,12 @@ static void sliders_update(const mat4 glove[2], const int glove_ok[2]) {
                 t = t < 0 ? 0.0f : t > 1 ? 1.0f : t;
                 if (i == 0) s_light = LIGHT_MAX * t * t;
                 else if (i == 1) s_lamp = LAMP_MAX * t;
-                else s_blacklight = BLACKLIGHT_MAX * t * t;
+                else if (i == 2) s_blacklight = BLACKLIGHT_MAX * t * t;
+                else s_pad_see = t;
                 if (fabsf(t - s_slider_tick[i]) >= 0.05f) {    /* a light tick every twentieth of the travel */
                     s_slider_tick[i] = t;
                     buzz((uint32_t)hnd, 0.25f, 15u);
-                    fm_sfx_play(FM_SFX_TICK, 0.35f, i == 0 ? 0.7f : -0.7f);
+                    fm_sfx_play(FM_SFX_TICK, 0.35f, (i == 0 || i == 3) ? 0.7f : -0.7f);
                 }
             }
         }
@@ -1865,6 +2004,7 @@ static void autoplay_panel_draw(void) {
     float k = on ? 1.0f : 0.10f;
     draw_mesh(&s_prism, m_mul(s_cab, m_mul(m_translate(x, AUTOPANEL_ICON_Y, zf + 0.001f), m_scale(0.040f, 0.040f, 0.004f))),
               0.15f * k, 0.95f * k, 0.30f * k, 2);
+    label_draw(LABEL_AUTO, x, AUTOPANEL_ICON_Y + 0.085f);
 }
 
 /* ----------------------------------------------------- performance monitor */
@@ -1940,6 +2080,10 @@ static const struct { char c; uint8_t rows[7]; } k_font[] = {
     { 'Z', { 0x1F, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1F } },
 };
 
+/* Where perf_text and perf_rect draw: the monitor's image, or a label's. */
+static uint8_t *s_txt_px = s_perf_px;
+static int s_txt_w = PERF_W, s_txt_h = PERF_H;
+
 static void perf_text(int x, int y, const char *t, int scale, uint8_t r, uint8_t g, uint8_t b) {
     for (; *t; t++, x += 6 * scale) {
         char ch = (char)(*t >= 'a' && *t <= 'z' ? *t - 32 : *t);
@@ -1953,8 +2097,8 @@ static void perf_text(int x, int y, const char *t, int scale, uint8_t r, uint8_t
                     for (int sy = 0; sy < scale; sy++)
                         for (int sx = 0; sx < scale; sx++) {
                             int px = x + rx * scale + sx, py = y + ry * scale + sy;
-                            if (px < 0 || py < 0 || px >= PERF_W || py >= PERF_H) continue;
-                            uint8_t *o = &s_perf_px[((PERF_H - 1 - py) * PERF_W + px) * 4];
+                            if (px < 0 || py < 0 || px >= s_txt_w || py >= s_txt_h) continue;
+                            uint8_t *o = &s_txt_px[((s_txt_h - 1 - py) * s_txt_w + px) * 4];
                             o[0] = r; o[1] = g; o[2] = b; o[3] = 255;
                         }
     }
@@ -1963,8 +2107,8 @@ static void perf_text(int x, int y, const char *t, int scale, uint8_t r, uint8_t
 static void perf_rect(int x0, int y0, int x1, int y1, uint8_t r, uint8_t g, uint8_t b) {
     for (int y = y0; y < y1; y++)
         for (int x = x0; x < x1; x++) {
-            if (x < 0 || y < 0 || x >= PERF_W || y >= PERF_H) continue;
-            uint8_t *o = &s_perf_px[((PERF_H - 1 - y) * PERF_W + x) * 4];
+            if (x < 0 || y < 0 || x >= s_txt_w || y >= s_txt_h) continue;
+            uint8_t *o = &s_txt_px[((s_txt_h - 1 - y) * s_txt_w + x) * 4];
             o[0] = r; o[1] = g; o[2] = b; o[3] = 255;
         }
 }
@@ -2122,6 +2266,630 @@ static void perf_frame(double interval_ms) {
     s_game_frames_seen = gf;
     s_perf_win_ms = s_perf_cpu_ms = s_perf_gpu_ms = s_perf_worst = 0.0;
     s_perf_win_frames = s_perf_late = s_perf_gpu_frames = 0;
+}
+
+/* ------------------------------------------------------------ plate labels */
+/* Small lit labels on the plates, drawn once with the monitor's font. */
+#define LABEL_W 80
+#define LABEL_H 16
+static GLuint s_label_tex[LABEL_N];
+
+static void labels_make(void) {
+    static const char *const text[LABEL_N] = { "SCREEN", "CRT", "GLOW", "AUTO", "GOOD", "COMBO", "DEPTH", "CABINET", "PADS" };
+    static uint8_t px[LABEL_W * LABEL_H * 4];
+    for (int i = 0; i < LABEL_N; i++) {
+        memset(px, 0, sizeof px);
+        s_txt_px = px; s_txt_w = LABEL_W; s_txt_h = LABEL_H;
+        perf_rect(0, 0, LABEL_W, LABEL_H, 10, 10, 14);
+        perf_text((LABEL_W - (int)strlen(text[i]) * 12 + 2) / 2, 1, text[i], 2, 235, 235, 220);
+        s_txt_px = s_perf_px; s_txt_w = PERF_W; s_txt_h = PERF_H;
+        glGenTextures(1, &s_label_tex[i]);
+        glBindTexture(GL_TEXTURE_2D, s_label_tex[i]);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, 0x812F);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, 0x812F);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, LABEL_W, LABEL_H, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
+    }
+}
+
+static void label_draw(int which, float x, float y) {
+    if (!s_label_tex[0]) labels_make();
+    p_glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, s_label_tex[which]);
+    draw_box_in(s_cab, x, y, -(SLIDER_DEPTH - 0.0015f), 0.095f, 0.019f, 0.001f, 0.8f, 0.8f, 0.8f, 1);
+}
+
+/* ----------------------------------------------------------- picture panel */
+/* The far-right plate: three buttons, each stepping one setting of the
+ * picture through its three values (dots under the button show which):
+ * SCREEN (monitor / big / close / floating / projector: five dots), CRT (off
+ * / subtle / strong), GLOW (off / soft / full). Saved. */
+static int s_pp_held[2] = { -1, -1 };   /* per glove: the button it holds down */
+#define PP_BUTTONS 4
+static const float k_pp_y[PP_BUTTONS] = { PICPANEL_ROW0_Y, PICPANEL_ROW1_Y, PICPANEL_ROW2_Y, PICPANEL_ROW3_Y };
+
+static void picture_panel_update(const mat4 glove[2], const int glove_ok[2]) {
+    const float bz = -(SLIDER_DEPTH - 0.012f);
+    for (int hnd = 0; hnd < 2; hnd++) {
+        if (!glove_ok[hnd] || s_fit) { s_pp_held[hnd] = -1; continue; }
+        float ball[3], c[3], d[PP_BUTTONS];
+        m_point(&glove[hnd], 0, 0, GLOVE_BALL_Z, ball);
+        m_point_into(&s_cab, ball, c);
+        int k = 0;
+        for (int i = 0; i < PP_BUTTONS; i++) {
+            float dx = c[0] - PICPANEL_X, dy = c[1] - k_pp_y[i], dz = c[2] - bz;
+            d[i] = sqrtf(dx * dx + dy * dy + dz * dz);
+            if (d[i] < d[k]) k = i;
+        }
+        if (s_pp_held[hnd] >= 0) {
+            if (d[s_pp_held[hnd]] > GLOVE_BALL_R + 0.035f) s_pp_held[hnd] = -1;   /* let go: lift clear */
+            continue;
+        }
+        if (d[k] < GLOVE_BALL_R + 0.008f && s_pp_held[1 - hnd] != k) {
+            static const char *const what[PP_BUTTONS] = { "SCREEN", "CRT", "GLOW", "CABINET" };
+            int *v = k == 0 ? &s_screen_mode : k == 1 ? &s_crt : k == 2 ? &s_glow : &s_cab_on;
+            s_pp_held[hnd] = k;
+            *v = (*v + 1) % (k == 0 ? SCREEN_MODES : k == 3 ? 2 : 3);
+            if (k == 0) s_cab_on = s_screen_mode < SCREEN_BARE;   /* a new screen place brings its usual cabinet; CABINET overrides */
+            log_line("PICTURE %s %d", what[k], *v);
+            printf("[fm_vr] picture: %s %d\n", what[k], *v);
+            buzz((uint32_t)hnd, 0.8f, 45u);
+            fm_sfx_play(FM_SFX_CLICK, 0.8f, 0.8f);
+            settings_save();
+        }
+    }
+}
+
+static void picture_panel_draw(void) {
+    const float x = PICPANEL_X, zf = -SLIDER_DEPTH;
+    static const float col[PP_BUTTONS][3] = { { 0.25f, 0.65f, 1.00f }, { 0.35f, 0.95f, 0.45f }, { 1.00f, 0.70f, 0.20f }, { 0.85f, 0.85f, 0.90f } };
+    for (int i = 0; i < PP_BUTTONS; i++) {
+        int v = i == 0 ? s_screen_mode : i == 1 ? s_crt : i == 2 ? s_glow : s_cab_on;
+        int held = s_pp_held[0] == i || s_pp_held[1] == i;
+        float g = held ? 1.0f : 0.40f;
+        draw_mesh(&s_cyl, m_mul(s_cab, m_mul(m_translate(x, k_pp_y[i], zf), m_scale(0.027f, 0.027f, held ? 0.006f : 0.014f))),
+                  col[i][0] * g, col[i][1] * g, col[i][2] * g, 2);
+        const int nd = i == 0 ? SCREEN_MODES : i == 3 ? 2 : 3;
+        for (int d = 0; d < nd; d++) {
+            float k = d == v ? 1.0f : 0.15f;
+            draw_box_in(s_cab, x + (nd > 5 ? 0.015f : 0.018f) * ((float)d - 0.5f * (float)(nd - 1)), k_pp_y[i] - 0.040f, zf + 0.001f, 0.009f, 0.009f, 0.002f,
+                        col[i][0] * k, col[i][1] * k, col[i][2] * k, 2);
+        }
+        label_draw(i == 3 ? LABEL_CAB : i, x, k_pp_y[i] + 0.041f);
+    }
+}
+
+/* ------------------------------------------------------- the screen's light */
+/* Once per frame (eye 0) the picture is averaged into SCR_ZX x SCR_ZY
+ * zones on the graphics card (shader mode 12) and read back through a pixel
+ * buffer one frame later, so nothing waits. lights_update() turns the zones
+ * into lamps. The colours are eased so a flashing picture does not strobe
+ * the room. Leaves the eye's framebuffer bound and its viewport set. */
+#ifndef GL_PIXEL_PACK_BUFFER
+#define GL_PIXEL_PACK_BUFFER 0x88EB
+#endif
+#ifndef GL_STREAM_READ
+#define GL_STREAM_READ 0x88E1
+#endif
+#ifndef GL_MAP_READ_BIT
+#define GL_MAP_READ_BIT 0x0001
+#endif
+#ifndef GL_FRAMEBUFFER
+#define GL_FRAMEBUFFER 0x8D40
+#endif
+#ifndef GL_COLOR_ATTACHMENT0
+#define GL_COLOR_ATTACHMENT0 0x8CE0
+#endif
+static GLuint s_scr_fbo, s_scr_tex, s_scr_pbo[2];
+static int s_scr_pending[2], s_scr_at;
+
+static void screen_light_update(const PSXModOpenXRSceneEye *e, float dt) {
+    float want[SCR_ZX * SCR_ZY][3];
+    int fresh = 0;
+    if (s_glow <= 0 || !e->game_texture || !p_glGenFramebuffers || !p_glFramebufferTexture2D || !p_glMapBufferRange || !p_glUnmapBuffer) {
+        if (s_glow <= 0) s_scr_have = 0;
+        return;
+    }
+    if (!s_scr_fbo) {
+        glGenTextures(1, &s_scr_tex);
+        glBindTexture(GL_TEXTURE_2D, s_scr_tex);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, SCR_ZX, SCR_ZY, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+        p_glGenFramebuffers(1, &s_scr_fbo);
+        p_glBindFramebuffer(GL_FRAMEBUFFER, s_scr_fbo);
+        p_glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, s_scr_tex, 0);
+        p_glGenBuffers(2, s_scr_pbo);
+        for (int i = 0; i < 2; i++) {
+            p_glBindBuffer(GL_PIXEL_PACK_BUFFER, s_scr_pbo[i]);
+            p_glBufferData(GL_PIXEL_PACK_BUFFER, SCR_ZX * SCR_ZY * 4, NULL, GL_STREAM_READ);
+        }
+        p_glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+    }
+    /* Last frame's zones, if they were asked for. */
+    int prev = 1 - s_scr_at;
+    if (s_scr_pending[prev]) {
+        p_glBindBuffer(GL_PIXEL_PACK_BUFFER, s_scr_pbo[prev]);
+        const uint8_t *px = (const uint8_t *)p_glMapBufferRange(GL_PIXEL_PACK_BUFFER, 0, SCR_ZX * SCR_ZY * 4, GL_MAP_READ_BIT);
+        if (px) {
+            /* The lamp's colour: the zone's average, bright parts counting
+             * for more (display values to light), times the strength. */
+            const float gain = s_glow > 1 ? 1.5f : 0.75f;
+            for (int z = 0; z < SCR_ZX * SCR_ZY; z++)
+                for (int c = 0; c < 3; c++) want[z][c] = gain * powf((float)px[z * 4 + c] / 255.0f, 1.6f);
+            fresh = 1;
+            p_glUnmapBuffer(GL_PIXEL_PACK_BUFFER);
+        }
+        s_scr_pending[prev] = 0;
+    }
+    /* This frame's zones: draw, then ask for them (read next frame). */
+    p_glBindFramebuffer(GL_FRAMEBUFFER, s_scr_fbo);
+    glViewport(0, 0, SCR_ZX, SCR_ZY);
+    glDisable(GL_DEPTH_TEST); glDisable(GL_BLEND);
+    p_glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, e->game_texture);
+    {
+        mat4 full = m_scale(4.0f, 4.0f, 0.0f);   /* any face of the cube covers the target; the shader goes by pixel */
+        p_glUniform1i(u_linear, 0);
+        p_glUniform2f(u_dots, (float)SCR_ZX, (float)SCR_ZY);
+        p_glBindVertexArray(s_cube.vao);
+        p_glUniformMatrix4fv(u_mvp, 1, GL_FALSE, full.m);
+        p_glUniformMatrix4fv(u_model, 1, GL_FALSE, full.m);
+        p_glUniform4f(u_color, 1, 1, 1, 1);
+        p_glUniform1i(u_mode, 12);
+        glDrawArrays(GL_TRIANGLES, 0, s_cube.count);
+        p_glUniform1i(u_linear, e->linear_target ? 1 : 0);
+    }
+    p_glBindBuffer(GL_PIXEL_PACK_BUFFER, s_scr_pbo[s_scr_at]);
+    glReadPixels(0, 0, SCR_ZX, SCR_ZY, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+    p_glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+    s_scr_pending[s_scr_at] = 1;
+    s_scr_at = prev;
+    p_glBindFramebuffer(GL_FRAMEBUFFER, e->framebuffer);
+    glViewport(0, 0, (GLsizei)e->width, (GLsizei)e->height);
+    glEnable(GL_DEPTH_TEST);
+    if (!fresh) return;
+    if (!s_scr_have) dt = 1e9f;   /* the first time: straight to it */
+    s_scr_have = 1;
+    if (dt > 0.1f && dt < 1e8f) dt = 0.1f;
+    for (int z = 0; z < SCR_ZX * SCR_ZY; z++)
+        for (int c = 0; c < 3; c++) {
+            float tau = want[z][c] > s_scr_light[z][c] ? 0.05f : 0.11f;
+            s_scr_light[z][c] += (want[z][c] - s_scr_light[z][c]) * (1.0f - expf(-dt / tau));
+        }
+}
+
+/* ---------------------------------------------------------------- pop-out */
+/* The textures each sprite comes from, found in the sprite census
+ * (tools/gpu_census.py, docs/handoff.md 2026-11-21 22:37 and 22:48):
+ *   GOOD!  page (384,0) texels (96,216)-(175,255)
+ *   BAD!   page (384,0) texels (176,176)-(255,215)
+ *   combo digits: palette (448,239), page (448,0) row v 172-211 and one on
+ *          page (384,0) at (176,0)-(199,39)
+ *   COMBO label: page (384,0) (32,240)-(79,255) */
+static void pop_rules_apply(void) {
+    PSXModSpriteRule r[8];
+    int n = 0;
+    memset(r, 0, sizeof r);
+    #define POP_RULE(px, py, a, b, c, d, cx, cy, lay, on) \
+        do { if (on) { r[n].page_x = px; r[n].page_y = py; r[n].u0 = a; r[n].v0 = b; r[n].u1 = c; r[n].v1 = d; \
+             r[n].clut_x = cx; r[n].clut_y = cy; r[n].ot0 = -1; r[n].ot1 = -1; r[n].y_max = -1; \
+             r[n].layer = lay; r[n].hide = (uint8_t)((on) == 2); n++; } } while (0)
+    /* The judgement labels OK!, BAD!, GOOD! and MISS share one block of page (384,0). */
+    POP_RULE(384, 0, 96, 176, 255, 255, -1, -1, POP_LAYER_JUDGE, s_pop_good);
+    /* Combo digits: the game swaps digits into free texture slots as they are
+     * needed (only six were in the census, one of them on another page), so
+     * they are known by their palette, which nothing else uses. */
+    POP_RULE(PSX_MOD_SPRITE_ANY_PAGE, 0, 0, 0, 255, 255, 448, 239, POP_LAYER_COMBO, s_pop_combo);
+    POP_RULE(384, 0, 32, 240, 79, 255, -1, -1, POP_LAYER_COMBO, s_pop_combo);
+    /* CREDIT / coin text along the bottom (8 x 8 font, page (320,256), the
+     * last ranks 1021-1023): left in the picture, the back layer, always. */
+    if (s_pop_depth > 0) {
+        POP_RULE(320, 256, 0, 0, 255, 255, -1, -1, POP_LAYER_KEEP, 1);
+        r[n - 1].ot0 = 1021; r[n - 1].ot1 = 1023;
+    }
+    /* The general depth rule: everything else the game draws, on every
+     * screen, except the frame's backmost layer, which stays in the picture
+     * (the picture is the backmost layer anyway). */
+    if (s_pop_depth > 0) {
+        POP_RULE(PSX_MOD_SPRITE_ANY_PAGE, 0, 0, 0, 255, 255, -1, -1, POP_LAYER_GENERAL, 2);
+        r[n - 1].keep_base = 1;
+    }
+    #undef POP_RULE
+    if (!psx_mod_sprite_rules(r, n)) log_line("POP rules refused");
+}
+
+#define POP_MAX 1024
+#define POP_SPECIAL_MAX 32
+#define POP_ATLAS 2048
+static PSXModSprite s_pop[POP_MAX];
+static uint8_t s_pop_pool[PSX_MOD_SPRITE_POOL * 4u];
+static int s_pop_n;
+static uint32_t s_pop_seq = 0xFFFFFFFFu;
+static GLuint s_spec_tex[POP_SPECIAL_MAX];   /* GOOD!/COMBO pieces, one texture each */
+static int s_spec_idx[POP_MAX];              /* s_pop index -> texture, -1 none */
+static GLuint s_atlas;                       /* everything on the general layers, packed */
+static uint8_t s_atlas_px[POP_ATLAS * POP_ATLAS * 4];
+static int s_atlas_xy[POP_MAX][2];           /* each textured draw's place in the atlas (-1: did not fit) */
+static fm_mesh s_layer_mesh;
+#define POP_LAYER_RUNS 1024
+static struct { int first, count, blend; } s_layer_run[POP_LAYER_RUNS];
+static int s_layer_nrun;
+static int s_layer_count;                    /* layers on screen (for the log and the cap) */
+static int s_layers_dirty = 1;               /* the layers need working out again (pop_layers_compute) */
+
+/* Eye 0: take the game's newest draws; the special ones into their own
+ * textures (flipped so the art's top row is at the texture's top), the rest
+ * packed into one atlas. */
+static void pop_update(void) {
+    static int s_applied;
+    if (!s_applied) { s_applied = 1; pop_rules_apply(); }
+    uint32_t seq = 0;
+    psx_mod_sprite_frame(NULL, 0, NULL, 0, &seq);
+    if (seq == s_pop_seq) return;
+    s_pop_n = psx_mod_sprite_frame(s_pop, POP_MAX, s_pop_pool, PSX_MOD_SPRITE_POOL, &s_pop_seq);
+    s_layers_dirty = 1;
+    static uint8_t flip[PSX_MOD_SPRITE_MAX_W * PSX_MOD_SPRITE_MAX_H * 4];
+    int ns = 0, ax = 0, ay = 0, shelf = 0;
+    for (int i = 0; i < s_pop_n; i++) {
+        const PSXModSprite *sp = &s_pop[i];
+        s_spec_idx[i] = -1;
+        s_atlas_xy[i][0] = s_atlas_xy[i][1] = -1;
+        if (!(sp->flags & PSX_MOD_SPRITE_TEXTURED) || !sp->w || !sp->h) continue;
+        const uint8_t *src = s_pop_pool + (size_t)sp->pix * 4u;
+        const size_t row = (size_t)sp->w * 4;
+        if (sp->layer == POP_LAYER_JUDGE || sp->layer == POP_LAYER_COMBO) {
+            if (ns >= POP_SPECIAL_MAX) continue;
+            if (!s_spec_tex[ns]) {
+                glGenTextures(1, &s_spec_tex[ns]);
+                glBindTexture(GL_TEXTURE_2D, s_spec_tex[ns]);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, 0x812F);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, 0x812F);
+            }
+            for (int y = 0; y < sp->h; y++) memcpy(flip + (size_t)(sp->h - 1 - y) * row, src + (size_t)y * row, row);
+            glBindTexture(GL_TEXTURE_2D, s_spec_tex[ns]);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, sp->w, sp->h, 0, GL_RGBA, GL_UNSIGNED_BYTE, flip);
+            s_spec_idx[i] = ns++;
+            if (sp->layer == POP_LAYER_JUDGE ? s_pop_good != 1 : s_pop_combo != 1) continue;
+            /* copy mode: also drawn on its general layer below (falls through) */
+        }
+        /* Shelf packing, a texel of gap between neighbours. */
+        if (ax + sp->w > POP_ATLAS) { ax = 0; ay += shelf + 1; shelf = 0; }
+        if (ay + sp->h > POP_ATLAS) continue;
+        for (int y = 0; y < sp->h; y++)
+            memcpy(s_atlas_px + ((size_t)(ay + y) * POP_ATLAS + (size_t)ax) * 4, src + (size_t)y * row, row);
+        s_atlas_xy[i][0] = ax; s_atlas_xy[i][1] = ay;
+        ax += sp->w + 1;
+        if (sp->h > shelf) shelf = sp->h;
+    }
+    int rows = ay + shelf;
+    if (rows > 0) {
+        if (!s_atlas) {
+            glGenTextures(1, &s_atlas);
+            glBindTexture(GL_TEXTURE_2D, s_atlas);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, 0x812F);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, 0x812F);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, POP_ATLAS, POP_ATLAS, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+        }
+        glBindTexture(GL_TEXTURE_2D, s_atlas);
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, POP_ATLAS, rows, GL_RGBA, GL_UNSIGNED_BYTE, s_atlas_px);
+    }
+}
+
+#define POP_JUDGE_M_PER_PX 0.00225f  /* GOOD! (64 px on the picture) about 0.14 m across */
+#define POP_JUDGE_Z        0.004f    /* at the pads' back plates (the deck's pad plane) */
+#define POP_JUDGE_CLEAR    0.012f    /* kept this far in front of a pad that is still open */
+#define POP_COMBO_M_PER_PX 0.0025f   /* the combo: a digit (24 x 40 px) 6 x 10 cm */
+#define POP_COMBO_BACK     0.5f      /* the combo: this share of the way from the pad plane to the screen */
+/* General depth: metres between neighbouring layers (DEPTH button). Every
+ * draw-order key the game uses in a frame is a layer; the backmost stays in
+ * the picture, each next one a step in front. */
+static const float k_pop_step[POP_DEPTH_LEVELS] = { 0.0f, 0.020f, 0.040f, 0.060f, 0.080f };
+#define POP_LAYERS_MAX 16            /* more layers than this share the same total depth */
+
+/* GOOD!, BAD!, OK!, MISS on the pads and the combo, as cards. */
+static void pop_draw(void) {
+    for (int i = 0; i < s_pop_n; i++) {
+        const PSXModSprite *sp = &s_pop[i];
+        if (s_spec_idx[i] < 0) continue;
+        int nv = sp->nv;
+        float x0 = sp->x[0], x1 = sp->x[0], y0 = sp->y[0], y1 = sp->y[0];
+        for (int k = 1; k < nv; k++) {
+            if (sp->x[k] < x0) x0 = sp->x[k];
+            if (sp->x[k] > x1) x1 = sp->x[k];
+            if (sp->y[k] < y0) y0 = sp->y[k];
+            if (sp->y[k] > y1) y1 = sp->y[k];
+        }
+        const float cx = 0.5f * (x0 + x1), cy = 0.5f * (y0 + y1), w = x1 - x0, h = y1 - y0;
+        if (w < 1.0f || h < 1.0f) continue;
+        mat4 at;
+        if (sp->layer == POP_LAYER_JUDGE) {
+            if (!s_pop_good) continue;
+            /* The pad: the game puts the label beside the hit pad's icon:
+             * left or right half, and its row by height. Drawn straight
+             * (facing the player) where the pad's centre is when fully open,
+             * at the back plates; while that pad is still open it stays just
+             * in front of the pad so the pad cannot bury it. */
+            int pad = (cx >= 160.0f ? 3 : 0) + (cy < 139.0f ? 0 : cy < 180.0f ? 1 : 2);
+            float side = pad < 3 ? 1.0f : -1.0f;
+            float px = -side * (HINGE_X - PAD_GAP - PAD_LEN * 0.5f);
+            float a = pad_shown(pad) * PAD_SWING;
+            float front = -cosf(a) * PAD_GAP + sinf(a) * (PAD_FACE + 0.035f);   /* the open pad's nearest face */
+            float z = front + POP_JUDGE_CLEAR > POP_JUDGE_Z ? front + POP_JUDGE_CLEAR : POP_JUDGE_Z;
+            at = m_mul(s_deck, m_mul(m_translate(px, k_row_h[pad % 3], z),
+                                     m_scale(w * POP_JUDGE_M_PER_PX, h * POP_JUDGE_M_PER_PX, 0.001f)));
+        } else {
+            if (!s_pop_combo) continue;
+            /* Between the pads' back faces (the deck's z = 0) and the screen. */
+            at = m_mul(s_deck, m_mul(m_translate((cx - 160.0f) * POP_COMBO_M_PER_PX,
+                                                 k_screen[s_screen_mode].y - (cy - 120.0f) * POP_COMBO_M_PER_PX,
+                                                 -POP_COMBO_BACK * k_screen[s_screen_mode].depth),
+                                     m_scale(w * POP_COMBO_M_PER_PX, h * POP_COMBO_M_PER_PX, 0.001f)));
+        }
+        float k = (float)(sp->color[0] & 0xFF) / 128.0f;   /* the game's brightness (0x80 = as drawn) */
+        if (sp->flags & PSX_MOD_SPRITE_RAW) k = 1.0f;
+        k = k < 0.2f ? 0.2f : k > 1.6f ? 1.6f : k;
+        p_glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, s_spec_tex[s_spec_idx[i]]);
+        draw_mesh(&s_card, at, k, k, k, 13);   /* a flat card: a box's thin sides smeared its edge pixels into a dotted rim */
+    }
+}
+
+/* Whether a draw goes on the general layers (GOOD!/COMBO only in copy mode). */
+static int pop_general(const PSXModSprite *sp) {
+    return sp->layer == POP_LAYER_GENERAL ||
+           (sp->layer == POP_LAYER_JUDGE && s_pop_good == 1) || (sp->layer == POP_LAYER_COMBO && s_pop_combo == 1);
+}
+
+/* Whether the textured quad p has an opaque texel at picture point (x, y)
+ * (an upright sprite: corners 0 and 3 opposite, possibly mirrored). */
+static int pop_opaque_at(int pi, float x, float y) {
+    const PSXModSprite *p = &s_pop[pi];
+    if (!(p->flags & PSX_MOD_SPRITE_TEXTURED) || p->nv != 4 || !p->w || !p->h) return 0;
+    float dx = p->x[3] - p->x[0], dy = p->y[3] - p->y[0];
+    if (fabsf(dx) < 1.0f || fabsf(dy) < 1.0f) return 0;
+    float fx = (x - p->x[0]) / dx, fy = (y - p->y[0]) / dy;
+    if (fx < 0.0f || fx >= 1.0f || fy < 0.0f || fy >= 1.0f) return 0;
+    int u = (int)((p->s[0] + fx * (p->s[3] - p->s[0])) * (float)p->w);
+    int v = (int)((p->t[0] + fy * (p->t[3] - p->t[0])) * (float)p->h);
+    if (u < 0 || v < 0 || u >= p->w || v >= p->h) return 0;
+    return s_pop_pool[((size_t)p->pix + (size_t)v * p->w + (size_t)u) * 4u + 3u] != 0;
+}
+
+/* Each general draw's layer (1 = the first in front of the picture; 0 = not
+ * on the general layers). Every draw-order key is a layer, except that a
+ * draw lying on a lower layer's art keeps that layer: if five points inside
+ * it (its middle and four points a quarter in from its corners) all fall on
+ * opaque texels of draws of one lower key, it is a part of them (a boss's
+ * mouth, its eyes) and goes with them. Recomputed for each new frame and
+ * when a setting changes. */
+static int s_pop_layer[POP_MAX];
+#define POP_PARENT_LOOKBACK 160
+static void pop_layers_compute(void) {
+    static uint16_t ekey[POP_MAX], keys[POP_MAX];
+    int nk = 0;
+    for (int i = 0; i < s_pop_n; i++) {
+        const PSXModSprite *sp = &s_pop[i];
+        s_pop_layer[i] = 0;
+        ekey[i] = sp->key;
+        if (!pop_general(sp) || sp->key == 0xFFFF) continue;
+        float x0 = sp->x[0], x1 = sp->x[0], y0 = sp->y[0], y1 = sp->y[0];
+        for (int k = 1; k < sp->nv; k++) {
+            if (sp->x[k] < x0) x0 = sp->x[k];
+            if (sp->x[k] > x1) x1 = sp->x[k];
+            if (sp->y[k] < y0) y0 = sp->y[k];
+            if (sp->y[k] > y1) y1 = sp->y[k];
+        }
+        const float qx = 0.25f * (x1 - x0), qy = 0.25f * (y1 - y0);
+        const float pts[5][2] = { { 0.5f * (x0 + x1), 0.5f * (y0 + y1) }, { x0 + qx, y0 + qy }, { x1 - qx, y0 + qy },
+                                  { x0 + qx, y1 - qy }, { x1 - qx, y1 - qy } };
+        /* The nearest lower key whose art covers all five points. */
+        int stop = i - POP_PARENT_LOOKBACK < 0 ? 0 : i - POP_PARENT_LOOKBACK;
+        for (int j = i - 1; j >= stop; j--) {
+            const PSXModSprite *pj = &s_pop[j];
+            if (!pop_general(pj) || pj->key == 0xFFFF || pj->key >= sp->key) continue;
+            const uint16_t lk = pj->key;
+            int all = 1;
+            for (int k = 0; k < 5 && all; k++) {
+                int hit = 0;
+                for (int m = j; m >= stop && !hit; m--)
+                    if (s_pop[m].key == lk && pop_general(&s_pop[m])) hit = pop_opaque_at(m, pts[k][0], pts[k][1]);
+                all = hit;
+            }
+            if (all) { ekey[i] = ekey[j]; break; }
+            /* not this key: skip the rest of its draws */
+            while (j > stop && s_pop[j - 1].key == lk) j--;
+        }
+        int found = 0;
+        for (int k = 0; k < nk; k++) if (keys[k] == ekey[i]) { found = 1; break; }
+        if (!found) keys[nk++] = ekey[i];
+    }
+    for (int a = 1; a < nk; a++) { uint16_t v = keys[a]; int b = a - 1; while (b >= 0 && keys[b] > v) { keys[b + 1] = keys[b]; b--; } keys[b + 1] = v; }
+    for (int i = 0; i < s_pop_n; i++) {
+        if (!pop_general(&s_pop[i]) || s_pop[i].key == 0xFFFF) continue;
+        for (int k = 0; k < nk; k++) if (keys[k] == ekey[i]) { s_pop_layer[i] = k + 1; break; }
+    }
+    s_layer_count = nk;
+    s_layers_dirty = 0;
+}
+
+/* Blend of a draw: 0 opaque, 1 average, 2 add, 3 subtract, 4 add a quarter. */
+static int pop_blend(const PSXModSprite *sp) { return sp->semi ? 1 + sp->abr : 0; }
+
+/* The general layers: every other draw of the game's frame at its own
+ * depth in front of the picture, in the game's order (back to front), each
+ * over its place on the picture. Drawn after the gloves without writing
+ * depth: the game's own order decides what covers what among them, and the
+ * scene's depth (gloves, pads, cabinet) still hides them where it is in
+ * front. */
+static void pop_draw_layers(void) {
+    if (!s_pop_depth || !s_pop_n) return;
+    const float sw = k_screen[s_screen_mode].w, sh = k_screen[s_screen_mode].h,
+                sy = k_screen[s_screen_mode].y, sz = -k_screen[s_screen_mode].depth;
+    const float pic_h = (float)(s_disp_lines ? s_disp_lines : 240u);
+    if (s_layers_dirty) pop_layers_compute();
+    const int nk = s_layer_count;
+    float step = k_pop_step[s_pop_depth];
+    if (nk > POP_LAYERS_MAX) step *= (float)POP_LAYERS_MAX / (float)nk;
+    static float v[POP_MAX * 6 * FM_VTX];
+    int nvtx = 0;
+    s_layer_nrun = 0;
+    const float iu = 1.0f / (float)POP_ATLAS;
+    for (int i = 0; i < s_pop_n; i++) {
+        const PSXModSprite *sp = &s_pop[i];
+        if (!pop_general(sp)) continue;
+        const int tex = (sp->flags & PSX_MOD_SPRITE_TEXTURED) != 0;
+        if (tex && s_atlas_xy[i][0] < 0) continue;
+        const int li = s_pop_layer[i];
+        const float z = sz + 0.003f + (float)li * step;
+        /* Corners on the deck; a line becomes a 1-pixel-wide quad. */
+        float px[4], py[4], su[4], tv[4], col[4][3];
+        int nv = sp->nv;
+        for (int k = 0; k < 4; k++) {
+            int j = k < nv ? k : nv - 1;
+            px[k] = sp->x[j]; py[k] = sp->y[j];
+            su[k] = tex ? ((float)s_atlas_xy[i][0] + sp->s[j] * (float)sp->w) * iu : -1.0f;
+            tv[k] = tex ? ((float)s_atlas_xy[i][1] + sp->t[j] * (float)sp->h) * iu : -1.0f;
+            uint32_t c = sp->color[j];
+            float sc = tex ? ((sp->flags & PSX_MOD_SPRITE_RAW) ? 0.0f : 1.0f / 128.0f) : 1.0f / 255.0f;
+            for (int ch = 0; ch < 3; ch++) col[k][ch] = sc > 0.0f ? (float)((c >> (8 * ch)) & 0xFF) * sc : 1.0f;
+        }
+        if (sp->flags & PSX_MOD_SPRITE_LINE) {
+            float dx = px[1] - px[0], dy = py[1] - py[0], l = sqrtf(dx * dx + dy * dy);
+            float nx = l > 0 ? -dy / l * 0.5f : 0.5f, ny = l > 0 ? dx / l * 0.5f : 0.0f;
+            float ax = px[0], ay = py[0], bx = px[1], by = py[1];
+            px[0] = ax - nx; py[0] = ay - ny; px[1] = bx - nx; py[1] = by - ny;
+            px[2] = ax + nx; py[2] = ay + ny; px[3] = bx + nx; py[3] = by + ny;
+            for (int ch = 0; ch < 3; ch++) { col[3][ch] = col[1][ch]; col[2][ch] = col[0][ch]; col[1][ch] = col[3][ch]; }
+            nv = 4;
+        }
+        static const int tri[2][3] = { { 0, 1, 2 }, { 1, 2, 3 } };
+        int ntri = nv == 4 ? 2 : 1;
+        int blend = pop_blend(sp);
+        if (s_layer_nrun == 0 || s_layer_run[s_layer_nrun - 1].blend != blend) {
+            if (s_layer_nrun >= POP_LAYER_RUNS) break;
+            s_layer_run[s_layer_nrun].first = nvtx; s_layer_run[s_layer_nrun].count = 0; s_layer_run[s_layer_nrun].blend = blend;
+            s_layer_nrun++;
+        }
+        for (int t = 0; t < ntri; t++)
+            for (int c3 = 0; c3 < 3; c3++) {
+                int k = tri[t][c3];
+                float *o = &v[(size_t)nvtx * FM_VTX];
+                o[0] = (px[k] / 320.0f - 0.5f) * sw; o[1] = sy + (0.5f - py[k] / pic_h) * sh; o[2] = z;
+                o[3] = 0; o[4] = 0; o[5] = 1;
+                o[6] = su[k]; o[7] = tv[k];
+                o[8] = col[k][0]; o[9] = col[k][1]; o[10] = col[k][2];
+                nvtx++;
+            }
+        s_layer_run[s_layer_nrun - 1].count += ntri * 3;
+    }
+    if (!nvtx) return;
+    if (!s_layer_mesh.vao) mesh_upload(&s_layer_mesh, NULL, 0);
+    p_glBindBuffer(GL_ARRAY_BUFFER, s_layer_mesh.vbo);
+    p_glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)((size_t)nvtx * FM_VTX * sizeof(float)), v, GL_STREAM_DRAW);
+    mat4 mvp = m_mul(s_vp, s_deck);
+    p_glBindVertexArray(s_layer_mesh.vao);
+    p_glUniformMatrix4fv(u_mvp, 1, GL_FALSE, mvp.m);
+    p_glUniformMatrix4fv(u_model, 1, GL_FALSE, s_deck.m);
+    p_glUniform1i(u_mode, 14);
+    p_glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, s_atlas);
+    glDepthMask(GL_FALSE);
+    for (int r = 0; r < s_layer_nrun; r++) {
+        int bl = s_layer_run[r].blend;
+        float a = 1.0f;
+        if (bl == 0) glDisable(GL_BLEND);
+        else {
+            glEnable(GL_BLEND);
+            if (bl == 1) { glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA); a = 0.5f; }
+            else if (bl == 4) { glBlendFunc(GL_SRC_ALPHA, GL_ONE); a = 0.25f; }
+            else glBlendFunc(GL_ONE, GL_ONE);
+            if (bl == 3 && p_glBlendEquation) p_glBlendEquation(GL_FUNC_REVERSE_SUBTRACT);
+        }
+        p_glUniform4f(u_color, 1, 1, 1, a);
+        glDrawArrays(GL_TRIANGLES, s_layer_run[r].first, s_layer_run[r].count);
+        if (bl == 3 && p_glBlendEquation) p_glBlendEquation(GL_FUNC_ADD);
+    }
+    glDisable(GL_BLEND);
+    glDepthMask(GL_TRUE);
+    if (s_pad_see > 0.001f) {   /* their depth too, so see-through pads drawn next stay behind a layer in front of them */
+        glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+        p_glUniform4f(u_color, 1, 1, 1, 1);
+        glDrawArrays(GL_TRIANGLES, 0, nvtx);
+        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    }
+    if (s_perf_count) s_perf_tris += (uint32_t)nvtx / 3u;
+}
+
+/* The POP plate, far left (beyond the autoplay plate): GOOD and COMBO
+ * buttons, each stepping 0 off -> 1 copy -> 2 move, and DEPTH stepping the
+ * layer spacing (0 off). Dots show the setting. */
+#define POP_BUTTONS 3
+static int s_pop_held[2] = { -1, -1 };
+static const float k_pop_y[POP_BUTTONS] = { POPPANEL_ROW0_Y, POPPANEL_ROW1_Y, POPPANEL_ROW2_Y };
+
+static void pop_panel_update(const mat4 glove[2], const int glove_ok[2]) {
+    const float bz = -(SLIDER_DEPTH - 0.012f);
+    for (int hnd = 0; hnd < 2; hnd++) {
+        if (!glove_ok[hnd] || s_fit) { s_pop_held[hnd] = -1; continue; }
+        float ball[3], c[3], d[POP_BUTTONS];
+        m_point(&glove[hnd], 0, 0, GLOVE_BALL_Z, ball);
+        m_point_into(&s_cab, ball, c);
+        int k = 0;
+        for (int i = 0; i < POP_BUTTONS; i++) {
+            float dx = c[0] - POPPANEL_X, dy = c[1] - k_pop_y[i], dz = c[2] - bz;
+            d[i] = sqrtf(dx * dx + dy * dy + dz * dz);
+            if (d[i] < d[k]) k = i;
+        }
+        if (s_pop_held[hnd] >= 0) {
+            if (d[s_pop_held[hnd]] > GLOVE_BALL_R + 0.035f) s_pop_held[hnd] = -1;
+            continue;
+        }
+        if (d[k] < GLOVE_BALL_R + 0.008f && s_pop_held[1 - hnd] != k) {
+            s_pop_held[hnd] = k;
+            if (k == 2) {
+                s_pop_depth = (s_pop_depth + 1) % POP_DEPTH_LEVELS;
+                log_line("POP DEPTH %d (%.0f mm between layers; 0 off), %d layers on screen", s_pop_depth,
+                         (double)(k_pop_step[s_pop_depth] * 1000.0f), s_layer_count);
+                printf("[fm_vr] depth layers %d\n", s_pop_depth);
+            } else {
+                int *v = k == 0 ? &s_pop_good : &s_pop_combo;
+                *v = (*v + 1) % 3;
+                log_line("POP %s %d (0 off, 1 copy, 2 move)", k == 0 ? "GOOD" : "COMBO", *v);
+                printf("[fm_vr] pop-out %s %d\n", k == 0 ? "GOOD" : "COMBO", *v);
+            }
+            buzz((uint32_t)hnd, 0.8f, 45u);
+            fm_sfx_play(FM_SFX_CLICK, 0.8f, -0.8f);
+            pop_rules_apply();
+            s_layers_dirty = 1;
+            settings_save();
+        }
+    }
+}
+
+static void pop_panel_draw(void) {
+    const float x = POPPANEL_X, zf = -SLIDER_DEPTH;
+    static const float col[POP_BUTTONS][3] = { { 0.30f, 0.55f, 1.00f }, { 1.00f, 0.30f, 0.30f }, { 0.35f, 0.90f, 0.45f } };
+    static const int dots[POP_BUTTONS] = { 3, 3, POP_DEPTH_LEVELS };
+    for (int i = 0; i < POP_BUTTONS; i++) {
+        int v = i == 0 ? s_pop_good : i == 1 ? s_pop_combo : s_pop_depth;
+        int held = s_pop_held[0] == i || s_pop_held[1] == i;
+        float g = held ? 1.0f : 0.40f;
+        draw_mesh(&s_cyl, m_mul(s_cab, m_mul(m_translate(x, k_pop_y[i], zf), m_scale(0.030f, 0.030f, held ? 0.006f : 0.014f))),
+                  col[i][0] * g, col[i][1] * g, col[i][2] * g, 2);
+        const float gap = dots[i] > 3 ? 0.013f : 0.018f;
+        for (int d = 0; d < dots[i]; d++) {
+            float kk = d == v ? 1.0f : 0.15f;
+            draw_box_in(s_cab, x + gap * ((float)d - 0.5f * (float)(dots[i] - 1)), k_pop_y[i] - 0.048f, zf + 0.001f,
+                        0.009f, 0.009f, 0.002f, col[i][0] * kk, col[i][1] * kk, col[i][2] * kk, 2);
+        }
+        label_draw(i == 0 ? LABEL_GOOD : i == 1 ? LABEL_COMBO : LABEL_DEPTH, x, k_pop_y[i] + 0.050f);
+    }
 }
 
 /* ------------------------------------------------- A/B: desktop mirror vsync */
@@ -2285,13 +3053,30 @@ static void cords_draw(const int glove_ok[2]) {
 
 /* The cabinet's lit and moving parts; the rest is the s_cabinet mesh. */
 static void draw_cabinet_live(const PSXModOpenXRSceneEye *e, uint8_t lamps) {
+    const int bare = !s_cab_on;   /* no cabinet (CABINET button): only what the player uses is drawn */
     /* The picture. */
-    if (e->game_texture) {
-        p_glActiveTexture(GL_TEXTURE0);
-        glBindTexture(GL_TEXTURE_2D, e->game_texture);
-        draw_box_in(s_deck, 0, MONITOR_Y, -MONITOR_BACK, MONITOR_W, MONITOR_H, 0.002f, 1, 1, 1, 1);
-    } else {
-        draw_box_in(s_deck, 0, MONITOR_Y, -MONITOR_BACK, MONITOR_W, MONITOR_H, 0.002f, 0.01f, 0.01f, 0.012f, 2);
+    {
+        const float sw = k_screen[s_screen_mode].w, sh = k_screen[s_screen_mode].h, sy = k_screen[s_screen_mode].y,
+                    sz = -k_screen[s_screen_mode].depth;
+        if (s_screen_mode != 0 && !bare)   /* the cabinet's own tube stays, dark, behind a bigger picture */
+            draw_box_in(s_deck, 0, MONITOR_Y, -MONITOR_BACK, MONITOR_W, MONITOR_H, 0.002f, 0.01f, 0.01f, 0.012f, 2);
+        if (s_screen_mode == SCREEN_BARE)  /* the floating tube's dark casing, a little larger, just behind the picture */
+            draw_box_in(s_deck, 0, sy, sz - 0.03f, sw + 0.06f, sh + 0.06f, 0.05f, 0.012f, 0.012f, 0.015f, 0);
+        if (e->game_texture) {
+            p_glActiveTexture(GL_TEXTURE0);
+            glBindTexture(GL_TEXTURE_2D, e->game_texture);
+            if (s_screen_mode >= SCREEN_WALL) {         /* projected light on a wall: flat, a touch dimmer */
+                draw_box_in(s_deck, 0, sy, sz, sw, sh, 0.002f, 0.92f, 0.92f, 0.92f, 1);
+            } else if (s_crt > 0) {
+                uint32_t lines = s_disp_lines ? s_disp_lines : 240u;
+                p_glUniform4f(u_crt, s_crt > 1 ? 1.7f : 1.0f, (float)lines, 330.0f, s_crt > 1 ? 0.16f : 0.10f);
+                draw_box_in(s_deck, 0, sy, sz, sw, sh, 0.002f, 1, 1, 1, 11);
+            } else {
+                draw_box_in(s_deck, 0, sy, sz, sw, sh, 0.002f, 1, 1, 1, 1);
+            }
+        } else {
+            draw_box_in(s_deck, 0, sy, sz, sw, sh, 0.002f, 0.01f, 0.01f, 0.012f, 2);
+        }
     }
     /* Marquee: the dot-matrix display, as the game last loaded it into the
      * board (runtime573 decodes the port). One texel per dot; the texture's
@@ -2324,7 +3109,7 @@ static void draw_cabinet_live(const PSXModOpenXRSceneEye *e, uint8_t lamps) {
     p_glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, s_dot_tex);
     p_glUniform2f(u_dots, (float)SYS573_DOT_COLS, (float)SYS573_DOT_ROWS);
-    draw_box_in(m_mul(s_cab, mq), 0, 0, MARQUEE_LED_Z, MARQUEE_LED_W, MARQUEE_LED_H, 0.002f, 0.13f, 0.035f, 0.012f, 3);
+    if (!bare) draw_box_in(m_mul(s_cab, mq), 0, 0, MARQUEE_LED_Z, MARQUEE_LED_W, MARQUEE_LED_H, 0.002f, 0.13f, 0.035f, 0.012f, 3);
     /* Start (round, green lamp) between the two Select arrows (one lamp).
      * A button that is held, by a glove or from the controller, sinks and
      * lights. */
@@ -2344,23 +3129,40 @@ static void draw_cabinet_live(const PSXModOpenXRSceneEye *e, uint8_t lamps) {
                                                m_mul(up, m_mul(turn, m_scale(0.032f, 0.032f, h))))),
                   lit ? 1.0f : 0.55f, lit ? 0.75f : 0.36f, lit ? 0.1f : 0.05f, lit ? 2 : 0);
     }
+    /* With the cabinet gone the plates the controls sit on are drawn here
+     * (three each side), with the sliders' tracks, and a small shelf under
+     * the Start and Select buttons. */
+    if (bare) {
+        for (int side = -1; side <= 1; side += 2)
+            for (int k = 0; k < 4; k++)
+                draw_box_in(s_cab, (float)side * (CAB_W * 0.5f + ((float)k + 0.5f) * SLIDER_PLATE_W), (SLIDER_Y0 + SLIDER_Y1) * 0.5f,
+                            -(SLIDER_DEPTH + 0.010f), SLIDER_PLATE_W - 0.002f, SLIDER_Y1 - SLIDER_Y0 + 0.150f, 0.020f, 0.045f, 0.045f, 0.050f, 0);
+        for (int i = 0; i < SLIDERS; i++)
+            draw_box_in(s_cab, slider_x(i), (SLIDER_Y0 + SLIDER_Y1) * 0.5f, -(SLIDER_DEPTH - 0.001f), 0.010f,
+                        SLIDER_Y1 - SLIDER_Y0 + 0.024f, 0.002f, 0.30f, 0.30f, 0.32f, 0);
+        draw_box_in(s_cab, 0, BUTTON_Y - 0.012f, -BUTTON_DEPTH, 2.0f * BUTTON_DX + 0.12f, 0.020f, 0.11f, 0.045f, 0.045f, 0.050f, 0);
+    }
     /* Sliders: each knob, and a bright and a dim marker at the ends of its
      * track (white for the room lights on the right, red for the pad lamps
      * on the left, violet for the blacklight beside it). They glow a little
      * so they can be found in a dark room. */
-    for (int i = 0; i < 3; i++) {
-        static const float knob[3][3] = { { 0.95f, 0.85f, 0.55f }, { 0.95f, 0.22f, 0.14f }, { 0.62f, 0.30f, 1.00f } };
-        static const float mark[3][3] = { { 0.85f, 0.85f, 0.75f }, { 0.85f, 0.09f, 0.05f }, { 0.55f, 0.25f, 0.95f } };
+    for (int i = 0; i < SLIDERS; i++) {
+        static const float knob[SLIDERS][3] = { { 0.95f, 0.85f, 0.55f }, { 0.95f, 0.22f, 0.14f }, { 0.62f, 0.30f, 1.00f }, { 0.35f, 0.85f, 0.95f } };
+        static const float mark[SLIDERS][3] = { { 0.85f, 0.85f, 0.75f }, { 0.85f, 0.09f, 0.05f }, { 0.55f, 0.25f, 0.95f }, { 0.30f, 0.80f, 0.90f } };
         float x = slider_x(i), t = slider_pos(i), z = -(SLIDER_DEPTH - 0.013f);
         float k = s_slider_hand[i] >= 0 ? 1.0f : 0.55f;
         draw_box_in(s_cab, x, SLIDER_Y0 + (SLIDER_Y1 - SLIDER_Y0) * t, z, 0.058f, 0.026f, 0.026f,
                     knob[i][0] * k, knob[i][1] * k, knob[i][2] * k, 2);
-        draw_box_in(s_cab, x, SLIDER_Y1 + 0.045f, -(SLIDER_DEPTH - 0.001f), 0.030f, 0.030f, 0.002f, mark[i][0], mark[i][1], mark[i][2], 2);
+        if (i == 3) label_draw(LABEL_PADS, x, SLIDER_Y1 + 0.045f);   /* the see-through slider is labelled instead */
+        else draw_box_in(s_cab, x, SLIDER_Y1 + 0.045f, -(SLIDER_DEPTH - 0.001f), 0.030f, 0.030f, 0.002f, mark[i][0], mark[i][1], mark[i][2], 2);
         draw_box_in(s_cab, x, SLIDER_Y0 - 0.045f, -(SLIDER_DEPTH - 0.001f), 0.014f, 0.014f, 0.002f,
                     mark[i][0] * 0.26f, mark[i][1] * 0.26f, mark[i][2] * 0.26f, 2);
     }
     hand_panel_draw();
     autoplay_panel_draw();
+    picture_panel_draw();
+    pop_panel_draw();
+    if (bare) return;
     /* Coin entry: the little lamp behind the slot. */
     draw_box_in(s_cab, -0.002f, 0.581f, -(LOWER_DEPTH + 0.006f - 0.0165f), 0.030f, 0.022f, 0.001f, 0.55f, 0.05f, 0.03f, 2);
     /* Artwork from the user's photos, if there: the POP topper (a light box,
@@ -2382,41 +3184,66 @@ static void draw_cabinet_live(const PSXModOpenXRSceneEye *e, uint8_t lamps) {
     }
 }
 
+/* One pad's body (shell and lamp), with alpha a (1 = solid). */
+static void draw_pad_body(int pad, uint8_t lamps, float a) {
+    mat4 f = pad_frame(pad, pad_shown(pad));
+    int lit = (lamps >> pad) & 1;
+    if (s_pad_shell.count) {
+        /* The pad itself never changes colour. Its lamp is the LED board
+         * down in the pocket on the hinge side: that glows red when lit
+         * and lights the pocket's walls (lights_update). */
+        draw_mesh_a(&s_pad_shell, f, PAD_RED, a, 0);
+        /* The replica shell is open behind the lamp (the real pad's LED
+         * board closes it). A black plate the shape of the board's holder,
+         * a little larger and just behind it, shuts the hole so the lamp
+         * cannot be seen from the back of the pad. */
+        draw_mesh_a(&s_pad_led, m_mul(f, m_mul(m_translate(PAD_LAMP_X, 0, -0.007f),
+                                               m_mul(m_scale(1.14f, 1.10f, 1.0f), m_translate(-PAD_LAMP_X, 0, 0)))),
+                    0.02f, 0.02f, 0.022f, a, 0);
+        if (lit) {   /* s_lamp: 0 dark .. 1 full red .. 2 white-hot */
+            float k = s_lamp < 1.0f ? s_lamp : 1.0f, over = s_lamp > 1.0f ? s_lamp - 1.0f : 0.0f;
+            /* It glows toward the front of the pad only. */
+            p_glUniform4f(u_front, f.m[8], f.m[9], f.m[10], 1.0f);
+            draw_mesh_a(&s_pad_led, f, k, k * 0.07f + over * 0.45f, k * 0.04f + over * 0.30f, a < 1.0f ? 0.5f + 0.5f * a : 1.0f, 2);
+            p_glUniform4f(u_front, 0, 0, 0, 0);
+        } else {
+            draw_mesh_a(&s_pad_led, f, 0.20f, 0.02f, 0.02f, a, 0);
+        }
+    } else {
+        draw_mesh_a(&s_cube, m_mul(f, m_mul(m_translate(PAD_LEN * 0.5f, 0, PAD_THICK * 0.5f),
+                                            m_scale(PAD_LEN, PAD_WIDE, PAD_THICK))),
+                    lit ? 1.0f : 0.80f, lit ? 0.25f : 0.10f, lit ? 0.15f : 0.08f, a, lit ? 2 : 0);
+    }
+}
+
+/* The pads: the hinge brackets, and the bodies here while they are solid
+ * (see-through pads are drawn at the end, draw_pads_see_through). */
 static void draw_pads(uint8_t lamps) {
     for (int pad = 0; pad < SYS573_PAD_COUNT; pad++) {
-        mat4 f = pad_frame(pad, pad_shown(pad));
-        int lit = (lamps >> pad) & 1;
         /* Hinge bracket on the recess wall. */
         mat4 hinge = pad_frame(pad, 0);
         draw_mesh(&s_cube, m_mul(hinge, m_mul(m_translate(-PAD_GAP, 0, 0.0f), m_scale(0.03f, 0.10f, 0.03f))),
                   0.06f, 0.06f, 0.065f, 0);
-        if (s_pad_shell.count) {
-            /* The pad itself never changes colour. Its lamp is the LED board
-             * down in the pocket on the hinge side: that glows red when lit
-             * and lights the pocket's walls (lights_update). */
-            draw_mesh(&s_pad_shell, f, PAD_RED, 0);
-            /* The replica shell is open behind the lamp (the real pad's LED
-             * board closes it). A black plate the shape of the board's holder,
-             * a little larger and just behind it, shuts the hole so the lamp
-             * cannot be seen from the back of the pad. */
-            draw_mesh(&s_pad_led, m_mul(f, m_mul(m_translate(PAD_LAMP_X, 0, -0.007f),
-                                                 m_mul(m_scale(1.14f, 1.10f, 1.0f), m_translate(-PAD_LAMP_X, 0, 0)))),
-                      0.02f, 0.02f, 0.022f, 0);
-            if (lit) {   /* s_lamp: 0 dark .. 1 full red .. 2 white-hot */
-                float k = s_lamp < 1.0f ? s_lamp : 1.0f, over = s_lamp > 1.0f ? s_lamp - 1.0f : 0.0f;
-                /* It glows toward the front of the pad only. */
-                p_glUniform4f(u_front, f.m[8], f.m[9], f.m[10], 1.0f);
-                draw_mesh(&s_pad_led, f, k, k * 0.07f + over * 0.45f, k * 0.04f + over * 0.30f, 2);
-                p_glUniform4f(u_front, 0, 0, 0, 0);
-            } else {
-                draw_mesh(&s_pad_led, f, 0.20f, 0.02f, 0.02f, 0);
-            }
-        } else {
-            draw_mesh(&s_cube, m_mul(f, m_mul(m_translate(PAD_LEN * 0.5f, 0, PAD_THICK * 0.5f),
-                                              m_scale(PAD_LEN, PAD_WIDE, PAD_THICK))),
-                      lit ? 1.0f : 0.80f, lit ? 0.25f : 0.10f, lit ? 0.15f : 0.08f, lit ? 2 : 0);
-        }
+        if (s_pad_see <= 0.001f) draw_pad_body(pad, lamps, 1.0f);
     }
+}
+
+/* See-through pads (PADS slider), after everything solid and the game's
+ * layers: first their depth alone, so only each pad's nearest surface is
+ * blended (no inner walls showing through), then their colour over what is
+ * behind them. */
+static void draw_pads_see_through(uint8_t lamps) {
+    if (s_pad_see <= 0.001f) return;
+    const float a = 1.0f - (1.0f - PAD_SEE_MIN_ALPHA) * s_pad_see;
+    glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+    for (int pad = 0; pad < SYS573_PAD_COUNT; pad++) draw_pad_body(pad, lamps, 1.0f);
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glDepthMask(GL_FALSE);
+    for (int pad = 0; pad < SYS573_PAD_COUNT; pad++) draw_pad_body(pad, lamps, a);
+    glDepthMask(GL_TRUE);
+    glDisable(GL_BLEND);
 }
 
 static int scene_draw_inner(const PSXModOpenXRSceneEye *e);
@@ -2475,6 +3302,8 @@ static int scene_draw_inner(const PSXModOpenXRSceneEye *e) {
         sliders_update(glove, s_holding ? none : glove_ok);
         hand_panel_update(glove, s_holding ? none : glove_ok);
         autoplay_panel_update(glove, s_holding ? none : glove_ok);
+        picture_panel_update(glove, s_holding ? none : glove_ok);
+        pop_panel_update(glove, s_holding ? none : glove_ok);
         ab_update(glove, s_holding ? none : glove_ok);
         /* B held for a second: the performance monitor on or off. */
         if (e->input.focused && (e->input.buttons[1] & PSX_MOD_XR_SECONDARY)) {
@@ -2489,6 +3318,9 @@ static int scene_draw_inner(const PSXModOpenXRSceneEye *e) {
             s_perf_b_held = 0.0f;
         }
         pads_seen_update(dt);
+        for (int pad = 0; pad < SYS573_PAD_COUNT; pad++)   /* where each pad stood while lit: GOOD! goes there */
+            if ((lamps >> pad) & 1) { float o = pad_shown(pad); if (o > 0.3f) s_pad_lit_out[pad] = o; }
+        pop_update();
         s_mq_dt = dt;
         marquee_lights_update();
         pads_touch_update(glove, s_holding ? none : glove_ok, dt, lamps);
@@ -2543,14 +3375,16 @@ static int scene_draw_inner(const PSXModOpenXRSceneEye *e) {
     p_glUniform3f(u_eye, (float)e->eye_position_m[0], (float)e->eye_position_m[1], (float)e->eye_position_m[2]);
     p_glUniform4f(u_front, 0, 0, 0, 0);
 
+    if (e->eye == 0) screen_light_update(e, s_mq_dt);
     lights_update(lamps);
     p_glUniform2f(u_spec, 0.0f, 1.0f);
     draw_room();
     p_glUniform2f(u_spec, SPEC_PAINT);
-    draw_mesh(&s_cabinet, s_cab, 1, 1, 1, 0);
+    if (s_cab_on) draw_mesh(&s_cabinet, s_cab, 1, 1, 1, 0);
     draw_cabinet_live(e, lamps);
     p_glUniform2f(u_spec, SPEC_PAD);
     draw_pads(lamps);
+    pop_draw();
     p_glUniform2f(u_spec, SPEC_CORD);
     cords_draw(glove_ok);
     p_glUniform2f(u_spec, SPEC_GLOVE);
@@ -2594,17 +3428,30 @@ static int scene_draw_inner(const PSXModOpenXRSceneEye *e) {
         if (pose_kind[hnd] == PSX_MOD_XR_GRIP_POSE) { r = 0.05f; g = 0.45f; b = 0.1f; }
         if (pose_kind[hnd] == PSX_MOD_XR_AIM_POSE) { r = 0.15f; g = 0.35f; b = 0.9f; }
         float x = hnd ? 0.33f : -0.33f, z = -(LOWER_DEPTH + 0.004f);
+        if (!s_cab_on) continue;      /* on the cabinet's front: gone with it */
         draw_box_in(s_cab, x, 0.640f, z, 0.018f, 0.018f, 0.006f, r, g, b, 2);
         if (e->input.buttons[hnd] || e->input.trigger[hnd] > 0.5f)
             draw_box_in(s_cab, x, 0.668f, z, 0.014f, 0.014f, 0.006f, 0.2f, 0.4f, 1.0f, 2);
     }
+    pop_draw_layers();   /* the game's layers in front of the picture: after the gloves, before the glass */
+    draw_pads_see_through(lamps);
     /* The monitor glass, last: a faint veil over what is behind it. */
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glDepthMask(GL_FALSE);
+    if (s_cab_on)
     draw_mesh_a(&s_cube, m_mul(s_deck, m_mul(m_translate(0, (SHELF_H + RECESS_TOP_H) * 0.5f, -GLASS_BACK),
                                              m_scale(2 * RECESS_HALF, RECESS_TOP_H - SHELF_H, 0.001f))),
                 0.50f, 0.60f, 0.80f, 0.035f, 2);
+    /* The tube's glass catches the room's lamps: small bright reflections
+     * that move as the head moves (highlights only, added over the picture). */
+    if (s_crt > 0 && s_screen_mode < SCREEN_WALL) {
+        glBlendFunc(GL_ONE, GL_ONE);
+        p_glUniform2f(u_spec, s_crt > 1 ? 0.55f : 0.35f, 220.0f);
+        draw_box_in(s_deck, 0, k_screen[s_screen_mode].y, -k_screen[s_screen_mode].depth + 0.003f,
+                    k_screen[s_screen_mode].w * 0.985f, k_screen[s_screen_mode].h * 0.985f, 0.001f, 0, 0, 0, 0);
+        p_glUniform2f(u_spec, SPEC_PAINT);
+    }
     glDepthMask(GL_TRUE);
     glDisable(GL_BLEND);
     /* The performance monitor: a small screen on a post above the room
@@ -2768,6 +3615,7 @@ void fm_vr_poll(sys573 *board, uint64_t frame) {
         s_prev = now;
     }
     autoplay_update();
+    { static uint32_t s_n; if ((s_n++ & 63u) == 0) s_disp_lines = psx_mod_display_height(); }
     static uint32_t s_recentre_seen;
     if (s_vr_state == 1 && s_recentre_seen != s_recentre_request) {
         s_recentre_seen = s_recentre_request;

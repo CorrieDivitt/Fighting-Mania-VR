@@ -908,6 +908,150 @@ Read from the EXE (capstone in the cloud; the EXE staged from work\). **Neither 
 
 User: autoplay "works well", "happy with the performance for now"; lock in all changes (A/B switch, mirror vsync back on by default, pad-lamp shader cut, controller-profile polling on events, hitch instrumentation, host sampler switch, lighter settings, page-by-page Start-to-skip, autoplay button). Committed as fork `8b75590b` and game repo `9f504ea`.
 
+### 2026-11-21 21:40: picture looks (CRT, screen glow, screen place) built; pop-out sprites: feasible, census tool ready
+
+User picked options 2, 3, 5 and 6 from the ideas list and asked whether individual game sprites (GOOD!, MISS...) can be pulled out to the pads: "very hard to look at the screen and the pads at the same time". **All uncommitted, not yet on the headset.**
+
+**Built (fm_vr.c, fm_vr_model.c/.h), checked in the cloud preview with one of the user's own fight screenshots as the picture:**
+- **Picture panel:** a third plate far right (x = SLIDER_X + 2 plate widths = 0.735 m, beside the hand panel), three round buttons with lit labels (SCREEN / CRT / GLOW, drawn with the monitor's font) and three dots each; a glove steps a setting 0 -> 1 -> 2 -> 0. Saved in vr_settings.txt (`screen`, `crt`, `glow`); `FM573_VR_SCREEN`, `FM573_VR_CRT`, `FM573_VR_GLOW` set them for one run; `PICTURE ...` lines in the play log. The autoplay plate got an AUTO label.
+- **SCREEN (option 5):** 0 = the cabinet's 20-inch monitor (0.406 x 0.305 m, 0.28 m behind the pad plane); 1 = big tube filling the recess at the glass (0.64 x 0.48 m, centre 1.30 m); 2 = big and close (same size, 0.045 m behind the pad plane, centre 1.265 m = the pads' middle row). Found on the way: resting pads point toward the player and swing in front of the screen when lit, so on the monitor most of the picture is hidden behind lit pads; the big picture shows above, below and between them. Not done: the "no cabinet, giant screen" idea.
+- **CRT (option 2), shader mode 11:** 0 = the plain picture (as before); 1 subtle (default); 2 strong. The picture bows as on a bulging tube with round, darker corners; bright parts bleed (8 taps); scanlines (one per game line: `psx_mod_display_height()`, read on the emulation thread; 240 if unknown) and phosphor stripes (330 triads) that fade out by `fwidth` when finer than about 2 headset pixels, so they cannot shimmer; the glass shows the room's lamps as small moving highlights (an additive pass, highlights only, sharpness 220).
+- **GLOW (option 3):** the picture is averaged into 2 x 2 zones on the graphics card (shader mode 12 into a 2 x 2 target, 64 taps per zone) and read back through two pixel buffers one frame later (no waiting). Each zone is a one-sided lamp in front of the picture (reach 0.55 m, strong 0.85 m; colour = zone average ^1.6 x 1.5 or 2.6; eased 50 ms up / 110 ms down so flashes do not strobe). It replaces the constant monitor glow lamp; 0 = that constant glow as before. MAX_LIGHTS 32 -> 40 (the den was already at the cap). Known simplification: the shader lights both sides of a surface, so a pad's front brightens although the screen is behind it.
+- tools/vr_preview.c: `FM573_PREVIEW_PICTURE=file.ppm` puts a picture on the preview's screen (a P6 PPM; never commit a screenshot); stub for psx_mod_display_height.
+- Checked: preview self-test PASS; renders of the three screen places, glow off/normal/strong in a dark room, CRT off/subtle/strong close up, the panel with its labels. Not measured: the GPU cost on the headset (8 more lamps at most, one tiny extra draw per frame).
+
+**Sharper art (option 6), found in the runtime, nothing changed:**
+- Texture filtering: `PSX_TEXTURE_FILTER=1` (bilinear; 0 nearest is what runs now; 2 is for 3D polygons). **`play_vr_smooth.bat`** (new, not in git) = play_vr_test.bat with it, for the user to compare.
+- HD texture packs (hd_texture_pack.cpp: replacements by texture hash, dumping, `PSXRECOMP_HD_TEXTURE_ROOT`; built-in feature psx.hd-textures): the tracker of texture uploads is hard-coded to 1024 x 512 video memory (`kVramHeight = 512`), and the 573 has 1024 x 1024, so the lower half would not be tracked. Needs fork work before a pack can be tried; only ever from the user's own dumps.
+
+**Pop-out sprites: feasible.** What the code shows:
+- The game's picture is all 2D layers (the user's screenshots, work\r6\fight_screens.png): background, the opponent, six on-screen fist icons at the left and right edges (one per pad), GOOD! labels beside the icon that was hit, the combo counter, the top bar (life bars, timer, special attack).
+- The runtime executes every GPU packet one by one (gpu.c) and knows its packet address in game memory, its texture page, palette, UVs and screen position; it already tags packets by address for other purposes (psx_mod_tag_hud_primitive and friends). The renderer and the XR scene share GL objects.
+- It also keeps a ring of every GPU command per frame with the code address that built it, readable over the debug server (TCP 127.0.0.1:4370, on by default in this build: `gpu_ring_stats`, `gpu_frame_dump`, `vram_peek`, `screenshot_file`).
+- So: new fork work, in two parts. (1) Classify: a rule table (texture source in video memory, or the building function) marks a packet as belonging to a layer; gpu.c skips it in the main picture. (2) Show: either draw marked packets into a separate transparent layer picture that the scene gets as a second texture (simplest in the scene, one depth per layer), or hand the scene the list of marked sprites so fm_vr.c draws each one itself from the video-memory texture at any place and depth (most flexible: GOOD! beside the real pad that was hit). Decide after the census.
+- **Census tool (ready): `tools/gpu_census.py`** (Python only) + **`play_vr_census.bat`** (not in git): while the game runs it saves, every 4 s, 30 times, `logs\census\shot_NNN.json` (the frame's GPU commands), `shot_NNN.png` (the picture) and the video memory in 128 x 128 cells (`vram_*.bin`, big-endian 16-bit words, rewritten only when changed). Tested against a mock server; not yet against the real one. From a census: which sprites exist, where their textures sit, which code draws them, whether the places are the same in every fight.
+
+### 2026-11-21 22:07: headset feedback on the picture looks; two more screen places; census needs a debug build
+
+User (play_20261121_220054 / _220443): "That looked really good." Screen options good; CRT good (ended on 1 = subtle, "the second setting should be the default": it already is); glow good but too strong; could not tell smooth from sharp sprites (so `PSX_TEXTURE_FILTER=1` is dropped as an improvement; play_vr_smooth.bat can be ignored).
+
+**Changed (fm_vr.c, uncommitted, preview-checked, self-test PASS):**
+- **Glow levels:** 0 off, 1 soft (new: gain 0.75, reach 0.45 m), 2 full (the old "normal": gain 1.5, reach 0.55 m). The old strong level is gone. Reach grows with the picture's width (x (w / 0.64)^0.9, at most 3x wide).
+- **SCREEN now has five places** (`SCREEN_MODES`; five dots; `FM573_VR_SCREEN` 0-4):
+  - 3 **floating**: the cabinet mesh, marquee, topper, card, glass, coin lamp and status lights are not drawn (`SCREEN_BARE`); the pads with their hinge brackets, Start/Select on a small shelf, and the six side plates with their controls stay (the plates and slider tracks are drawn as plain boxes). A 1.6 x 1.2 m tube (CRT look as chosen, dark casing) hangs 0.75 m behind the pad plane, centre 1.40 m.
+  - 4 **projector**: also no cabinet; the picture is 3.0 x 2.25 m on the wall behind where the cabinet stood (3 cm off the wall at depth ROOM_BACK, centre 1.30 m), flat and a touch dimmer (no CRT look, no glass reflections).
+  - Marquee and topper lamps are off in both. Both rooms (den, arcade) use the same wall.
+- Not yet seen on the headset.
+
+**Census did not record:** the user's build has `PSX_DEBUG_TOOLS=OFF` (build\port\CMakeCache.txt), so the GPU command ring is compiled out; logs\census is empty. **New `F:\FightingMania\build_fm_census.bat`** (not in git) configures and builds a second copy with `-DPSX_DEBUG_TOOLS=ON` into `build\port_dbg` (a full first-time build; the normal build is untouched), and `play_vr_census.bat` now runs that copy with `PSX_DEBUG_SERVER=1` (and says so if it is missing). Not yet run.
+
+### 2026-11-21 22:29: census copy built; the recorder had a protocol bug (fixed)
+
+- The user built the census copy (build\port_dbg, PSX_DEBUG_TOOLS=ON, about 10 minutes) and ran play_vr_census.bat (play_20261121_222722, autoplay on): the console shows "debug server LISTENING on 127.0.0.1:4370", but logs\census stayed empty.
+- **Cause, in tools/gpu_census.py:** the runtime's debug server takes ONE command per connection (io_thread_main: read a line, reply, close), and answers `ping` itself with id 0. The script kept one connection open and waited for a reply with its own id, so it never got past the ping. Fixed: a new connection per command, any reply line accepted, errors written to logs\census\census_error.txt. Tested against a mock that behaves like the real server. No rebuild needed.
+- The user tried the new screens and glow in play_20261121_221553 (glow stepped through all three, screens up to 3 = floating, left on floating); no comments yet.
+
+### 2026-11-21 22:37: first sprite census read (logs\census, 21 shots, one fight vs Zeed incl. a special attack)
+
+The fixed recorder worked (the last error in census_error.txt is only the game closing). Read in the cloud with a GP0 decoder; **new `tools/census_sheet.py N`** makes a contact sheet of shot N (each sprite cut out of the recorded video memory, with draw order, screen place, texture page and palette) into logs\census\sheet_NNN.png (needs numpy + Pillow).
+
+Findings:
+- The packets come from DrawOTag (recorded func 0xF40, ra 0x8011D684 for every packet), so the **building code is not known per sprite**: classify by texture. Packet addresses (0x0021xxxx) are a reused double buffer: not usable as keys either.
+- Drawing offset (GP0 E5) is the screen centre: x + 160; y + 120 on the visible picture (the frame buffers sit at y 0 / 240 in the 1024 x 1024 VRAM). Draw order (OT): background 823, opponent 923-963, HUD 1011-1022 (higher = on top).
+- Everything on the fight screen is a separately textured quad (GP0 0x2C/0x2E, 4-bit or 8-bit palettes) or an 8 x 8 sprite (0x64, the CREDIT/COIN text, page (320,256)):
+  - **GOOD!**: page (384,0), uv (96,216) 64 x 32, palette (480,235), OT 1013. Seen 8 times in 14 fight shots, always the same texture. Its screen place gives the pad: x ~185 (right column) or ~65 (left), y ~103 top, ~143 middle, ~184 bottom.
+  - **Fist icons** (one per pad): page (320,0), uv (0 or 47,160) 48 x 48, OT 1013; left x 8-56, right x 264-312; y 96 / 136 / 176. The palette changes when the icon lights (448,218 / 464,218 / 496,218).
+  - **Combo number** page (448,0) palette (448,239) (digits 24 x 40 at x 140-180, y 180); **COMBO** label page (384,0) uv (32,240); **SPECIAL ATTACK** badge page (448,0) uv (192,180); top bar, life bars, timer digits, KENSHIRO/ZEED names, round lights all on pages (320,0)/(384,0)/(448,0), OT 1019-1020.
+  - Opponent: pages (832,0)/(896,0), 8-bit; background: pages (512,512)/(512,768) 8-bit.
+  - Not yet seen in the census: MISS (none happened), "Strike 30 times!" / "N punches left!" banners (shots 19-20 have them; not yet decoded), the boss stages.
+- So per-sprite pop-out is practical with texture rules (page + uv rectangle, optionally palette), e.g. GOOD! -> the pad from its screen place.
+
+### 2026-11-21 22:48: pop-out GOOD!/BAD! and combo built (sprite layers in the fork; POP plate)
+
+User: start with GOOD! and the combo; GOOD! "should appear right where the surface of the pad was", no extra fade; the combo "as deep as the back face of the pads"; option buttons on the left to test copy (drawn twice) and move (only popped out). **All uncommitted, preview-checked only.**
+
+**Second census** (logs\census shots 22-51: boot, title, the training stage with the old master, then fight 1): new sprites found: **BAD!** page (384,0) texels (176,176)-(255,215), same size and places as GOOD!; the training stage's big GOOD!/LATE/x are elsewhere (not decoded). Combo digits: all palette (448,239), 24 x 40, on page (448,0) row v 172-211 (u in 32-px steps, not in digit order) plus one on page (384,0) (176,0)-(199,39); COMBO label (384,0) (32,240)-(79,255).
+
+**Fork (psxrecomp573 gpu.c + mod_plugins.h): sprite layers.**
+- `psx_mod_sprite_rules(rules, n)` (any thread; taken at the next vblank): each rule = texture page base (VRAM px), inclusive texel rect, optional palette (clut_x -1 = any), a layer tag, `hide`.
+- In `gp0_execute_command`, after the census ring: textured quads 0x2C-0x2F and textured rects 0x64-67/74-77/7C-7F are matched (`sl_draw`); a match is decoded from the CPU copy of VRAM (`vram[]`, 4/8/15-bit, palette, texel 0 = transparent) into RGBA (up to 128 x 64) with its four corners on the picture (vertex + draw offset - draw area top-left) and their texel coordinates; `hide` skips the draw.
+- At `gpu_vblank_tick` (`sl_vblank`) the frame's list is published (only frames in which the game drew; a spin lock guards the hand-over); `psx_mod_sprite_frame(out, max, &seq)` copies it (any thread).
+- Limits: up to 32 rules, 32 sprites per frame; a texture the game rendered with the GPU (not uploaded) may read stale from `vram[]`.
+
+**Game (fm_vr.c):**
+- `pop_rules_apply()`: layer 1 GOOD!/BAD!, layer 2 combo digits + COMBO label; per setting 0 off (no rule), 1 copy (rule, shown on the picture too), 2 move (rule with hide). Default 2 (move) for both; saved `pop_good` / `pop_combo`; `FM573_VR_POP_GOOD` / `FM573_VR_POP_COMBO`; `POP ...` lines in the play log.
+- `pop_update()` (eye 0): on a new sequence copies the sprites and uploads each to its own texture (rows flipped). `pop_draw()` after the pads, shader mode 13 (texture, texels with alpha < 0.5 discarded, unlit, brightness from the GP0 colour).
+- GOOD!/BAD!: the pad from where the game put it (centre x >= 160 right column; y < 139 top, < 180 middle, else bottom); drawn on that pad's face at the opening it had while lit (`s_pad_lit_out`, kept every frame while its lamp is on), 0.030 m in front of PAD_FACE (the shell bulges past it), 0.003 m per picture pixel (GOOD! about 0.19 x 0.10 m), upright and readable on both columns. It stays where the face was while the pad swings back.
+- Combo: on the pad plane (deck z 0.004 = the pads' back faces), keeping its layout from the picture around the picture's centre height, 0.0025 m per pixel (a digit 6 x 10 cm); it sits between the middle and bottom rows in the middle.
+- **POP plate**: a fourth plate far left beyond AUTO (`POPPANEL_X` = -(SLIDER_X + 3 plate widths) = -0.855 m), two buttons with labels GOOD and COMBO and three dots each; drawn in the bare screen modes too.
+- vr_preview.c: `FM573_PREVIEW_SPRITES=file` feeds sprites (made from the census in the cloud).
+- Checked: gpu.c compiles (gcc, SDL2 headers); preview self-test PASS; renders with real GOOD!/BAD!/digits/COMBO from the census on their pads and the pad plane, and the POP plate.
+
+### 2026-11-21 23:10: pop-out tuned after the first headset test
+
+First test: works well. Changes (port/fm_vr.c only):
+- GOOD!/BAD! are 25% smaller (POP_JUDGE_M_PER_PX 0.00225) and sit at the hit pad's back plate (POP_JUDGE_Z 0.004 in the pad frame at its lit opening), which the pad has swung away from by the time the label shows.
+- The combo sits halfway from the pad plane to the screen (POP_COMBO_BACK 0.5 x the screen mode's depth).
+- Dotted rim around the popped sprites: the sprite data was clean; the sprites were drawn on a 1 mm box and its thin sides smeared the edge texels into a dotted outline. They are now drawn on a flat card (s_card, the cube's front face only).
+
+### 2026-11-21 23:45: depth layers, straight GOOD!, combo glitch fixed
+
+Second headset test: the smaller GOOD! was good, but on early or late hits it was buried in the pad (it copied the pad's lit angle), and the combo digits sometimes jumped back onto the screen (usually the second digit).
+
+- GOOD!/BAD! are now a straight card facing the player, centred where the pad is when fully open, at the back plates. While that pad is still open the card sits POP_JUDGE_CLEAR (12 mm) in front of the pad's nearest face.
+- Combo glitch: the fork published the sprite list at every vblank. A frame whose drawing straddled a vblank was split across two lists, so one digit was missing from each list. The list is now published at the game's buffer flip (GP1 05h to a new display address), and at vblank only for a game that has not flipped for 8 vblanks.
+- Depth layers (the user's request): background stays in the picture, the enemy one step in front, the upper HUD two steps in front, with equal spacing.
+  - Classified by the game's draw order, not texture: the enemy's textures change per stage, but the ordering-table rank (gp0_ot_rank, tracked in normal builds too) is the same on both fight stages in the census (background 823, enemy 923 and 963, HUD 1011-1020, credit text 1021-1022).
+  - Fork rule fields added: ot0/ot1 (rank range), y_max (lowest picture row), page_x = PSX_MOD_SPRITE_ANY_PAGE (any texture).
+  - Rules: enemy = ranks 900-999; HUD = 1011-1020 with bottom row at most 80 (the fist icons and GOOD! share those ranks lower down). Only while the game is in play (byte 0x80180A2C == 3), re-applied when that changes.
+  - Sprites can be up to 256x256 now and their texels live in a shared pool (PSX_MOD_SPRITE_POOL, 512K texels, double-buffered and swapped at publish); psx_mod_sprite_frame takes a pool buffer. SL_MAX_SPRITES 96.
+  - Additive sprites (semi with blend mode 1, e.g. the HUD sparks) are drawn additively.
+  - Not on these layers: CRT look and screen glow (they apply to the picture only).
+- DEPTH button on the POP plate (third row; rows now 1.300/1.150/1.000 like the picture plate): 5 levels, 0 off, 20/40/70/110 mm between layers for the 0.64 m picture, scaled with picture width. Default 2. Saved as pop_depth; env FM573_VR_POP_DEPTH.
+- vr_preview's stub follows the new API (and stubs psx_mod_read_byte as "in play").
+- Files: handoff_pop_3 (fm_vr.c dea85fbe, fm_vr_model.h 21fbfbe6, vr_preview.c 5591e5a4, gpu.c dbb317e2, mod_plugins.h 158872fc).
+
+### 2026-11-22 00:20: general depth rule for every screen; all four judgement labels on the pads
+
+Test of 23:45: the straight GOOD! was liked. Some sprites still jumped to the screen, and the stage-2 boss did not pop out (stages 1 and 3 did).
+
+Causes: the fork matched only flat textured quads (0x2C-0x2F) and textured rectangles. The census shows the game also draws untextured shaded quads (0x3A, 164 in the fight shots, likely gauge fills), shaded triangles (0x32), lines (0x42, 0x52) and untextured rectangles. Those stayed on the screen while the HUD around them moved forward. The boss fell outside the enemy rank rule.
+
+Fork (gpu.c sprite layers, mod_plugins.h):
+- Every polygon (GP0 0x20-0x3F: flat or shaded, 3 or 4 corners, textured or not), single lines (polylines are not caught) and all rectangles can match. Per-corner colours, flags (textured, raw, line), nv corners.
+- Draw-order key = (DrawOTag list number in the frame << 11) | rank. gpu_ws_begin_linked_list counts the lists; they are reset at publish.
+- Rule flag keep_base: the frame's first key (the background) never matches; it stays in the picture, which is the backmost layer anyway, and is never decoded.
+- A draw is hidden only if it made it into the list (no room: it stays in the picture). SL_MAX_SPRITES 1024, pool 1M texels, decode with a local palette copy.
+
+Game (fm_vr.c):
+- Judgement rule: page (384,0) u 96-255 v 176-255 holds OK!, BAD!, GOOD! and MISS (OK! 96,176; BAD! 176,176; GOOD! 96,216; MISS 176,216). All four go to the pads.
+- General rule (DEPTH > 0): any page, keep_base, hide. Every distinct key in the frame is a layer; layer n sits n steps in front of the picture (+3 mm). Steps: 20/40/60/80 mm (k_pop_step), default 40. More than 16 layers share 16 steps' depth.
+- Drawn by pop_draw_layers(), after the gloves and before the monitor glass: real polygons (lines as 1-pixel quads) from one 2048x2048 atlas (shelf-packed per frame, nearest filtering), one vertex buffer, shader mode 14 (atlas texel or none, times the game's colours). Drawn in the game's order without depth writes, so the game's order decides what covers what and the scene's depth still hides them behind gloves and pads. Blend: average (alpha 0.5), add, subtract (glBlendEquation, optional), add a quarter.
+- GOOD/COMBO in copy mode also draw on their general layer, since the picture is now behind the layers.
+- The enemy/HUD rank rules and the in-play gate from 23:45 are gone.
+- Files: handoff_pop_4 (fm_vr.c de5c5bef, vr_preview.c 1e8e4b72, gpu.c f5c14b47, mod_plugins.h 62d311c6; fm_vr_model.h unchanged 21fbfbe6).
+
+### 2026-11-22 00:45: wall screen mode, combo digits by palette, attached parts keep their parent's layer
+
+Test of 00:20: "not bad". Numbers still jumped back to the screen, and boss mouths in cutscenes floated in front of the boss.
+
+- New SCREEN mode 4, "wall": projected on the back wall like the projector, but at the floating size (1.6 x 1.2 m, centre 1.40 m). The projector is now mode 5. SCREEN_MODES 6; SCREEN_WALL means "from mode 4 on" (flat picture, no CRT look). A "screen 4" saved before this change now opens as wall.
+- Combo digits: the game swaps digits into free texture slots as needed (the census had only six digits on page (448,0) and a 2 on page (384,0)). Digits outside the old texture rectangle fell through to the general rule, so they sat on their general layer near the screen. They are now matched by their palette (448,239) on any page; nothing else in the census uses that palette.
+- Attached parts (pop_layers_compute): a general draw whose middle and four points a quarter in from its corners all land on opaque texels of draws of one lower key takes that key's layer, so a boss's mouth or eyes stay on the boss. The test uses opaque texels, not bounding boxes, so a fist icon beside the enemy keeps its own layer. It looks back at most 160 draws and works on upright quads (corners 0 and 3 opposite). Recomputed for each new frame and when a setting changes. Layer numbers are then the distinct remaining keys, still evenly spaced.
+- Files: handoff_pop_5 (fm_vr.c 8778480b). The fork is unchanged since 00:20 (gpu.c f5c14b47, mod_plugins.h 62d311c6).
+
+### 2026-11-22 01:15: credit text on the back layer, PADS see-through slider, CABINET button
+
+Test of 00:45: "that's better". The CREDIT/coin text along the bottom was inconsistent: it sat on its own top layers (ranks 1021-1022), or the attached-parts rule pulled it onto a lower layer when it lay on solid art.
+
+- KEEP rule (POP_LAYER_KEEP): page (320,256) (the 8x8 font), ranks 1021-1023, hide 0. It matches before the general rule, so the text stays in the picture (the back layer) always; pop_general ignores it.
+- PADS slider (fourth plate on the right, track at SLIDER_X4 = SLIDER_X + 3 plate widths; plate in fm_vr_model.c; cyan knob; PADS label at the top): 0 = solid, top = alpha PAD_SEE_MIN_ALPHA 0.15. The slider code now handles SLIDERS 4. Saved as pad_see; env FM573_VR_PAD_SEE (0..1).
+  - Drawing: while solid, the pads are drawn as before. When see-through, draw_pads draws only the hinge brackets, and draw_pads_see_through runs after the general layers and before the glass: a depth-only pass, then the colour blended with depth writes off, so only each pad's nearest surface shows.
+  - The general layers also write their depth (a colour-masked second draw) whenever the pads are see-through, so a layer in front of a pad still covers it.
+  - The lit lamp stays more solid (alpha 0.5 + a/2) so lit pads still read.
+- CABINET button: fourth row on the picture plate (rows 1.32/1.20/1.08/0.96), two dots. s_cab_on replaces "screen mode >= SCREEN_BARE" everywhere the cabinet is concerned (cabinet mesh, marquee lights, topper, glass, status lights, the bare plates); the floating tube's casing still follows mode 3. Pressing SCREEN sets the cabinet to that mode's usual state (on for 0-2, off for 3-5), then CABINET overrides. Saved as cabinet; settings files from before follow the screen mode. Env FM573_VR_CABINET; FM573_VR_SCREEN alone also brings its usual cabinet. With the cabinet off, both sides now get four plates.
+- Files: handoff_pop_6 (fm_vr.c 0c41876a, fm_vr_model.c 0b13388c, fm_vr_model.h 95069e95). The fork is unchanged since 00:20.
+
 ### Next session
 
 State at the end of the 2026-11-21 evening session (about 21:30): all changes committed: fork psxrecomp573 `sys573` at `8b75590b`, game repo `main` at `9f504ea` (submodule bumped) plus this handoff update. **Push from the assistant's VM is still blocked (403, tried again); the user pushes, fork first:** `cd /d F:\FightingMania\repo\psxrecomp && git push origin sys573`, then `cd /d F:\FightingMania\repo && git push origin main`. Git in the bridge shell needs delete permission (device_request_delete_permission on F:\FightingMania) or it leaves .lock files; run it with `-c core.autocrlf=true` and add files by name.
@@ -917,7 +1061,7 @@ How to hand files to the user's PC: stage every hand-off under a NEW folder in /
 Testing tools: play log per session (`repo\logs\play_*.txt`), `tools\analyse_play_log.py` (A/B table, `--compare`, autoplay count), `play_vr_test.bat` (console + run report), `play_vr_ab.bat` (mirror vsync A/B, 30 s blocks), `play_vr_bench.bat` (glove benchmark, 2 rounds), `play_vr_test_light.bat` (now the same as play_vr_test.bat), performance monitor (B held 1 s; touch its screen to switch the A/B mode), MARK = left menu button, **autoplay button on the far-left plate**, the hitch lines in console_last.txt (`XR hitch`, `desktop swap hitch`, > 22 ms, `PSX_XR_HITCH_MS`) and `EMU gap` / `PROBE late` lines in the play log. Performance now: about 0.12-0.16 late frames/s on the 4090 + Quest 3 at 120 Hz via Virtual Desktop, scene GPU 2.6 ms. **Close MSI Afterburner and other GPU monitors before playing** (they caused the once-a-second hitch).
 
 Open, in the user's order:
-1. **Next session starts with (user's choice): explore interesting ways to use VR to make the game look better.** Starting ideas to put to the user (none decided):
+1. **In progress (2026-11-21 21:40 entry above): the picture looks (CRT / glow / screen place; waiting for the user's headset test) and the pop-out sprites (waiting for a census run: play_vr_census.bat, then design the layer feature in the fork).** Earlier list, for reference: explore interesting ways to use VR to make the game look better. Starting ideas to put to the user (none decided):
    - *The picture on the cabinet monitor:* a CRT look on the virtual tube (scanlines, phosphor mask, slight glass curvature and reflection, bloom of bright parts onto the bezel). The game picture is a texture drawn by fm_vr.c, so this is shader work on our side, no runtime change.
    - *Depth from the game's own layers:* the runtime has a stereo/"layer separation" path (phase 9, t901): the 2D background, characters and effects pushed to different depths behind the glass, or the picture "popping out". Needs a look at what the runtime's stereo pair path offers for this game.
    - *The game's light spilling into the room:* sample the picture's average colour per region and use it as lamps (like the marquee light), so fights flash on the cabinet, gloves and walls.
