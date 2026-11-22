@@ -229,7 +229,7 @@ void fm_sfx_init(float volume) {
     s_volume = volume;
     s_state = -1;
     sfx_log("starting (volume %.2f)", (double)volume);
-    if (volume <= 0.0f) { sfx_log("cabinet sounds off (FM573_VR_SFX=0)"); return; }
+    if (volume <= 0.0f) sfx_log("cabinet sounds silent (volume 0); the stream opens anyway so the menu can turn them up");
     /* The game normally has audio up already; if not, start it. NB: psx_sdl.h
      * maps SDL_InitSubSystem to the SDL2 convention in both builds (0 = ok);
      * reading SDL3's true-on-success there made this give up every time
@@ -302,3 +302,9 @@ void fm_sfx_play(int kind, float gain, float pan) {
     unlock();
 }
 #endif
+
+/* The cabinet sounds' volume, any time (0 silent .. 2). */
+void fm_sfx_set_volume(float volume) {
+    s_volume = volume < 0.0f ? 0.0f : volume > 2.0f ? 2.0f : volume;
+}
+float fm_sfx_volume(void) { return s_volume; }

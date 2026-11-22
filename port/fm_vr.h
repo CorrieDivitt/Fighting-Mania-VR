@@ -19,6 +19,8 @@ uint32_t fm_vr_pads(void);
 int fm_vr_pad_pushes(float limit[SYS573_PAD_COUNT], float velocity[SYS573_PAD_COUNT]);
 /* Cabinet buttons held on the Touch controllers (SYS573_BTN_* bits). */
 uint32_t fm_vr_buttons(void);
+/* fm_board.c: Start skips the warning screens (set >= 0 to change, < 0 to ask). */
+int fm_board_skip_warnings(int set);
 
 /* Test hook (tools/vr_preview.c): draw one eye of the cabinet scene into the
  * bound framebuffer with no headset. */

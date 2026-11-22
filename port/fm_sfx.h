@@ -15,6 +15,8 @@ enum {
 
 /* Open the stream (once; later calls do nothing). volume: 0 silent .. 2. */
 void fm_sfx_init(float volume);
+void fm_sfx_set_volume(float volume);   /* any time: 0 silent .. 2 */
+float fm_sfx_volume(void);
 /* Start a sound. pan: -1 left .. +1 right. Safe from any thread. */
 void fm_sfx_play(int kind, float gain, float pan);
 

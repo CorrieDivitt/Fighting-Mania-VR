@@ -380,6 +380,13 @@ static void fast_boot_cancel(void) {
 #define FMW_WARN_PHASE    0x80182848u
 #define FMW_WARN_COUNT    0x8018284Au
 static int s_skip_on = -1;
+/* The pause menu's switch (fm_vr.c): set >= 0 to turn the skip on or off,
+ * negative only to ask. FM573_SKIP_WARNINGS=0 still sets the starting value. */
+int fm_board_skip_warnings(int set) {
+    if (s_skip_on < 0) { const char *e = getenv("FM573_SKIP_WARNINGS"); s_skip_on = !(e && *e == '0'); }
+    if (set >= 0) s_skip_on = set ? 1 : 0;
+    return s_skip_on;
+}
 static int s_start_was, s_start_eaten;
 
 static uint32_t skip_warnings(uint32_t held) {

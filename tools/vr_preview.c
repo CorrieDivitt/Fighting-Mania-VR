@@ -41,6 +41,9 @@ static int s_buzzes;
 int psx_mod_openxr_haptic(uint32_t h, float a, uint32_t ms) { (void)h; (void)a; (void)ms; s_buzzes++; return 0; }
 void psx_mod_openxr_recenter(void) {}
 uint32_t psx_mod_display_height(void) { return 240; }
+int psx_mod_hold(int (*keep)(void *), void *user) { (void)keep; (void)user; return 0; }
+void sys573_set_pad_speed(sys573 *s, double units) { (void)s; (void)units; }
+int fm_board_skip_warnings(int set) { static int on = 1; if (set >= 0) on = set; return on; }
 /* Sprite layers: FM573_PREVIEW_SPRITES=file gives the game's sprites
  * (int32 count; per sprite int32 layer, w, h, float x0, y0, x1, y1 on the
  * picture, then w*h RGBA). Made from a census with your own game; never commit one. */

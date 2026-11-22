@@ -1066,6 +1066,51 @@ Tracker review (stale statuses fixed):
 - Stale notes fixed: t705 and t508 (both committed), t516.
 - Still open: t209 attack patterns, t517 upstream issues, t603 full play-through, t704 disc check and first-launch build, t709 headset floor, t714, t715, t515 (Vulkan 2 MB), phase 8 (Quest), t903 (region).
 
+### 2026-11-22 01:45: pause menu with every option; option plates on an arc round the player, foldable
+
+User: cancel the texture packs (t714). The cabinet art is locked in where it is (the instruction card stays on the yellow panel). Keep the physical 3D plates and add a pause menu with all their options plus the behind-the-scenes test settings. Move the plates out onto a radius round the player, facing them, each with a line icon that folds it away. The user chose: left Menu button opens it; thumbsticks only.
+
+Fork (psxrecomp573):
+- psx_mod_hold(keep, user) in main.cpp (mod_plugins.h): holds the guest on the emulation thread while keep() says so, with the same quieting as the netplay admit barrier (freeze_heartbeat_set_paused, starvation_watchdog_heartbeat, SDL_PumpEvents; a quit request ends it). The OpenXR scene thread keeps drawing; frame_pacing.c's bounded catch-up resyncs afterwards. main.cpp cannot be compiled in the cloud (toml.hpp missing); the new function was checked on its own.
+
+Game:
+- Plates: the side-plate geometry moved out of fm_model_cabinet into fm_model_plate(b, k) (k 0-3 right from the cabinet out: room lights, hands, picture, pads see-through; 4-7 left: pad lamps, blacklight, autoplay, pop-out).
+  - plates_layout() gives each plate a frame that takes its old cabinet-frame coordinates to an arc: radius s_plate_r (0.80 m; FM573_VR_PLATE_R or the menu), centred where the player stands (s_stand in front of the roll), first plate at 45 degrees, each next one a plate's width + 18 mm further round, turned to face the player; heights unchanged.
+  - All the plate code (sliders, hands, autoplay, picture, pop-out, labels, their lamps) uses s_plate[k] instead of s_cab. The perf monitor rides plate 0.
+  - Plates are drawn whether or not the cabinet is (the old bare-mode plate boxes are gone).
+  - Fold icon: a tab with a line just above each plate (FOLD_Y). Touch it from above to fold the plate to the icon, again to unfold. The line glows brighter while folded. Saved as plates_folded (bitmask); "UNFOLD ALL PLATES" in the menu.
+- Pause menu: the left Menu button opens and closes it 0.6 m in front of the head (level, turned to face the player) and pauses the game: fm_vr_poll calls psx_mod_hold until it closes, letting go if the headset stops drawing for 2 s.
+  - Controls: either stick up/down chooses (repeat after 0.4 s, then every 0.12 s), left/right changes, A or X opens or does, B goes back (from the first page it closes).
+  - While open: no game buttons, and the X-hold (glove fit) and B-hold (perf monitor) are ignored.
+  - The log MARK moved into the menu (Testing page).
+  - Text is drawn with the perf font into a 512x512 texture; glyphs ! + < > added.
+  - Test hook: FM573_VR_MENU_OPEN=page opens it at start (vr_preview).
+- Pages and lines:
+  - Picture: screen, CRT, glow, cabinet.
+  - Pop-out and depth: GOOD/BAD/OK/MISS, combo, depth.
+  - Room and lights: room (den/arcade, rebuilt live), room lights, blacklight, topper sign, instruction card, marquee light, marquee fix (FM573_VR_DOT).
+  - Hands and gloves: hands, fit the gloves, cords, cord length.
+  - Pads: pad lamps, see-through, pad weight (flex), punch rule (push/touch), pad motor speed (60-300, real 120; sys573_set_pad_speed on the emulation thread).
+  - Sound and haptics: vibration, cabinet sounds volume (fm_sfx_set_volume; the stream now opens even at 0), hit sound.
+  - Place and comfort: recentre, stand distance, eye height, floor adjust, headset floor, plates distance, unfold all.
+  - Testing: performance monitor, autoplay, autoplay fastest/slowest, Start skips warnings (fm_board_skip_warnings), desktop mirror vsync, drop a log mark.
+- All saved in vr_settings.txt as they change. settings_load now runs before the env reads, and each env variable still overrides the saved value for one run.
+- Not in the menu (start-up only): the runtime's PSX_* settings in the .bat files (internal resolution, supersampling, host sampler), FM573_DATA / LOG / SCRIPT / DIP / FAST_BOOT / BENCH / AB.
+- Files: handoff_menu_1. Fork: main.cpp 5bec2720, mod_plugins.h 40c92efb. Game: fm_vr.c 766d6312, fm_vr.h fbd8150d, fm_vr_model.c edd48acf, fm_vr_model.h f8636a73, fm_sfx.c 2eaff5cc, fm_sfx.h a8bbb7ca, fm_board.c c84b3a7a, tools/vr_preview.c d18998d2.
+
+### 2026-11-22 02:10: marquee brightness, plates slide round the circle, headset view loss logged
+
+Test of 01:45. Three things came up.
+
+- Once, the VR view went back to Virtual Desktop while the game kept running in the flat window. CAUSE (user, 01:14): not a crash, but Virtual Desktop's own gesture: double-tapping the left controller's Menu button returns to the VD desktop. The pause menu uses that button, so opening and closing it quickly can trigger it; B also closes the menu. In play_20261122_010057.txt the headset drew a steady 120 fps up to 66.6 s, then the log just stops. The pause there (46.8 to 48.4 s) had resumed fine, so the pause isn't implicated. The console file had already been overwritten by the next run.
+  - Now fm_vr_poll (emulation thread) logs "XR LOST" when the headset hasn't drawn for 1.5 s while the game runs, and "XR BACK" when it draws again. If it happens again, keep console_last.txt before restarting: it holds the runtime's OpenXR messages.
+  - Also seen: about one second of late headset frames (15-88 ms) right after resuming from a pause, while the game caught up (61 fps briefly). Not fixed yet.
+- The marquee option wasn't what it looked like. "MARQUEE LIGHT" scaled only the coloured light the dots throw on the bezel, bar tops and gloves, which is hard to see.
+  - It is now MARQUEE BRIGHTNESS (25-200%): a new shader uniform u_mq scales the dot display itself (mode 3), and the same s_mq_gain still scales the light.
+  - The "MARQUEE FIX" line (FM573_VR_DOT: mirror/flip/swap colours, a fallback from when the wiring was being worked out) is gone from the menu; the env switch stays.
+- Plates slide along their circle: PLACE AND COMFORT > PLATES AROUND YOU sets the first plate's angle, 30 to 140 degrees from straight ahead (default 45). Both sides move together, so they can sit beside you or behind your view. Below about 40 degrees they can reach into the cabinet. Saved as plate_angle; env FM573_VR_PLATE_ANGLE.
+- File: handoff_menu_2 (fm_vr.c only); the rest is unchanged since handoff_menu_1.
+
 ### Next session
 
 State at the end of the 2026-11-21 evening session (about 21:30): all changes committed: fork psxrecomp573 `sys573` at `8b75590b`, game repo `main` at `9f504ea` (submodule bumped) plus this handoff update. **Push from the assistant's VM is still blocked (403, tried again); the user pushes, fork first:** `cd /d F:\FightingMania\repo\psxrecomp && git push origin sys573`, then `cd /d F:\FightingMania\repo && git push origin main`. Git in the bridge shell needs delete permission (device_request_delete_permission on F:\FightingMania) or it leaves .lock files; run it with `-c core.autocrlf=true` and add files by name.

@@ -207,6 +207,8 @@ GLF(PFNGLFRAMEBUFFERTEXTURE2DPROC, glFramebufferTexture2D)
 GLF(PFNGLMAPBUFFERRANGEPROC, glMapBufferRange)
 GLF(PFNGLUNMAPBUFFERPROC, glUnmapBuffer)
 GLF(PFNGLBLENDEQUATIONPROC, glBlendEquation)    /* optional: the game's subtractive sprites */
+GLF(PFNGLDELETEBUFFERSPROC, glDeleteBuffers)    /* optional: rebuilding the room from the pause menu */
+GLF(PFNGLDELETEVERTEXARRAYSPROC, glDeleteVertexArrays)
 
 static int gl_load(void) {
 #define L(name) if (!(p_##name = (void *)SDL_GL_GetProcAddress(#name))) return 0;
@@ -225,6 +227,8 @@ static int gl_load(void) {
     p_glMapBufferRange = (PFNGLMAPBUFFERRANGEPROC)SDL_GL_GetProcAddress("glMapBufferRange");
     p_glUnmapBuffer = (PFNGLUNMAPBUFFERPROC)SDL_GL_GetProcAddress("glUnmapBuffer");
     p_glBlendEquation = (PFNGLBLENDEQUATIONPROC)SDL_GL_GetProcAddress("glBlendEquation");
+    p_glDeleteBuffers = (PFNGLDELETEBUFFERSPROC)SDL_GL_GetProcAddress("glDeleteBuffers");
+    p_glDeleteVertexArrays = (PFNGLDELETEVERTEXARRAYSPROC)SDL_GL_GetProcAddress("glDeleteVertexArrays");
     p_glGenQueries = (PFNGLGENQUERIESPROC)SDL_GL_GetProcAddress("glGenQueries");
     p_glBeginQuery = (PFNGLBEGINQUERYPROC)SDL_GL_GetProcAddress("glBeginQuery");
     p_glEndQuery = (PFNGLENDQUERYPROC)SDL_GL_GetProcAddress("glEndQuery");
@@ -278,7 +282,7 @@ static const char *k_fs =
     "in vec3 v_nrm; in vec2 v_uv; in vec3 v_col; in vec3 v_wpos; out vec4 o;\n"
     "uniform vec4 u_color; uniform int u_mode; uniform int u_linear; uniform sampler2D u_tex;\n"
     "uniform int u_nl; uniform vec4 u_lpos[40]; uniform vec3 u_lcol[40]; uniform vec4 u_ldir[40];\n"
-    "uniform vec2 u_dots; uniform vec3 u_eye; uniform vec4 u_front; uniform float u_glow; uniform vec2 u_spec; uniform float u_time;\n"
+    "uniform vec2 u_dots; uniform vec3 u_eye; uniform vec4 u_front; uniform float u_glow; uniform vec2 u_spec; uniform float u_time; uniform float u_mq;\n"
     "uniform vec4 u_crt;\n"   /* the game picture as a CRT: strength 0..2, scanlines, phosphor triads across, curvature */
     /* Room patterns (modes 4, 5): neon shapes scattered one per cell of a
      * grid, each cell's shape, colour, size, place and turn from a hash of
@@ -378,7 +382,8 @@ static const char *k_fs =
     "      if (nc.x < 0.0 || nc.y < 0.0 || nc.x >= u_dots.x || nc.y >= u_dots.y) continue;\n"
     "      vec2 n = texture(u_tex, (nc + 0.5) / u_dots).rg;\n"
     "      vec2 d = g - vec2(dx, dy);\n"
-    "      c += dot_colour(n) * max(n.r, n.g) * 0.28 * exp(-4.5 * dot(d, d)); } }\n"
+    "      c += dot_colour(n) * max(n.r, n.g) * 0.28 * exp(-4.5 * dot(d, d)); }\n"
+    "    c *= u_mq; }\n"   /* marquee brightness (pause menu) */
     "  else { vec3 n = normalize(v_nrm); vec3 l = vec3(0.0), sp = vec3(0.0); vec3 vd = normalize(u_eye - v_wpos);\n"
     "    if (dot(n, vd) < 0.0) n = -n;\n"
     "    for (int i = 0; i < u_nl; i++) { vec3 d = u_lpos[i].xyz - v_wpos; float r2 = dot(d, d);\n"
@@ -479,7 +484,7 @@ static const float k_cube[] = {
 
 static int s_ready = -1;            /* -1 not tried, 0 failed, 1 ready */
 static GLuint s_prog;
-static GLint u_mvp, u_model, u_color, u_mode, u_linear, u_tex, u_nl, u_lpos, u_lcol, u_ldir, u_dots, u_eye, u_front, u_glow, u_spec, u_time, u_crt;
+static GLint u_mvp, u_model, u_color, u_mode, u_linear, u_tex, u_nl, u_lpos, u_lcol, u_ldir, u_dots, u_eye, u_front, u_glow, u_spec, u_time, u_crt, u_mq;
 static sys573 *s_board;
 static volatile uint32_t s_vr_pads;     /* pads a fist is on, bit = pad */
 static volatile uint32_t s_vr_touch;    /* cabinet buttons a glove is on (SYS573_BTN_*) */
@@ -554,6 +559,25 @@ static volatile uint32_t s_recentre_request;
 /* A drawable: its own VAO/VBO, FM_VTX floats per vertex (pos, normal, uv,
  * colour). */
 typedef struct { GLuint vao, vbo; GLsizei count; } fm_mesh;
+static mat4 s_vp, s_cab, s_deck;   /* view-projection; cabinet frame; pad plane */
+/* Option plates (fm_model_plate): each one's frame takes the cabinet-frame
+ * coordinates it was designed in (beside the side panels) to its place on
+ * an arc round the player, turned to face them (plates_layout). A folded
+ * plate shows only its line icon. */
+static mat4 s_plate[PLATES];
+static fm_mesh s_plate_mesh[PLATES];
+static uint32_t s_plates_folded;     /* bit k: plate k folded to its icon (saved) */
+static float s_plate_r = 0.80f;      /* arc radius round the player, metres (FM573_VR_PLATE_R) */
+static float s_plate_a0 = 0.785f;    /* angle of the first plate from straight ahead, radians (45 degrees; FM573_VR_PLATE_ANGLE) */
+#define PLATE_A_MIN 30.0f            /* degrees: beside the cabinet (smaller angles reach into it) */
+#define PLATE_A_MAX 140.0f           /* degrees: behind you (the last plates meet at 180) */
+static int plate_at(float x) {       /* the plate a cabinet-frame x lies on */
+    int i = (int)floorf((fabsf(x) - CAB_W * 0.5f) / SLIDER_PLATE_W);
+    i = i < 0 ? 0 : i > 3 ? 3 : i;
+    return (x > 0 ? 0 : 4) + i;
+}
+static int plate_open(int k) { return !(s_plates_folded & (1u << k)); }
+static int s_menu_open;               /* the pause menu is open (pause menu section) */
 static fm_mesh s_card, s_cube, s_cyl, s_prism, s_pad_shell, s_pad_led, s_cabinet, s_room, s_room_floor, s_room_walls, s_glove[2];
 static int s_glove_plain;   /* 1: the stand-in glove (it carries its own colours) */
 /* Hand options, cycled with the hand panel on the cabinet's right side.
@@ -604,7 +628,7 @@ static float s_card_on = 1.0f;       /* FM573_VR_CARD: 0 hides the instruction c
 static float s_cord_on = 0.0f, s_cord_len = CORD_LEN;   /* FM573_VR_CORDS (off by default until the options menu), FM573_VR_CORD_LEN */
 static float s_topper_col[2][3];     /* average colour of the left and right halves of the topper art */
 static int s_dot_flags;     /* FM573_VR_DOT: 1 mirror left-right, 2 upside down, 4 swap red and green */
-static float s_mq_gain = 1.0f;   /* FM573_VR_MARQUEE_LIGHT */
+static float s_mq_gain = 1.0f;   /* marquee brightness: its dots and the light they throw (pause menu; FM573_VR_MARQUEE_LIGHT) */
 static float s_blacklight = 1.0f; /* FM573_VR_BLACKLIGHT (draw_room) */
 
 static GLuint compile(GLenum type, const char *src) {
@@ -630,6 +654,13 @@ static void mesh_upload(fm_mesh *m, const float *v, size_t vertices) {
     p_glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, stride, (void *)(6 * sizeof(float)));
     p_glVertexAttribPointer(3, 3, GL_FLOAT, GL_FALSE, stride, (void *)(8 * sizeof(float)));
     m->count = (GLsizei)vertices;
+}
+
+/* Let a mesh go (to build it again). */
+static void mesh_free(fm_mesh *m) {
+    if (m->vbo && p_glDeleteBuffers) p_glDeleteBuffers(1, &m->vbo);
+    if (m->vao && p_glDeleteVertexArrays) p_glDeleteVertexArrays(1, &m->vao);
+    m->vao = m->vbo = 0; m->count = 0;
 }
 
 /* Upload vertices given as `in_stride` floats each (6: pos, normal; 8: + uv;
@@ -866,6 +897,12 @@ static int s_headset_floor;       /* FM573_VR_HEADSET_FLOOR: use the runtime's f
 static float s_glove_fwd, s_glove_up;   /* glove fit: slid forward along the fist / raised, metres */
 static float s_haptic_gain = 1.0f;      /* FM573_VR_HAPTICS */
 static int s_success_sound;             /* FM573_VR_SUCCESS_SOUND=1: the bright sound on a hit the game takes */
+static float s_sfx_vol = 1.0f;          /* cabinet sounds' volume 0..2 (FM573_VR_SFX; pause menu) */
+static float s_pad_speed;               /* pad motor speed, game units/s; 0 = the board's own (FM573_PAD_SPEED) */
+static volatile int s_pad_speed_apply;  /* hand s_pad_speed to the board on the emulation thread */
+static int s_auto_lo = 60, s_auto_hi = 140;   /* autoplay's delay after a pad lights, ms (FM573_AUTOPLAY_MS) */
+static int s_skip_saved = -1;           /* Start skips the warning screens: saved choice, -1 none */
+static int s_vsync_saved = -1;          /* desktop mirror vsync: saved choice, -1 none (runtime default) */
 
 /* A vibration on one controller, scaled by FM573_VR_HAPTICS. */
 static void buzz(uint32_t hand, float amp, uint32_t ms) {
@@ -898,6 +935,29 @@ static void settings_load(void) {
         if (!strcmp(key, "screen") && v >= 0.0f && v < (float)SCREEN_MODES) s_screen_mode = (int)v;
         if (!strcmp(key, "cabinet")) { s_cab_on = v > 0.5f; s_cab_saved = 1; }
         if (!strcmp(key, "pad_see") && v >= 0.0f && v <= 1.0f) s_pad_see = v;
+        if (!strcmp(key, "plates_folded") && v >= 0.0f && v < 256.0f) s_plates_folded = (uint32_t)v;
+        if (!strcmp(key, "plate_r") && v >= 0.5f && v <= 1.5f) s_plate_r = v;
+        if (!strcmp(key, "plate_angle") && v >= PLATE_A_MIN && v <= PLATE_A_MAX) s_plate_a0 = v / 57.29578f;
+        if (!strcmp(key, "room")) s_room_style = v > 0.5f ? 1 : 0;
+        if (!strcmp(key, "topper") && v >= 0.0f && v <= 2.0f) s_topper_gain = v;
+        if (!strcmp(key, "card")) s_card_on = v > 0.5f ? 1.0f : 0.0f;
+        if (!strcmp(key, "marquee_light") && v >= 0.0f && v <= 4.0f) s_mq_gain = v;
+        if (!strcmp(key, "dot") && v >= 0.0f && v <= 7.0f) s_dot_flags = (int)v;
+        if (!strcmp(key, "cords")) s_cord_on = v > 0.5f ? 1.0f : 0.0f;
+        if (!strcmp(key, "cord_len") && v >= 0.8f && v <= 3.0f) s_cord_len = v;
+        if (!strcmp(key, "pad_flex") && v >= 0.0f && v <= 4.0f) s_flex = v;
+        if (!strcmp(key, "pad_snap")) s_pad_snap = v > 0.5f;
+        if (!strcmp(key, "pad_speed") && v >= 20.0f && v <= 2000.0f) { s_pad_speed = v; s_pad_speed_apply = 1; }
+        if (!strcmp(key, "haptics") && v >= 0.0f && v <= 1.0f) s_haptic_gain = v;
+        if (!strcmp(key, "sfx") && v >= 0.0f && v <= 2.0f) s_sfx_vol = v;
+        if (!strcmp(key, "success_sound")) s_success_sound = v > 0.5f;
+        if (!strcmp(key, "stand") && v >= 0.0f && v <= 1.5f) s_stand = v;
+        if (!strcmp(key, "eye_height") && v >= 0.5f && v <= 2.5f) s_eye_height = v;
+        if (!strcmp(key, "headset_floor")) s_headset_floor = v > 0.5f;
+        if (!strcmp(key, "auto_lo") && v >= 0.0f && v <= 2000.0f) s_auto_lo = (int)v;
+        if (!strcmp(key, "auto_hi") && v >= 0.0f && v <= 2000.0f) s_auto_hi = (int)v;
+        if (!strcmp(key, "skip_warnings")) s_skip_saved = v > 0.5f;
+        if (!strcmp(key, "mirror_vsync")) s_vsync_saved = v > 0.5f;
         if (!strcmp(key, "crt") && v >= 0.0f && v <= 2.0f) s_crt = (int)v;
         if (!strcmp(key, "glow") && v >= 0.0f && v <= 2.0f) s_glow = (int)v;
         if (!strcmp(key, "pop_good") && v >= 0.0f && v <= 2.0f) s_pop_good = (int)v;
@@ -918,9 +978,19 @@ static void settings_save(void) {
     settings_path(path, sizeof path);
     FILE *f = fopen(path, "w");
     if (!f) return;
-    fprintf(f, "floor %.4f\nlight %.4f\nlamp %.4f\nblacklight %.4f\nhand %d\nperf %d\nglove_pitch %.2f\nglove_fwd %.4f\nglove_up %.4f\nscreen %d\ncrt %d\nglow %d\npop_good %d\npop_combo %d\npop_depth %d\ncabinet %d\npad_see %.3f\n",
+    fprintf(f, "floor %.4f\nlight %.4f\nlamp %.4f\nblacklight %.4f\nhand %d\nperf %d\nglove_pitch %.2f\nglove_fwd %.4f\nglove_up %.4f\nscreen %d\ncrt %d\nglow %d\npop_good %d\npop_combo %d\npop_depth %d\ncabinet %d\npad_see %.3f\nplates_folded %u\nplate_r %.3f\n",
             (double)s_floor_adjust, (double)s_light, (double)s_lamp, (double)s_blacklight, s_hand, s_perf_on,
-            (double)(s_glove_pitch / 0.0174533f), (double)s_glove_fwd, (double)s_glove_up, s_screen_mode, s_crt, s_glow, s_pop_good, s_pop_combo, s_pop_depth, s_cab_on, (double)s_pad_see);
+            (double)(s_glove_pitch / 0.0174533f), (double)s_glove_fwd, (double)s_glove_up, s_screen_mode, s_crt, s_glow, s_pop_good, s_pop_combo, s_pop_depth, s_cab_on, (double)s_pad_see,
+            (unsigned)s_plates_folded, (double)s_plate_r);
+    fprintf(f, "room %d\ntopper %.2f\ncard %d\nmarquee_light %.2f\ndot %d\ncords %d\ncord_len %.2f\npad_flex %.2f\npad_snap %d\n"
+               "haptics %.2f\nsfx %.2f\nsuccess_sound %d\nstand %.3f\neye_height %.3f\nheadset_floor %d\nauto_lo %d\nauto_hi %d\n",
+            s_room_style, (double)s_topper_gain, s_card_on > 0.5f, (double)s_mq_gain, s_dot_flags, s_cord_on > 0.5f, (double)s_cord_len,
+            (double)s_flex, s_pad_snap, (double)s_haptic_gain, (double)s_sfx_vol, s_success_sound, (double)s_stand, (double)s_eye_height,
+            s_headset_floor, s_auto_lo, s_auto_hi);
+    fprintf(f, "plate_angle %.1f\n", (double)(s_plate_a0 * 57.29578f));
+    if (s_pad_speed > 0.0f) fprintf(f, "pad_speed %.1f\n", (double)s_pad_speed);
+    if (s_skip_saved >= 0) fprintf(f, "skip_warnings %d\n", s_skip_saved);
+    if (s_vsync_saved >= 0) fprintf(f, "mirror_vsync %d\n", s_vsync_saved);
     fclose(f);
 }
 
@@ -958,6 +1028,48 @@ static void log_open(void) {
              getenv("FM573_PAD_SPEED") ? getenv("FM573_PAD_SPEED") : "(default)");
 }
 
+/* The room (den or arcade), built again when the pause menu changes it. */
+static void room_build(void) {
+    fm_mesh *const all[5] = { &s_room, &s_den, &s_den_glow, &s_den_screen, &s_den_posters };
+    for (int i = 0; i < 5; i++) mesh_free(all[i]);
+    fm_vbuf b;
+    fm_vbuf_init(&b);
+    if (s_room_style == 1) fm_model_room_den(&b); else fm_model_room(&b);
+    if (b.count) mesh_upload(&s_room, b.v, b.count);
+    fm_vbuf_free(&b);
+    if (s_room_style == 1) {
+        void (*const build[4])(fm_vbuf *) = { fm_model_den, fm_model_den_glow, fm_model_den_screen, fm_model_den_posters };
+        fm_mesh *const dst[4] = { &s_den, &s_den_glow, &s_den_screen, &s_den_posters };
+        for (int i = 0; i < 4; i++) {
+            fm_vbuf_init(&b);
+            build[i](&b);
+            if (b.count) mesh_upload(dst[i], b.v, b.count);
+            fm_vbuf_free(&b);
+        }
+    }
+}
+
+/* The artwork from the user's photos, loaded when first wanted (at start,
+ * or when the pause menu turns the topper or the card on). */
+static void art_ensure(void) {
+    static int s_tried_topper, s_tried_card;
+    if (s_topper_gain > 0.0f && !s_art_topper && !s_tried_topper) {
+        s_tried_topper = 1;
+        s_art_topper = tex_load("vr_art_topper.fmt", s_topper_col);
+        if (s_art_topper && !s_topper.count) {
+            fm_vbuf b;
+            fm_vbuf_init(&b);
+            fm_model_topper(&b);
+            if (b.count) mesh_upload(&s_topper, b.v, b.count);
+            fm_vbuf_free(&b);
+        }
+    }
+    if (s_card_on > 0.0f && !s_art_card && !s_tried_card) {
+        s_tried_card = 1;
+        s_art_card = tex_load("vr_art_card.fmt", NULL);
+    }
+}
+
 static int gl_setup(void) {
     if (!gl_load()) return 0;
     GLuint vs = compile(GL_VERTEX_SHADER, k_vs), fs = compile(GL_FRAGMENT_SHADER, k_fs);
@@ -988,6 +1100,7 @@ static int gl_setup(void) {
     u_glow = p_glGetUniformLocation(s_prog, "u_glow");
     u_spec = p_glGetUniformLocation(s_prog, "u_spec");
     u_time = p_glGetUniformLocation(s_prog, "u_time");
+    u_mq = p_glGetUniformLocation(s_prog, "u_mq");
     u_crt = p_glGetUniformLocation(s_prog, "u_crt");
     u_dots = p_glGetUniformLocation(s_prog, "u_dots");
     mesh_upload_from(&s_cube, k_cube, sizeof k_cube / (8 * sizeof(float)), 8, 0);
@@ -1013,33 +1126,20 @@ static int gl_setup(void) {
     fm_model_cabinet(&b);
     if (b.count) mesh_upload(&s_cabinet, b.v, b.count);
     fm_vbuf_free(&b);
-    s_topper_gain = env_float("FM573_VR_TOPPER", 1.0f, 0.0f, 2.0f);
-    s_card_on = env_float("FM573_VR_CARD", 1.0f, 0.0f, 1.0f);
-    s_cord_on = env_float("FM573_VR_CORDS", 0.0f, 0.0f, 1.0f);
-    s_cord_len = env_float("FM573_VR_CORD_LEN", CORD_LEN, 0.8f, 3.0f);
-    if (s_topper_gain > 0.0f) s_art_topper = tex_load("vr_art_topper.fmt", s_topper_col);
-    if (s_card_on > 0.0f) s_art_card = tex_load("vr_art_card.fmt", NULL);
-    if (s_art_topper) {
+    for (int k = 0; k < PLATES; k++) {
         fm_vbuf_init(&b);
-        fm_model_topper(&b);
-        if (b.count) mesh_upload(&s_topper, b.v, b.count);
+        fm_model_plate(&b, k);
+        if (b.count) mesh_upload(&s_plate_mesh[k], b.v, b.count);
         fm_vbuf_free(&b);
     }
-    { const char *r = getenv("FM573_VR_ROOM"); s_room_style = (r && (*r == 'a' || *r == 'A' || *r == '0')) ? 0 : 1; }
-    fm_vbuf_init(&b);
-    if (s_room_style == 1) fm_model_room_den(&b); else fm_model_room(&b);
-    if (b.count) mesh_upload(&s_room, b.v, b.count);
-    fm_vbuf_free(&b);
-    if (s_room_style == 1) {
-        void (*const build[4])(fm_vbuf *) = { fm_model_den, fm_model_den_glow, fm_model_den_screen, fm_model_den_posters };
-        fm_mesh *const dst[4] = { &s_den, &s_den_glow, &s_den_screen, &s_den_posters };
-        for (int i = 0; i < 4; i++) {
-            fm_vbuf_init(&b);
-            build[i](&b);
-            if (b.count) mesh_upload(dst[i], b.v, b.count);
-            fm_vbuf_free(&b);
-        }
-    }
+    settings_load();   /* first: the env variables below override saved settings for one run */
+    s_topper_gain = env_float("FM573_VR_TOPPER", s_topper_gain, 0.0f, 2.0f);
+    s_card_on = env_float("FM573_VR_CARD", s_card_on, 0.0f, 1.0f);
+    s_cord_on = env_float("FM573_VR_CORDS", s_cord_on, 0.0f, 1.0f);
+    s_cord_len = env_float("FM573_VR_CORD_LEN", s_cord_len, 0.8f, 3.0f);
+    art_ensure();
+    { const char *r = getenv("FM573_VR_ROOM"); if (r && *r) s_room_style = (*r == 'a' || *r == 'A' || *r == '0') ? 0 : 1; }
+    room_build();
     fm_vbuf_init(&b);
     fm_model_room_floor(&b);
     if (b.count) mesh_upload(&s_room_floor, b.v, b.count);
@@ -1048,17 +1148,16 @@ static int gl_setup(void) {
     fm_model_room_walls(&b);
     if (b.count) mesh_upload(&s_room_walls, b.v, b.count);
     fm_vbuf_free(&b);
-    s_eye_height = env_float("FM573_VR_HEIGHT", FM_VR_EYE_HEIGHT, 0.5f, 2.5f);
-    { const char *h = getenv("FM573_VR_HEADSET_FLOOR"); s_headset_floor = h && *h && *h != '0'; }
-    settings_load();
+    s_eye_height = env_float("FM573_VR_HEIGHT", s_eye_height, 0.5f, 2.5f);
+    { const char *h = getenv("FM573_VR_HEADSET_FLOOR"); if (h && *h) s_headset_floor = *h != '0'; }
     s_floor_adjust = env_float("FM573_VR_FLOOR", s_floor_adjust, -1.5f, 1.5f);
-    s_stand = env_float("FM573_VR_STAND", FM_VR_STAND, 0.0f, 1.5f);
+    s_stand = env_float("FM573_VR_STAND", s_stand, 0.0f, 1.5f);
     s_light = env_float("FM573_VR_LIGHT", s_light, 0.0f, LIGHT_MAX);
     s_lamp = env_float("FM573_VR_LAMP", s_lamp, 0.0f, LAMP_MAX);
-    { const char *h = getenv("FM573_VR_PAD_SNAP"); s_pad_snap = h && *h && *h != '0'; }
-    s_flex = env_float("FM573_VR_PAD_FLEX", 1.0f, 0.0f, 4.0f);
-    s_dot_flags = (int)env_float("FM573_VR_DOT", 0.0f, 0.0f, 7.0f);
-    s_mq_gain = env_float("FM573_VR_MARQUEE_LIGHT", 1.0f, 0.0f, 4.0f);
+    { const char *h = getenv("FM573_VR_PAD_SNAP"); if (h && *h) s_pad_snap = *h != '0'; }
+    s_flex = env_float("FM573_VR_PAD_FLEX", s_flex, 0.0f, 4.0f);
+    s_dot_flags = (int)env_float("FM573_VR_DOT", (float)s_dot_flags, 0.0f, 7.0f);
+    s_mq_gain = env_float("FM573_VR_MARQUEE_LIGHT", s_mq_gain, 0.0f, 4.0f);
     s_blacklight = env_float("FM573_VR_BLACKLIGHT", s_blacklight, 0.0f, BLACKLIGHT_MAX);
     {
         static const uint8_t blank[SYS573_DOT_ROWS * SYS573_DOT_COLS * 4];
@@ -1082,6 +1181,8 @@ static int gl_setup(void) {
     { const char *ev = getenv("FM573_VR_SCREEN"); if (ev && *ev && !getenv("FM573_VR_CABINET")) s_cab_on = s_screen_mode < SCREEN_BARE; }
     s_cab_on = env_float("FM573_VR_CABINET", (float)s_cab_on, 0.0f, 1.0f) > 0.5f;
     s_pad_see = env_float("FM573_VR_PAD_SEE", s_pad_see, 0.0f, 1.0f);
+    s_plate_r = env_float("FM573_VR_PLATE_R", s_plate_r, 0.5f, 1.5f);
+    s_plate_a0 = env_float("FM573_VR_PLATE_ANGLE", s_plate_a0 * 57.29578f, PLATE_A_MIN, PLATE_A_MAX) / 57.29578f;
     s_crt = (int)env_float("FM573_VR_CRT", (float)s_crt, 0.0f, 2.0f);
     s_glow = (int)env_float("FM573_VR_GLOW", (float)s_glow, 0.0f, 2.0f);
     s_pop_good = (int)env_float("FM573_VR_POP_GOOD", (float)s_pop_good, 0.0f, 2.0f);
@@ -1091,9 +1192,15 @@ static int gl_setup(void) {
     if (s_ab_period > 0.0f && s_ab_period < 5.0f) s_ab_period = 5.0f;
     log_open();
     s_glove_pitch = env_float("FM573_VR_GLOVE_PITCH", s_glove_pitch / 0.0174533f, -FIT_PITCH_MAX, FIT_PITCH_MAX) * 0.0174533f;
-    s_haptic_gain = env_float("FM573_VR_HAPTICS", 1.0f, 0.0f, 1.0f);
-    { const char *h = getenv("FM573_VR_SUCCESS_SOUND"); s_success_sound = h && *h && *h != '0'; }
-    fm_sfx_init(env_float("FM573_VR_SFX", 1.0f, 0.0f, 2.0f));
+    s_haptic_gain = env_float("FM573_VR_HAPTICS", s_haptic_gain, 0.0f, 1.0f);
+    { const char *h = getenv("FM573_VR_SUCCESS_SOUND"); if (h && *h) s_success_sound = *h != '0'; }
+    s_sfx_vol = env_float("FM573_VR_SFX", s_sfx_vol, 0.0f, 2.0f);
+    fm_sfx_init(s_sfx_vol);
+    { const char *e = getenv("FM573_AUTOPLAY_MS"); int a, b2;
+      if (e && sscanf(e, "%d,%d", &a, &b2) == 2 && a >= 0 && b2 >= a && b2 <= 2000) { s_auto_lo = a; s_auto_hi = b2; } }
+    if (getenv("FM573_PAD_SPEED") && *getenv("FM573_PAD_SPEED")) s_pad_speed_apply = 0;   /* the board took the env value */
+    if (s_skip_saved >= 0 && !getenv("FM573_SKIP_WARNINGS")) fm_board_skip_warnings(s_skip_saved);
+    if (s_vsync_saved >= 0 && !getenv("PSX_OPENXR_MIRROR_VSYNC") && s_ab_period <= 0.0f) psx_mod_openxr_mirror_vsync(s_vsync_saved);
     return s_cube.count > 0 && s_cabinet.count > 0;
 }
 
@@ -1127,6 +1234,23 @@ static void m_point_into(const mat4 *m, const float p[3], float out[3]) {
  * the cabinet's front is s_stand ahead of it. The floor is s_eye_height below
  * the head at recentre (or, with FM573_VR_HEADSET_FLOOR=1, the runtime's own
  * floor level), moved by s_floor_adjust: what the player set with the grips. */
+/* Each plate on an arc of radius s_plate_r round where the player stands
+ * (s_stand in front of the roll), the first s_plate_a0 from straight ahead,
+ * the next ones a plate's width (and a little) further round, each turned
+ * to face the player; heights are kept. */
+static void plates_layout(void) {
+    const float pz = s_stand - ROLL_DEPTH;                 /* the player, in the cabinet frame */
+    const float step = (SLIDER_PLATE_W + 0.018f) / s_plate_r;
+    for (int k = 0; k < PLATES; k++) {
+        const float sx = k < 4 ? 1.0f : -1.0f, xc = sx * (CAB_W * 0.5f + ((float)(k & 3) + 0.5f) * SLIDER_PLATE_W);
+        const float th = sx * (s_plate_a0 + (float)(k & 3) * step);
+        mat4 m = m_translate(s_plate_r * sinf(th), 0, pz - s_plate_r * cosf(th));
+        m = m_mul(m, m_rot_y(-th));
+        m = m_mul(m, m_translate(-xc, 0, SLIDER_DEPTH));
+        s_plate[k] = m_mul(s_cab, m);
+    }
+}
+
 static mat4 cabinet_frame(const PSXModOpenXRSceneEye *e) {
     float q[4] = { 0, 0, 0, 1 };
     float px = 0, py = 0, pz = 0;
@@ -1156,7 +1280,7 @@ static mat4 cabinet_frame(const PSXModOpenXRSceneEye *e) {
     return m_mul(m_mul(m_translate(px, floor_y + s_floor_adjust, pz), m_quat(q)), m_translate(0, 0, -s_stand));
 }
 
-static mat4 s_vp, s_cab, s_deck;   /* view-projection; cabinet frame; pad plane */
+
 
 static void draw_mesh_a(const fm_mesh *mesh, mat4 model, float r, float g, float b, float a, int mode) {
     if (!mesh->count) return;
@@ -1492,10 +1616,10 @@ static void lights_update(uint8_t lamps) {
                       s_topper_col[i][0] * k, s_topper_col[i][1] * k, s_topper_col[i][2] * k);
             light_one_sided(&s_cab, 0.040f);
         }
-    if (s_autoplay)   /* the autoplay button's green glow */
-        light_add(&s_cab, AUTOPANEL_X, AUTOPANEL_BTN_Y + 0.05f, -(SLIDER_DEPTH - 0.10f), 0.10f, 0.10f, 0.55f, 0.18f);
+    if (s_autoplay && plate_open(6))   /* the autoplay button's green glow */
+        light_add(&s_plate[6], AUTOPANEL_X, AUTOPANEL_BTN_Y + 0.05f, -(SLIDER_DEPTH - 0.10f), 0.10f, 0.10f, 0.55f, 0.18f);
     /* A small lamp in the hand panel's window, so the turning hand shows. */
-    light_add(&s_cab, HANDPANEL_X, HANDPANEL_WIN_Y + 0.07f, -(SLIDER_DEPTH - 0.12f), 0.10f, 0.60f, 0.60f, 0.65f);
+    if (plate_open(1)) light_add(&s_plate[1], HANDPANEL_X, HANDPANEL_WIN_Y + 0.07f, -(SLIDER_DEPTH - 0.12f), 0.10f, 0.60f, 0.60f, 0.65f);
     if (lamps & SYS573_LAMP_START)
         light_add(&s_cab, 0, BUTTON_Y + 0.06f, -BUTTON_DEPTH, 0.09f, 0.15f, 0.8f, 0.25f);
     if (lamps & SYS573_LAMP_SELECT)
@@ -1736,6 +1860,7 @@ static float slider_x(int i) { return i == 0 ? SLIDER_X : i == 1 ? -SLIDER_X : i
 static void sliders_update(const mat4 glove[2], const int glove_ok[2]) {
     for (int i = 0; i < SLIDERS; i++) {
         float x = slider_x(i);
+        if (!plate_open(plate_at(x))) { s_slider_hand[i] = -1; continue; }
         float knob_y = SLIDER_Y0 + (SLIDER_Y1 - SLIDER_Y0) * slider_pos(i);
         for (int hnd = 0; hnd < 2; hnd++) {
             if (s_slider_hand[i] >= 0 && s_slider_hand[i] != hnd) continue;
@@ -1746,7 +1871,7 @@ static void sliders_update(const mat4 glove[2], const int glove_ok[2]) {
             int near_plate = 0;
             if (glove_ok[hnd]) {
                 m_point(&glove[hnd], 0, 0, GLOVE_BALL_Z, ball);
-                m_point_into(&s_cab, ball, c);
+                m_point_into(&s_plate[plate_at(x)], ball, c);
                 float reach = s_slider_hand[i] == hnd ? 0.11f : 0.058f;    /* a held knob is not dropped easily; the two left tracks are 0.12 m apart */
                 near_plate = fabsf(c[0] - x) < reach && c[2] > -SLIDER_DEPTH - 0.03f &&
                              c[2] < -SLIDER_DEPTH + GLOVE_BALL_R + 0.05f &&
@@ -1865,7 +1990,7 @@ static uint32_t s_fit_prev_buttons[2];
 static float stick_dz(float v) { return fabsf(v) < 0.2f ? 0.0f : (v - (v > 0 ? 0.2f : -0.2f)) / 0.8f; }
 
 static void glove_fit_update(const PSXModOpenXRInput *in, float dt) {
-    uint32_t b0 = in->focused ? in->buttons[0] : 0, b1 = in->focused ? in->buttons[1] : 0;
+    uint32_t b0 = in->focused && !s_menu_open ? in->buttons[0] : 0, b1 = in->focused && !s_menu_open ? in->buttons[1] : 0;
     int x_down = (b0 & PSX_MOD_XR_PRIMARY) != 0, x_was = (s_fit_prev_buttons[0] & PSX_MOD_XR_PRIMARY) != 0;
     if (!s_fit) {
         s_fit_hold = x_down ? s_fit_hold + dt : 0.0f;
@@ -1913,10 +2038,10 @@ static int s_hp_held[2] = { -1, -1 };   /* per glove: the button it holds down (
 static void hand_panel_update(const mat4 glove[2], const int glove_ok[2]) {
     const float by[2] = { HANDPANEL_NEXT_Y, HANDPANEL_PREV_Y }, bz = -(SLIDER_DEPTH - 0.012f);
     for (int hnd = 0; hnd < 2; hnd++) {
-        if (!glove_ok[hnd] || s_fit) { s_hp_held[hnd] = -1; continue; }
+        if (!glove_ok[hnd] || s_fit || !plate_open(1)) { s_hp_held[hnd] = -1; continue; }
         float ball[3], c[3];
         m_point(&glove[hnd], 0, 0, GLOVE_BALL_Z, ball);
-        m_point_into(&s_cab, ball, c);
+        m_point_into(&s_plate[1], ball, c);
         float d[2];
         for (int k = 0; k < 2; k++) {
             float dx = c[0] - HANDPANEL_X, dy = c[1] - by[k], dz = c[2] - bz;
@@ -1945,22 +2070,73 @@ static void hand_panel_draw(void) {
     for (int k = 0; k < 2; k++) {
         int held = s_hp_held[0] == k || s_hp_held[1] == k;
         float y = k == 0 ? HANDPANEL_NEXT_Y : HANDPANEL_PREV_Y, h = held ? 0.006f : 0.014f, g = held ? 1.0f : 0.45f;
-        mat4 m = m_mul(s_cab, m_mul(m_translate(x, y, zf), m_mul(m_rot_z(k == 0 ? 1.5708f : -1.5708f), m_scale(0.032f, 0.032f, h))));
+        mat4 m = m_mul(s_plate[1], m_mul(m_translate(x, y, zf), m_mul(m_rot_z(k == 0 ? 1.5708f : -1.5708f), m_scale(0.032f, 0.032f, h))));
         draw_mesh(&s_prism, m, 0.15f * g, 0.75f * g, 0.85f * g, 2);
     }
     /* Dots: one per hand, the one in use bright. */
     float span = 0.014f * (float)(s_hand_n - 1);
     for (int i = 0; i < s_hand_n; i++) {
         float k = i == s_hand ? 1.0f : 0.18f;
-        draw_box_in(s_cab, x - span * 0.5f + 0.014f * (float)i, HANDPANEL_DOT_Y, zf + 0.001f, 0.008f, 0.008f, 0.002f, k, k, k, 2);
+        draw_box_in(s_plate[1], x - span * 0.5f + 0.014f * (float)i, HANDPANEL_DOT_Y, zf + 0.001f, 0.008f, 0.008f, 0.002f, k, k, k, 2);
     }
     /* The hand in use, small, turning in the window. */
     const fm_mesh *hm = s_hand >= 2 ? &s_hand_mesh[s_hand][0] : &s_glove[0];
     float r = s_hand == 1 ? 0.80f : s_hand == 0 ? 0.13f : 1.0f, g = s_hand == 1 ? 0.07f : s_hand == 0 ? 0.13f : 1.0f,
           b = s_hand == 1 ? 0.06f : s_hand == 0 ? 0.14f : 1.0f;
-    mat4 m = m_mul(s_cab, m_mul(m_translate(x, HANDPANEL_WIN_Y, zf + 0.055f),
+    mat4 m = m_mul(s_plate[1], m_mul(m_translate(x, HANDPANEL_WIN_Y, zf + 0.055f),
                                 m_mul(m_rot_y(s_time * 0.8f), m_mul(m_rot_x(1.5708f), m_scale(0.40f, 0.40f, 0.40f)))));
     draw_mesh(hm, m, r, g, b, 0);
+}
+
+/* ------------------------------------------------------ plate fold icons */
+/* A short line icon just above each plate: touching it folds the plate away
+ * to just that icon, touching it again brings the plate back. Saved. */
+#define FOLD_Y   (SLIDER_Y1 + 0.075f + 0.030f)   /* the icon's centre, above the plate's top */
+static int s_fold_held[2] = { -1, -1 };          /* per glove: the icon it is on */
+static float plate_centre_x(int k) {
+    return (k < 4 ? 1.0f : -1.0f) * (CAB_W * 0.5f + ((float)(k & 3) + 0.5f) * SLIDER_PLATE_W);
+}
+
+static void plates_fold_update(const mat4 glove[2], const int glove_ok[2]) {
+    for (int hnd = 0; hnd < 2; hnd++) {
+        if (!glove_ok[hnd] || s_fit) { s_fold_held[hnd] = -1; continue; }
+        float ball[3];
+        m_point(&glove[hnd], 0, 0, GLOVE_BALL_Z, ball);
+        int best = -1;
+        float best_d = 1e9f, held_d = 1e9f;
+        for (int k = 0; k < PLATES; k++) {
+            float c[3];
+            m_point_into(&s_plate[k], ball, c);
+            float dx = c[0] - plate_centre_x(k), dy = c[1] - FOLD_Y, dz = c[2] + (SLIDER_DEPTH - 0.012f);
+            float d = sqrtf(dx * dx + dy * dy + dz * dz);
+            if (k == s_fold_held[hnd]) held_d = d;
+            if (d < best_d && c[1] > FOLD_Y - 0.035f) { best_d = d; best = k; }   /* from above the plate's top only */
+        }
+        if (s_fold_held[hnd] >= 0) {
+            if (held_d > GLOVE_BALL_R + 0.035f) s_fold_held[hnd] = -1;   /* let go: lift clear */
+            continue;
+        }
+        if (best >= 0 && best_d < GLOVE_BALL_R + 0.006f && s_fold_held[1 - hnd] != best) {
+            s_fold_held[hnd] = best;
+            s_plates_folded ^= 1u << best;
+            log_line("PLATE %d %s", best, plate_open(best) ? "opened" : "folded");
+            buzz((uint32_t)hnd, 0.7f, 40u);
+            fm_sfx_play(FM_SFX_CLICK, 0.7f, best < 4 ? 0.8f : -0.8f);
+            settings_save();
+        }
+    }
+}
+
+static void plates_fold_draw(void) {
+    for (int k = 0; k < PLATES; k++) {
+        const float x = plate_centre_x(k), zf = -SLIDER_DEPTH;
+        const int open = plate_open(k), held = s_fold_held[0] == k || s_fold_held[1] == k;
+        /* A small dark tab with a line on it; the line glows brighter while
+         * the plate is folded, so it can be found again. */
+        draw_box_in(s_plate[k], x, FOLD_Y, zf - 0.006f, 0.070f, 0.026f, 0.012f, 0.045f, 0.045f, 0.050f, 0);
+        float g = held ? 1.0f : open ? 0.45f : 0.85f;
+        draw_box_in(s_plate[k], x, FOLD_Y, zf + 0.001f, 0.050f, 0.006f, 0.002f, 0.55f * g, 0.85f * g, 0.95f * g, 2);
+    }
 }
 
 /* ---------------------------------------------------------- autoplay panel */
@@ -1969,10 +2145,10 @@ static int s_ap_held[2];   /* per glove: on the autoplay button */
 static void autoplay_panel_update(const mat4 glove[2], const int glove_ok[2]) {
     const float bz = -(SLIDER_DEPTH - 0.012f);
     for (int hnd = 0; hnd < 2; hnd++) {
-        if (!glove_ok[hnd] || s_fit) { s_ap_held[hnd] = 0; continue; }
+        if (!glove_ok[hnd] || s_fit || !plate_open(6)) { s_ap_held[hnd] = 0; continue; }
         float ball[3], c[3];
         m_point(&glove[hnd], 0, 0, GLOVE_BALL_Z, ball);
-        m_point_into(&s_cab, ball, c);
+        m_point_into(&s_plate[6], ball, c);
         float dx = c[0] - AUTOPANEL_X, dy = c[1] - AUTOPANEL_BTN_Y, dz = c[2] - bz;
         float d = sqrtf(dx * dx + dy * dy + dz * dz);
         if (s_ap_held[hnd]) { if (d > GLOVE_BALL_R + 0.040f) s_ap_held[hnd] = 0; continue; }
@@ -1998,11 +2174,11 @@ static void autoplay_panel_draw(void) {
     const float x = AUTOPANEL_X, zf = -SLIDER_DEPTH;
     const int on = s_autoplay, held = s_ap_held[0] || s_ap_held[1];
     float h = held ? 0.008f : 0.018f;
-    draw_mesh(&s_cyl, m_mul(s_cab, m_mul(m_translate(x, AUTOPANEL_BTN_Y, zf), m_scale(0.040f, 0.040f, h))),
+    draw_mesh(&s_cyl, m_mul(s_plate[6], m_mul(m_translate(x, AUTOPANEL_BTN_Y, zf), m_scale(0.040f, 0.040f, h))),
               on ? 0.15f : 0.30f, on ? 0.95f : 0.30f, on ? 0.30f : 0.32f, on ? 2 : 0);
     /* A "play" triangle (a 3-sided prism has a corner on +x), green while on. */
     float k = on ? 1.0f : 0.10f;
-    draw_mesh(&s_prism, m_mul(s_cab, m_mul(m_translate(x, AUTOPANEL_ICON_Y, zf + 0.001f), m_scale(0.040f, 0.040f, 0.004f))),
+    draw_mesh(&s_prism, m_mul(s_plate[6], m_mul(m_translate(x, AUTOPANEL_ICON_Y, zf + 0.001f), m_scale(0.040f, 0.040f, 0.004f))),
               0.15f * k, 0.95f * k, 0.30f * k, 2);
     label_draw(LABEL_AUTO, x, AUTOPANEL_ICON_Y + 0.085f);
 }
@@ -2035,7 +2211,11 @@ static mat4 s_perf_at;                     /* the panel's place this frame (from
 static float s_perf_b_held;
 
 static const struct { char c; uint8_t rows[7]; } k_font[] = {
+    { '!', { 0x04, 0x04, 0x04, 0x04, 0x04, 0x00, 0x04 } },
     { '%', { 0x19, 0x19, 0x02, 0x04, 0x08, 0x13, 0x13 } },
+    { '+', { 0x00, 0x04, 0x04, 0x1F, 0x04, 0x04, 0x00 } },
+    { '<', { 0x02, 0x04, 0x08, 0x10, 0x08, 0x04, 0x02 } },
+    { '>', { 0x08, 0x04, 0x02, 0x01, 0x02, 0x04, 0x08 } },
     { '(', { 0x02, 0x04, 0x08, 0x08, 0x08, 0x04, 0x02 } },
     { ')', { 0x08, 0x04, 0x02, 0x02, 0x02, 0x04, 0x08 } },
     { '-', { 0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00 } },
@@ -2297,7 +2477,7 @@ static void label_draw(int which, float x, float y) {
     if (!s_label_tex[0]) labels_make();
     p_glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, s_label_tex[which]);
-    draw_box_in(s_cab, x, y, -(SLIDER_DEPTH - 0.0015f), 0.095f, 0.019f, 0.001f, 0.8f, 0.8f, 0.8f, 1);
+    draw_box_in(s_plate[plate_at(x)], x, y, -(SLIDER_DEPTH - 0.0015f), 0.095f, 0.019f, 0.001f, 0.8f, 0.8f, 0.8f, 1);
 }
 
 /* ----------------------------------------------------------- picture panel */
@@ -2312,10 +2492,10 @@ static const float k_pp_y[PP_BUTTONS] = { PICPANEL_ROW0_Y, PICPANEL_ROW1_Y, PICP
 static void picture_panel_update(const mat4 glove[2], const int glove_ok[2]) {
     const float bz = -(SLIDER_DEPTH - 0.012f);
     for (int hnd = 0; hnd < 2; hnd++) {
-        if (!glove_ok[hnd] || s_fit) { s_pp_held[hnd] = -1; continue; }
+        if (!glove_ok[hnd] || s_fit || !plate_open(2)) { s_pp_held[hnd] = -1; continue; }
         float ball[3], c[3], d[PP_BUTTONS];
         m_point(&glove[hnd], 0, 0, GLOVE_BALL_Z, ball);
-        m_point_into(&s_cab, ball, c);
+        m_point_into(&s_plate[2], ball, c);
         int k = 0;
         for (int i = 0; i < PP_BUTTONS; i++) {
             float dx = c[0] - PICPANEL_X, dy = c[1] - k_pp_y[i], dz = c[2] - bz;
@@ -2348,12 +2528,12 @@ static void picture_panel_draw(void) {
         int v = i == 0 ? s_screen_mode : i == 1 ? s_crt : i == 2 ? s_glow : s_cab_on;
         int held = s_pp_held[0] == i || s_pp_held[1] == i;
         float g = held ? 1.0f : 0.40f;
-        draw_mesh(&s_cyl, m_mul(s_cab, m_mul(m_translate(x, k_pp_y[i], zf), m_scale(0.027f, 0.027f, held ? 0.006f : 0.014f))),
+        draw_mesh(&s_cyl, m_mul(s_plate[2], m_mul(m_translate(x, k_pp_y[i], zf), m_scale(0.027f, 0.027f, held ? 0.006f : 0.014f))),
                   col[i][0] * g, col[i][1] * g, col[i][2] * g, 2);
         const int nd = i == 0 ? SCREEN_MODES : i == 3 ? 2 : 3;
         for (int d = 0; d < nd; d++) {
             float k = d == v ? 1.0f : 0.15f;
-            draw_box_in(s_cab, x + (nd > 5 ? 0.015f : 0.018f) * ((float)d - 0.5f * (float)(nd - 1)), k_pp_y[i] - 0.040f, zf + 0.001f, 0.009f, 0.009f, 0.002f,
+            draw_box_in(s_plate[2], x + (nd > 5 ? 0.015f : 0.018f) * ((float)d - 0.5f * (float)(nd - 1)), k_pp_y[i] - 0.040f, zf + 0.001f, 0.009f, 0.009f, 0.002f,
                         col[i][0] * k, col[i][1] * k, col[i][2] * k, 2);
         }
         label_draw(i == 3 ? LABEL_CAB : i, x, k_pp_y[i] + 0.041f);
@@ -2836,10 +3016,10 @@ static const float k_pop_y[POP_BUTTONS] = { POPPANEL_ROW0_Y, POPPANEL_ROW1_Y, PO
 static void pop_panel_update(const mat4 glove[2], const int glove_ok[2]) {
     const float bz = -(SLIDER_DEPTH - 0.012f);
     for (int hnd = 0; hnd < 2; hnd++) {
-        if (!glove_ok[hnd] || s_fit) { s_pop_held[hnd] = -1; continue; }
+        if (!glove_ok[hnd] || s_fit || !plate_open(7)) { s_pop_held[hnd] = -1; continue; }
         float ball[3], c[3], d[POP_BUTTONS];
         m_point(&glove[hnd], 0, 0, GLOVE_BALL_Z, ball);
-        m_point_into(&s_cab, ball, c);
+        m_point_into(&s_plate[7], ball, c);
         int k = 0;
         for (int i = 0; i < POP_BUTTONS; i++) {
             float dx = c[0] - POPPANEL_X, dy = c[1] - k_pop_y[i], dz = c[2] - bz;
@@ -2880,16 +3060,428 @@ static void pop_panel_draw(void) {
         int v = i == 0 ? s_pop_good : i == 1 ? s_pop_combo : s_pop_depth;
         int held = s_pop_held[0] == i || s_pop_held[1] == i;
         float g = held ? 1.0f : 0.40f;
-        draw_mesh(&s_cyl, m_mul(s_cab, m_mul(m_translate(x, k_pop_y[i], zf), m_scale(0.030f, 0.030f, held ? 0.006f : 0.014f))),
+        draw_mesh(&s_cyl, m_mul(s_plate[7], m_mul(m_translate(x, k_pop_y[i], zf), m_scale(0.030f, 0.030f, held ? 0.006f : 0.014f))),
                   col[i][0] * g, col[i][1] * g, col[i][2] * g, 2);
         const float gap = dots[i] > 3 ? 0.013f : 0.018f;
         for (int d = 0; d < dots[i]; d++) {
             float kk = d == v ? 1.0f : 0.15f;
-            draw_box_in(s_cab, x + gap * ((float)d - 0.5f * (float)(dots[i] - 1)), k_pop_y[i] - 0.048f, zf + 0.001f,
+            draw_box_in(s_plate[7], x + gap * ((float)d - 0.5f * (float)(dots[i] - 1)), k_pop_y[i] - 0.048f, zf + 0.001f,
                         0.009f, 0.009f, 0.002f, col[i][0] * kk, col[i][1] * kk, col[i][2] * kk, 2);
         }
         label_draw(i == 0 ? LABEL_GOOD : i == 1 ? LABEL_COMBO : LABEL_DEPTH, x, k_pop_y[i] + 0.050f);
     }
+}
+
+/* -------------------------------------------------------------- pause menu */
+/* The left Menu button opens (and closes) a menu in front of the player and
+ * pauses the game (fm_vr_poll holds the emulation thread with psx_mod_hold;
+ * the headset keeps drawing). Either thumbstick up/down chooses a line and
+ * left/right changes its value; A (or X) opens a page or does a line's action;
+ * B goes back, or closes the menu from the first page. Every option of the 3D
+ * plates is here, plus the settings that were only environment variables;
+ * all are saved in vr_settings.txt as they change (an env variable still
+ * overrides the saved value for one run). */
+enum { MP_MAIN, MP_PICTURE, MP_POP, MP_ROOM, MP_HANDS, MP_PADS, MP_SOUND, MP_PLACE, MP_TEST, MP_N };
+enum {
+    MI_END = -1,
+    MI_RESUME, MI_GO_PICTURE, MI_GO_POP, MI_GO_ROOM, MI_GO_HANDS, MI_GO_PADS, MI_GO_SOUND, MI_GO_PLACE, MI_GO_TEST,
+    MI_SCREEN, MI_CRT, MI_GLOW, MI_CABINET,
+    MI_POP_GOOD, MI_POP_COMBO, MI_POP_DEPTH,
+    MI_ROOM, MI_LIGHT, MI_BLACKLIGHT, MI_TOPPER, MI_CARD, MI_MQ_LIGHT, MI_DOT,
+    MI_HAND, MI_GLOVE_FIT, MI_CORDS, MI_CORD_LEN,
+    MI_LAMP, MI_PAD_SEE, MI_PAD_FLEX, MI_PAD_SNAP, MI_PAD_SPEED,
+    MI_HAPTICS, MI_SFX, MI_SUCCESS,
+    MI_RECENTRE, MI_STAND, MI_EYE, MI_FLOOR, MI_HEADSET_FLOOR, MI_PLATE_R, MI_PLATE_A, MI_UNFOLD,
+    MI_PERF, MI_AUTOPLAY, MI_AUTO_LO, MI_AUTO_HI, MI_SKIP, MI_VSYNC, MI_MARK
+};
+#define MENU_ROWS 11
+static const char *const k_mp_title[MP_N] = {
+    "PAUSED", "PICTURE", "POP-OUT AND DEPTH", "ROOM AND LIGHTS", "HANDS AND GLOVES", "PADS",
+    "SOUND AND HAPTICS", "PLACE AND COMFORT", "TESTING"
+};
+static const signed char k_mp_items[MP_N][MENU_ROWS] = {
+    { MI_RESUME, MI_GO_PICTURE, MI_GO_POP, MI_GO_ROOM, MI_GO_HANDS, MI_GO_PADS, MI_GO_SOUND, MI_GO_PLACE, MI_GO_TEST, MI_END },
+    { MI_SCREEN, MI_CRT, MI_GLOW, MI_CABINET, MI_END },
+    { MI_POP_GOOD, MI_POP_COMBO, MI_POP_DEPTH, MI_END },
+    { MI_ROOM, MI_LIGHT, MI_BLACKLIGHT, MI_TOPPER, MI_CARD, MI_MQ_LIGHT, MI_END },   /* the marquee fix (FM573_VR_DOT) stays an env switch */
+    { MI_HAND, MI_GLOVE_FIT, MI_CORDS, MI_CORD_LEN, MI_END },
+    { MI_LAMP, MI_PAD_SEE, MI_PAD_FLEX, MI_PAD_SNAP, MI_PAD_SPEED, MI_END },
+    { MI_HAPTICS, MI_SFX, MI_SUCCESS, MI_END },
+    { MI_RECENTRE, MI_STAND, MI_EYE, MI_FLOOR, MI_HEADSET_FLOOR, MI_PLATE_R, MI_PLATE_A, MI_UNFOLD, MI_END },
+    { MI_PERF, MI_AUTOPLAY, MI_AUTO_LO, MI_AUTO_HI, MI_SKIP, MI_VSYNC, MI_MARK, MI_END },
+};
+#define MENU_TW 512
+#define MENU_TH 512
+#define MENU_W  0.56f           /* the panel, metres */
+#define MENU_DIST 0.60f         /* in front of the head when opened */
+static int s_menu_page, s_menu_sel[MP_N], s_menu_dirty = 1, s_mark_n;
+static volatile int s_paused;                 /* the emulation thread holds in fm_vr_poll */
+static volatile uint32_t s_scene_ms;          /* when the headset last drew (the hold lets go if it stops) */
+static mat4 s_menu_at;
+static GLuint s_menu_tex;
+static uint8_t s_menu_px[MENU_TW * MENU_TH * 4];
+
+static float clampf(float v, float a, float b) { return v < a ? a : v > b ? b : v; }
+static float stepf(float v, float step, int dir, float a, float b) {   /* to the next step, on the grid */
+    float q = floorf(v / step + 0.5f) + (float)dir;
+    return clampf(q * step, a, b);
+}
+
+/* The four sliders, by their knob's travel (as the sliders on the plates). */
+static void slider_set(int i, float t) {
+    t = clampf(t, 0.0f, 1.0f);
+    if (i == 0) s_light = LIGHT_MAX * t * t;
+    else if (i == 1) s_lamp = LAMP_MAX * t;
+    else if (i == 2) s_blacklight = BLACKLIGHT_MAX * t * t;
+    else s_pad_see = t;
+}
+
+static const char *menu_name(int id) {
+    switch (id) {
+    case MI_RESUME: return "RESUME";
+    case MI_GO_PICTURE: return "PICTURE";
+    case MI_GO_POP: return "POP-OUT AND DEPTH";
+    case MI_GO_ROOM: return "ROOM AND LIGHTS";
+    case MI_GO_HANDS: return "HANDS AND GLOVES";
+    case MI_GO_PADS: return "PADS";
+    case MI_GO_SOUND: return "SOUND AND HAPTICS";
+    case MI_GO_PLACE: return "PLACE AND COMFORT";
+    case MI_GO_TEST: return "TESTING";
+    case MI_SCREEN: return "SCREEN";
+    case MI_CRT: return "CRT LOOK";
+    case MI_GLOW: return "SCREEN GLOW";
+    case MI_CABINET: return "CABINET";
+    case MI_POP_GOOD: return "GOOD! BAD! OK! MISS";
+    case MI_POP_COMBO: return "COMBO";
+    case MI_POP_DEPTH: return "DEPTH LAYERS";
+    case MI_ROOM: return "ROOM";
+    case MI_LIGHT: return "ROOM LIGHTS";
+    case MI_BLACKLIGHT: return "BLACKLIGHT";
+    case MI_TOPPER: return "TOPPER SIGN";
+    case MI_CARD: return "INSTRUCTION CARD";
+    case MI_MQ_LIGHT: return "MARQUEE BRIGHTNESS";
+    case MI_DOT: return "MARQUEE FIX (0 AS IS)";
+    case MI_HAND: return "HANDS";
+    case MI_GLOVE_FIT: return "FIT THE GLOVES";
+    case MI_CORDS: return "GLOVE CORDS";
+    case MI_CORD_LEN: return "CORD LENGTH";
+    case MI_LAMP: return "PAD LAMPS";
+    case MI_PAD_SEE: return "PADS SEE-THROUGH";
+    case MI_PAD_FLEX: return "PAD WEIGHT";
+    case MI_PAD_SNAP: return "PUNCH RULE";
+    case MI_PAD_SPEED: return "PAD MOTOR SPEED";
+    case MI_HAPTICS: return "VIBRATION";
+    case MI_SFX: return "CABINET SOUNDS";
+    case MI_SUCCESS: return "HIT SOUND";
+    case MI_RECENTRE: return "RECENTRE";
+    case MI_STAND: return "STAND FROM CABINET";
+    case MI_EYE: return "EYE HEIGHT";
+    case MI_FLOOR: return "FLOOR ADJUST";
+    case MI_HEADSET_FLOOR: return "HEADSET FLOOR";
+    case MI_PLATE_R: return "PLATES DISTANCE";
+    case MI_PLATE_A: return "PLATES AROUND YOU";
+    case MI_UNFOLD: return "UNFOLD ALL PLATES";
+    case MI_PERF: return "PERFORMANCE MONITOR";
+    case MI_AUTOPLAY: return "AUTOPLAY";
+    case MI_AUTO_LO: return "AUTOPLAY FASTEST";
+    case MI_AUTO_HI: return "AUTOPLAY SLOWEST";
+    case MI_SKIP: return "START SKIPS WARNINGS";
+    case MI_VSYNC: return "DESKTOP MIRROR VSYNC";
+    case MI_MARK: return "DROP A LOG MARK";
+    default: return "";
+    }
+}
+
+static const char *onoff(int v) { return v ? "ON" : "OFF"; }
+
+static void menu_value(int id, char *v, size_t n) {
+    static const char *const screen[SCREEN_MODES] = { "MONITOR", "BIG", "CLOSE", "FLOATING", "WALL", "PROJECTOR" };
+    static const char *const crt[3] = { "OFF", "SUBTLE", "STRONG" }, *const glow[3] = { "OFF", "SOFT", "FULL" },
+                             *const pop[3] = { "OFF", "COPY", "MOVE" };
+    v[0] = 0;
+    switch (id) {
+    case MI_GO_PICTURE: case MI_GO_POP: case MI_GO_ROOM: case MI_GO_HANDS: case MI_GO_PADS:
+    case MI_GO_SOUND: case MI_GO_PLACE: case MI_GO_TEST: snprintf(v, n, ">"); break;
+    case MI_SCREEN: snprintf(v, n, "%s", screen[s_screen_mode]); break;
+    case MI_CRT: snprintf(v, n, "%s", crt[s_crt]); break;
+    case MI_GLOW: snprintf(v, n, "%s", glow[s_glow]); break;
+    case MI_CABINET: snprintf(v, n, "%s", onoff(s_cab_on)); break;
+    case MI_POP_GOOD: snprintf(v, n, "%s", pop[s_pop_good]); break;
+    case MI_POP_COMBO: snprintf(v, n, "%s", pop[s_pop_combo]); break;
+    case MI_POP_DEPTH:
+        if (s_pop_depth) snprintf(v, n, "%d MM", (int)(k_pop_step[s_pop_depth] * 1000.0f + 0.5f));
+        else snprintf(v, n, "OFF");
+        break;
+    case MI_ROOM: snprintf(v, n, "%s", s_room_style ? "DEN" : "ARCADE"); break;
+    case MI_LIGHT: snprintf(v, n, "%d%%", (int)(slider_pos(0) * 100.0f + 0.5f)); break;
+    case MI_BLACKLIGHT: snprintf(v, n, "%d%%", (int)(slider_pos(2) * 100.0f + 0.5f)); break;
+    case MI_TOPPER:
+        if (s_topper_gain > 0.0f) snprintf(v, n, "%d%%%s", (int)(s_topper_gain * 100.0f + 0.5f), s_art_topper ? "" : " (NO ART)");
+        else snprintf(v, n, "OFF");
+        break;
+    case MI_CARD: snprintf(v, n, "%s%s", onoff(s_card_on > 0.5f), s_card_on > 0.5f && !s_art_card ? " (NO ART)" : ""); break;
+    case MI_MQ_LIGHT: snprintf(v, n, "%d%%", (int)(s_mq_gain * 100.0f + 0.5f)); break;
+    case MI_DOT: snprintf(v, n, "%d", s_dot_flags); break;
+    case MI_HAND: snprintf(v, n, "%s", s_hand_title[s_hand]); break;
+    case MI_GLOVE_FIT: case MI_RECENTRE: snprintf(v, n, "PRESS A"); break;
+    case MI_CORDS: snprintf(v, n, "%s", onoff(s_cord_on > 0.5f)); break;
+    case MI_CORD_LEN: snprintf(v, n, "%.1f M", (double)s_cord_len); break;
+    case MI_LAMP: snprintf(v, n, "%d%%", (int)(slider_pos(1) * 100.0f + 0.5f)); break;
+    case MI_PAD_SEE: snprintf(v, n, "%d%%", (int)(slider_pos(3) * 100.0f + 0.5f)); break;
+    case MI_PAD_FLEX: snprintf(v, n, "%d%%", (int)(s_flex * 100.0f + 0.5f)); break;
+    case MI_PAD_SNAP: snprintf(v, n, "%s", s_pad_snap ? "TOUCH = PUNCH" : "PUSH THE PAD"); break;
+    case MI_PAD_SPEED: snprintf(v, n, "%d%s", (int)(s_pad_speed > 0.0f ? s_pad_speed : 120.0f), s_pad_speed > 0.0f && s_pad_speed != 120.0f ? "" : " (REAL)"); break;
+    case MI_HAPTICS: snprintf(v, n, "%d%%", (int)(s_haptic_gain * 100.0f + 0.5f)); break;
+    case MI_SFX: snprintf(v, n, "%d%%", (int)(s_sfx_vol * 100.0f + 0.5f)); break;
+    case MI_SUCCESS: snprintf(v, n, "%s", onoff(s_success_sound)); break;
+    case MI_STAND: snprintf(v, n, "%.2f M", (double)s_stand); break;
+    case MI_EYE: snprintf(v, n, "%.2f M", (double)s_eye_height); break;
+    case MI_FLOOR: snprintf(v, n, "%+.2f M", (double)s_floor_adjust); break;
+    case MI_HEADSET_FLOOR: snprintf(v, n, "%s", onoff(s_headset_floor)); break;
+    case MI_PLATE_R: snprintf(v, n, "%.2f M", (double)s_plate_r); break;
+    case MI_PLATE_A: snprintf(v, n, "%d DEG", (int)(s_plate_a0 * 57.29578f + 0.5f)); break;
+    case MI_UNFOLD: {
+        int k = 0;
+        for (int i = 0; i < PLATES; i++) k += !plate_open(i);
+        snprintf(v, n, "%d FOLDED", k);
+        break;
+    }
+    case MI_PERF: snprintf(v, n, "%s", onoff(s_perf_on)); break;
+    case MI_AUTOPLAY: snprintf(v, n, "%s", onoff(s_autoplay)); break;
+    case MI_AUTO_LO: snprintf(v, n, "%d MS", s_auto_lo); break;
+    case MI_AUTO_HI: snprintf(v, n, "%d MS", s_auto_hi); break;
+    case MI_SKIP: snprintf(v, n, "%s", onoff(fm_board_skip_warnings(-1))); break;
+    case MI_VSYNC: snprintf(v, n, "%s", onoff(psx_mod_openxr_mirror_vsync(-1))); break;
+    case MI_MARK: snprintf(v, n, "%d SO FAR", s_mark_n); break;
+    default: break;
+    }
+}
+
+/* Change a line's value one step (dir -1 / +1). Returns 1 if it changed. */
+static int menu_adjust(int id, int dir) {
+    switch (id) {
+    case MI_SCREEN:
+        s_screen_mode = (s_screen_mode + dir + SCREEN_MODES) % SCREEN_MODES;
+        s_cab_on = s_screen_mode < SCREEN_BARE;   /* as the SCREEN button: the place's usual cabinet */
+        break;
+    case MI_CRT: s_crt = (s_crt + dir + 3) % 3; break;
+    case MI_GLOW: s_glow = (s_glow + dir + 3) % 3; break;
+    case MI_CABINET: s_cab_on = !s_cab_on; break;
+    case MI_POP_GOOD: s_pop_good = (s_pop_good + dir + 3) % 3; pop_rules_apply(); s_layers_dirty = 1; break;
+    case MI_POP_COMBO: s_pop_combo = (s_pop_combo + dir + 3) % 3; pop_rules_apply(); s_layers_dirty = 1; break;
+    case MI_POP_DEPTH: s_pop_depth = (s_pop_depth + dir + POP_DEPTH_LEVELS) % POP_DEPTH_LEVELS; pop_rules_apply(); s_layers_dirty = 1; break;
+    case MI_ROOM: s_room_style = !s_room_style; room_build(); break;
+    case MI_LIGHT: slider_set(0, stepf(slider_pos(0), 0.05f, dir, 0.0f, 1.0f)); break;
+    case MI_BLACKLIGHT: slider_set(2, stepf(slider_pos(2), 0.05f, dir, 0.0f, 1.0f)); break;
+    case MI_TOPPER: s_topper_gain = stepf(s_topper_gain, 0.25f, dir, 0.0f, 2.0f); art_ensure(); break;
+    case MI_CARD: s_card_on = s_card_on > 0.5f ? 0.0f : 1.0f; art_ensure(); break;
+    case MI_MQ_LIGHT: s_mq_gain = stepf(s_mq_gain, 0.25f, dir, 0.25f, 2.0f); break;
+    case MI_DOT: s_dot_flags = (s_dot_flags + dir + 8) % 8; break;
+    case MI_HAND: s_hand = (s_hand + dir + s_hand_n) % s_hand_n; break;
+    case MI_CORDS: s_cord_on = s_cord_on > 0.5f ? 0.0f : 1.0f; break;
+    case MI_CORD_LEN: s_cord_len = stepf(s_cord_len, 0.1f, dir, 0.8f, 3.0f); break;
+    case MI_LAMP: slider_set(1, stepf(slider_pos(1), 0.05f, dir, 0.0f, 1.0f)); break;
+    case MI_PAD_SEE: slider_set(3, stepf(slider_pos(3), 0.05f, dir, 0.0f, 1.0f)); break;
+    case MI_PAD_FLEX: s_flex = stepf(s_flex, 0.25f, dir, 0.0f, 4.0f); break;
+    case MI_PAD_SNAP: s_pad_snap = !s_pad_snap; break;
+    case MI_PAD_SPEED:
+        s_pad_speed = stepf(s_pad_speed > 0.0f ? s_pad_speed : 120.0f, 10.0f, dir, 60.0f, 300.0f);
+        s_pad_speed_apply = 1;
+        break;
+    case MI_HAPTICS:
+        s_haptic_gain = stepf(s_haptic_gain, 0.1f, dir, 0.0f, 1.0f);
+        for (uint32_t h = 0; h < 2; h++) buzz(h, 0.6f, 40u);   /* feel the new strength */
+        break;
+    case MI_SFX: s_sfx_vol = stepf(s_sfx_vol, 0.1f, dir, 0.0f, 2.0f); fm_sfx_set_volume(s_sfx_vol); break;
+    case MI_SUCCESS: s_success_sound = !s_success_sound; break;
+    case MI_STAND: s_stand = stepf(s_stand, 0.05f, dir, 0.0f, 1.5f); break;
+    case MI_EYE: s_eye_height = stepf(s_eye_height, 0.01f, dir, 1.0f, 2.2f); break;
+    case MI_FLOOR: s_floor_adjust = stepf(s_floor_adjust, 0.01f, dir, -1.5f, 1.5f); break;
+    case MI_HEADSET_FLOOR: s_headset_floor = !s_headset_floor; break;
+    case MI_PLATE_R: s_plate_r = stepf(s_plate_r, 0.05f, dir, 0.5f, 1.5f); break;
+    case MI_PLATE_A: s_plate_a0 = stepf(s_plate_a0 * 57.29578f, 5.0f, dir, PLATE_A_MIN, PLATE_A_MAX) / 57.29578f; break;
+    case MI_PERF: s_perf_on = !s_perf_on; break;
+    case MI_AUTOPLAY:
+        s_autoplay = !s_autoplay;
+        log_line("AUTOPLAY %s (pause menu)", s_autoplay ? "on" : "off");
+        break;
+    case MI_AUTO_LO: s_auto_lo = (int)stepf((float)s_auto_lo, 10.0f, dir, 0.0f, (float)s_auto_hi); break;
+    case MI_AUTO_HI: s_auto_hi = (int)stepf((float)s_auto_hi, 10.0f, dir, (float)s_auto_lo, 1000.0f); break;
+    case MI_SKIP: s_skip_saved = !fm_board_skip_warnings(-1); fm_board_skip_warnings(s_skip_saved); break;
+    case MI_VSYNC: s_vsync_saved = !psx_mod_openxr_mirror_vsync(-1); psx_mod_openxr_mirror_vsync(s_vsync_saved); break;
+    default: return 0;
+    }
+    char val[64];
+    menu_value(id, val, sizeof val);
+    log_line("MENU %s: %s", menu_name(id), val);
+    settings_save();
+    return 1;
+}
+
+static void menu_close(void) {
+    if (!s_menu_open) return;
+    s_menu_open = 0;
+    s_paused = 0;
+    log_line("MENU closed, game resumed");
+    fm_sfx_play(FM_SFX_CLICK, 0.6f, 0.0f);
+}
+
+/* A (or X) on a line: open its page, do its action, or step a two-way switch. */
+static void menu_press(int id) {
+    if (id >= MI_GO_PICTURE && id <= MI_GO_TEST) {
+        s_menu_page = MP_PICTURE + (id - MI_GO_PICTURE);
+        s_menu_sel[s_menu_page] = 0;
+        return;
+    }
+    switch (id) {
+    case MI_RESUME: menu_close(); return;
+    case MI_GLOVE_FIT:
+        menu_close();
+        s_fit = 1; s_fit_hold = -1e9f;   /* as holding X: wait for the button to come up before X can end it */
+        log_line("FIT started (pause menu)");
+        return;
+    case MI_RECENTRE: s_recentre_request++; log_line("RECENTRE (pause menu)"); return;
+    case MI_UNFOLD: s_plates_folded = 0; settings_save(); log_line("PLATES all unfolded (pause menu)"); return;
+    case MI_MARK:
+        s_mark_n++;
+        log_line("MARK %d (pause menu)", s_mark_n);
+        for (uint32_t h = 0; h < 2; h++) buzz(h, 0.5f, 40u);
+        return;
+    default: menu_adjust(id, +1); return;
+    }
+}
+
+/* The menu's picture: title bar, one line per option (name left, value
+ * right, arrows round the value of the chosen line), and the controls. */
+static void menu_render(void) {
+    s_txt_px = s_menu_px; s_txt_w = MENU_TW; s_txt_h = MENU_TH;
+    perf_rect(0, 0, MENU_TW, MENU_TH, 12, 12, 18);
+    perf_rect(0, 0, MENU_TW, 46, 28, 26, 58);
+    perf_text(18, 12, k_mp_title[s_menu_page], 3, 240, 238, 250);
+    const signed char *items = k_mp_items[s_menu_page];
+    for (int i = 0; i < MENU_ROWS && items[i] != MI_END; i++) {
+        const int id = items[i], sel = i == s_menu_sel[s_menu_page], y = 64 + i * 36;
+        if (sel) perf_rect(8, y - 8, MENU_TW - 8, y + 22, 52, 62, 120);
+        uint8_t c = sel ? 255 : 196;
+        perf_text(20, y, menu_name(id), 2, c, c, (uint8_t)(c > 250 ? 255 : c + 20));
+        char val[64], shown[72];
+        menu_value(id, val, sizeof val);
+        int arrows = sel && val[0] && strcmp(val, ">") && strcmp(val, "PRESS A") && !strstr(val, "SO FAR") && !strstr(val, "FOLDED");
+        snprintf(shown, sizeof shown, arrows ? "< %s >" : "%s", val);
+        int len = (int)strlen(shown);
+        perf_text(MENU_TW - 20 - len * 12, y, shown, 2, sel ? 255 : 150, sel ? 220 : 190, sel ? 120 : 230);
+    }
+    perf_rect(0, MENU_TH - 40, MENU_TW, MENU_TH, 22, 22, 32);
+    perf_text(18, MENU_TH - 28, s_menu_page == MP_MAIN ? "A SELECT  B OR MENU RESUME" : "A SELECT  B BACK  MENU RESUME", 2, 170, 175, 200);
+    s_txt_px = s_perf_px; s_txt_w = PERF_W; s_txt_h = PERF_H;
+    if (!s_menu_tex) {
+        glGenTextures(1, &s_menu_tex);
+        glBindTexture(GL_TEXTURE_2D, s_menu_tex);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, 0x812F);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, 0x812F);
+    }
+    glBindTexture(GL_TEXTURE_2D, s_menu_tex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, MENU_TW, MENU_TH, 0, GL_RGBA, GL_UNSIGNED_BYTE, s_menu_px);
+}
+
+/* Open in front of the head (level, turned to face it), and pause. */
+static void menu_open(const PSXModOpenXRSceneEye *e) {
+    const float *V = e->view;
+    const float t0 = V[12], t1 = V[13], t2 = V[14];
+    const float cx = -(V[0] * t0 + V[1] * t1 + V[2] * t2), cy = -(V[4] * t0 + V[5] * t1 + V[6] * t2),
+                cz = -(V[8] * t0 + V[9] * t1 + V[10] * t2);
+    float fx = -V[2], fz = -V[10], l = sqrtf(fx * fx + fz * fz);
+    if (l < 1e-3f) { fx = 0; fz = -1; } else { fx /= l; fz /= l; }
+    s_menu_at = m_mul(m_translate(cx + fx * MENU_DIST, cy - 0.08f, cz + fz * MENU_DIST), m_rot_y(atan2f(-fx, -fz)));
+    s_menu_open = 1;
+    s_menu_page = MP_MAIN;
+    s_menu_sel[MP_MAIN] = 0;
+    s_menu_dirty = 1;
+    s_paused = 1;
+    log_line("MENU opened, game paused");
+    fm_sfx_play(FM_SFX_CLICK, 0.6f, 0.0f);
+}
+
+/* Stick repeat: a step when pushed, then after 0.4 s every 0.12 s. */
+static int menu_repeat(int axis, int dir, float dt) {
+    static int held[2];
+    static float wait[2];
+    if (!dir) { held[axis] = 0; return 0; }
+    if (held[axis] != dir) { held[axis] = dir; wait[axis] = 0.40f; return dir; }
+    wait[axis] -= dt;
+    if (wait[axis] <= 0.0f) { wait[axis] = 0.12f; return dir; }
+    return 0;
+}
+
+/* Once per frame (eye 0). */
+static void menu_update(const PSXModOpenXRSceneEye *e, float dt) {
+    static int s_menu_btn_was = 1, s_a_was = 1, s_b_was = 1, s_env_done;
+    static uint32_t s_frame_count_menu;
+    const PSXModOpenXRInput *in = &e->input;
+    s_scene_ms = SDL_GetTicks();
+    if (!s_env_done) {   /* test hook: FM573_VR_MENU_OPEN=page opens the menu at start (vr_preview) */
+        s_env_done = 1;
+        const char *m = getenv("FM573_VR_MENU_OPEN");
+        if (m && *m) { menu_open(e); s_menu_page = atoi(m) % MP_N; s_menu_sel[s_menu_page] = 1 % MENU_ROWS; }
+    }
+    const int menu_btn = in->focused && (in->buttons[0] & PSX_MOD_XR_MENU);
+    if (menu_btn && !s_menu_btn_was) { if (s_menu_open) menu_close(); else menu_open(e); }
+    s_menu_btn_was = menu_btn;
+    const int a = in->focused && ((in->buttons[1] & PSX_MOD_XR_PRIMARY) || (in->buttons[0] & PSX_MOD_XR_PRIMARY));
+    const int b = in->focused && (in->buttons[1] & PSX_MOD_XR_SECONDARY);
+    if (!s_menu_open) { s_a_was = a; s_b_was = b; menu_repeat(0, 0, dt); menu_repeat(1, 0, dt); return; }
+    float sx = 0.0f, sy = 0.0f;
+    for (int h = 0; h < 2; h++) {
+        if (!in->focused || !in->active[h]) continue;
+        if (fabsf(in->stick[h][0]) > fabsf(sx)) sx = in->stick[h][0];
+        if (fabsf(in->stick[h][1]) > fabsf(sy)) sy = in->stick[h][1];
+    }
+    const signed char *items = k_mp_items[s_menu_page];
+    int n = 0;
+    while (n < MENU_ROWS && items[n] != MI_END) n++;
+    int *sel = &s_menu_sel[s_menu_page];
+    const int dv = menu_repeat(0, sy > 0.6f ? -1 : sy < -0.6f ? 1 : 0, dt);   /* stick up = the line above */
+    const int dh = menu_repeat(1, fabsf(sx) > fabsf(sy) ? (sx > 0.6f ? 1 : sx < -0.6f ? -1 : 0) : 0, dt);
+    if (dv && n) {
+        *sel = (*sel + dv + n) % n;
+        s_menu_dirty = 1;
+        fm_sfx_play(FM_SFX_TICK, 0.35f, 0.0f);
+    }
+    if (dh && n && menu_adjust(items[*sel], dh)) {
+        s_menu_dirty = 1;
+        fm_sfx_play(FM_SFX_TICK, 0.5f, dh > 0 ? 0.4f : -0.4f);
+    }
+    if (a && !s_a_was && n) {
+        menu_press(items[*sel]);
+        s_menu_dirty = 1;
+        fm_sfx_play(FM_SFX_CLICK, 0.6f, 0.0f);
+    }
+    if (b && !s_b_was) {
+        if (s_menu_page == MP_MAIN) menu_close();
+        else { s_menu_page = MP_MAIN; s_menu_dirty = 1; fm_sfx_play(FM_SFX_CLICK, 0.5f, 0.0f); }
+    }
+    s_a_was = a; s_b_was = b;
+    if (s_menu_open && (s_frame_count_menu++ & 15u) == 0) s_menu_dirty = 1;   /* values that move by themselves (log marks, sliders on the plates) */
+}
+
+static void menu_draw(void) {
+    if (!s_menu_open) return;
+    if (s_menu_dirty) { menu_render(); s_menu_dirty = 0; }
+    draw_box_in(s_menu_at, 0, 0, -0.012f, MENU_W + 0.03f, MENU_W + 0.03f, 0.020f, 0.03f, 0.03f, 0.04f, 0);   /* a dark backing */
+    p_glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, s_menu_tex);
+    draw_box_in(s_menu_at, 0, 0, 0, MENU_W, MENU_W, 0.001f, 1.0f, 1.0f, 1.0f, 1);
+}
+
+/* The emulation thread's side of the pause: hold while the menu is open
+ * and the headset is still drawing. */
+static int pause_keep(void *user) {
+    (void)user;
+    if (!s_paused) return 0;
+    if ((uint32_t)(SDL_GetTicks() - s_scene_ms) > 2000u) { s_paused = 0; return 0; }   /* the headset stopped: let the game go */
+    return 1;
 }
 
 /* ------------------------------------------------- A/B: desktop mirror vsync */
@@ -3109,6 +3701,7 @@ static void draw_cabinet_live(const PSXModOpenXRSceneEye *e, uint8_t lamps) {
     p_glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, s_dot_tex);
     p_glUniform2f(u_dots, (float)SYS573_DOT_COLS, (float)SYS573_DOT_ROWS);
+    p_glUniform1f(u_mq, s_mq_gain);   /* marquee brightness: the dots and (marquee_lights_update) the light they throw */
     if (!bare) draw_box_in(m_mul(s_cab, mq), 0, 0, MARQUEE_LED_Z, MARQUEE_LED_W, MARQUEE_LED_H, 0.002f, 0.13f, 0.035f, 0.012f, 3);
     /* Start (round, green lamp) between the two Select arrows (one lamp).
      * A button that is held, by a glove or from the controller, sinks and
@@ -3129,19 +3722,13 @@ static void draw_cabinet_live(const PSXModOpenXRSceneEye *e, uint8_t lamps) {
                                                m_mul(up, m_mul(turn, m_scale(0.032f, 0.032f, h))))),
                   lit ? 1.0f : 0.55f, lit ? 0.75f : 0.36f, lit ? 0.1f : 0.05f, lit ? 2 : 0);
     }
-    /* With the cabinet gone the plates the controls sit on are drawn here
-     * (three each side), with the sliders' tracks, and a small shelf under
-     * the Start and Select buttons. */
-    if (bare) {
-        for (int side = -1; side <= 1; side += 2)
-            for (int k = 0; k < 4; k++)
-                draw_box_in(s_cab, (float)side * (CAB_W * 0.5f + ((float)k + 0.5f) * SLIDER_PLATE_W), (SLIDER_Y0 + SLIDER_Y1) * 0.5f,
-                            -(SLIDER_DEPTH + 0.010f), SLIDER_PLATE_W - 0.002f, SLIDER_Y1 - SLIDER_Y0 + 0.150f, 0.020f, 0.045f, 0.045f, 0.050f, 0);
-        for (int i = 0; i < SLIDERS; i++)
-            draw_box_in(s_cab, slider_x(i), (SLIDER_Y0 + SLIDER_Y1) * 0.5f, -(SLIDER_DEPTH - 0.001f), 0.010f,
-                        SLIDER_Y1 - SLIDER_Y0 + 0.024f, 0.002f, 0.30f, 0.30f, 0.32f, 0);
+    /* With the cabinet gone, a small shelf under the Start and Select buttons. */
+    if (bare)
         draw_box_in(s_cab, 0, BUTTON_Y - 0.012f, -BUTTON_DEPTH, 2.0f * BUTTON_DX + 0.12f, 0.020f, 0.11f, 0.045f, 0.045f, 0.050f, 0);
-    }
+    /* The option plates on their arc round the player (folded ones: just their icon). */
+    for (int k = 0; k < PLATES; k++)
+        if (plate_open(k)) draw_mesh(&s_plate_mesh[k], s_plate[k], 1, 1, 1, 0);
+    plates_fold_draw();
     /* Sliders: each knob, and a bright and a dim marker at the ends of its
      * track (white for the room lights on the right, red for the pad lamps
      * on the left, violet for the blacklight beside it). They glow a little
@@ -3150,18 +3737,20 @@ static void draw_cabinet_live(const PSXModOpenXRSceneEye *e, uint8_t lamps) {
         static const float knob[SLIDERS][3] = { { 0.95f, 0.85f, 0.55f }, { 0.95f, 0.22f, 0.14f }, { 0.62f, 0.30f, 1.00f }, { 0.35f, 0.85f, 0.95f } };
         static const float mark[SLIDERS][3] = { { 0.85f, 0.85f, 0.75f }, { 0.85f, 0.09f, 0.05f }, { 0.55f, 0.25f, 0.95f }, { 0.30f, 0.80f, 0.90f } };
         float x = slider_x(i), t = slider_pos(i), z = -(SLIDER_DEPTH - 0.013f);
+        if (!plate_open(plate_at(x))) continue;
+        const mat4 P = s_plate[plate_at(x)];
         float k = s_slider_hand[i] >= 0 ? 1.0f : 0.55f;
-        draw_box_in(s_cab, x, SLIDER_Y0 + (SLIDER_Y1 - SLIDER_Y0) * t, z, 0.058f, 0.026f, 0.026f,
+        draw_box_in(P, x, SLIDER_Y0 + (SLIDER_Y1 - SLIDER_Y0) * t, z, 0.058f, 0.026f, 0.026f,
                     knob[i][0] * k, knob[i][1] * k, knob[i][2] * k, 2);
         if (i == 3) label_draw(LABEL_PADS, x, SLIDER_Y1 + 0.045f);   /* the see-through slider is labelled instead */
-        else draw_box_in(s_cab, x, SLIDER_Y1 + 0.045f, -(SLIDER_DEPTH - 0.001f), 0.030f, 0.030f, 0.002f, mark[i][0], mark[i][1], mark[i][2], 2);
-        draw_box_in(s_cab, x, SLIDER_Y0 - 0.045f, -(SLIDER_DEPTH - 0.001f), 0.014f, 0.014f, 0.002f,
+        else draw_box_in(P, x, SLIDER_Y1 + 0.045f, -(SLIDER_DEPTH - 0.001f), 0.030f, 0.030f, 0.002f, mark[i][0], mark[i][1], mark[i][2], 2);
+        draw_box_in(P, x, SLIDER_Y0 - 0.045f, -(SLIDER_DEPTH - 0.001f), 0.014f, 0.014f, 0.002f,
                     mark[i][0] * 0.26f, mark[i][1] * 0.26f, mark[i][2] * 0.26f, 2);
     }
-    hand_panel_draw();
-    autoplay_panel_draw();
-    picture_panel_draw();
-    pop_panel_draw();
+    if (plate_open(1)) hand_panel_draw();
+    if (plate_open(6)) autoplay_panel_draw();
+    if (plate_open(2)) picture_panel_draw();
+    if (plate_open(7)) pop_panel_draw();
     if (bare) return;
     /* Coin entry: the little lamp behind the slot. */
     draw_box_in(s_cab, -0.002f, 0.581f, -(LOWER_DEPTH + 0.006f - 0.0165f), 0.030f, 0.022f, 0.001f, 0.55f, 0.05f, 0.03f, 2);
@@ -3283,6 +3872,7 @@ static int scene_draw_inner(const PSXModOpenXRSceneEye *e) {
     static int s_holding;
     if (e->eye == 0) s_holding = grab_update(&e->input, glove, glove_ok);
     s_cab = cabinet_frame(e);
+    plates_layout();
     s_deck = m_mul(s_cab, m_translate(0, 0, -PAD_PLANE_DEPTH));
     uint8_t lamps = s_board ? sys573_get_outputs(s_board)->lamps : 0;
     if (e->eye == 0) {
@@ -3299,6 +3889,7 @@ static int scene_draw_inner(const PSXModOpenXRSceneEye *e) {
         s_last_time = e->predicted_time;
         s_time = (float)fmod((double)e->predicted_time * 1e-9, 3600.0);
         glove_fit_update(&e->input, dt);
+        plates_fold_update(glove, s_holding ? none : glove_ok);
         sliders_update(glove, s_holding ? none : glove_ok);
         hand_panel_update(glove, s_holding ? none : glove_ok);
         autoplay_panel_update(glove, s_holding ? none : glove_ok);
@@ -3306,7 +3897,7 @@ static int scene_draw_inner(const PSXModOpenXRSceneEye *e) {
         pop_panel_update(glove, s_holding ? none : glove_ok);
         ab_update(glove, s_holding ? none : glove_ok);
         /* B held for a second: the performance monitor on or off. */
-        if (e->input.focused && (e->input.buttons[1] & PSX_MOD_XR_SECONDARY)) {
+        if (e->input.focused && !s_menu_open && (e->input.buttons[1] & PSX_MOD_XR_SECONDARY)) {
             float before = s_perf_b_held;
             s_perf_b_held += dt;
             if (before < 1.0f && s_perf_b_held >= 1.0f) {
@@ -3330,15 +3921,8 @@ static int scene_draw_inner(const PSXModOpenXRSceneEye *e) {
         log_lamps(lamps);
         /* Play log: a marker from the left menu button; focus and tracking. */
         {
-            static int s_menu_was, s_marks, s_focus_was = -1, s_ok_was[2] = { -1, -1 }, s_logged_size;
-            int menu = e->input.focused && (e->input.buttons[0] & PSX_MOD_XR_MENU) != 0;
-            if (menu && !s_menu_was) {
-                s_marks++;
-                log_line("MARK %d (left menu button)", s_marks);
-                for (uint32_t h = 0; h < 2; h++) buzz(h, 0.5f, 40u);
-                fm_sfx_play(FM_SFX_TICK, 0.6f, -0.6f);
-            }
-            s_menu_was = menu;
+            static int s_focus_was = -1, s_ok_was[2] = { -1, -1 }, s_logged_size;
+            menu_update(e, dt);   /* left Menu button: the pause menu (the log MARK is one of its lines) */
             if (hands.focused != s_focus_was) { log_line("XR %s", hands.focused ? "focused" : "NOT focused (headset off, menu open or app in the background)"); s_focus_was = hands.focused; }
             for (int h = 0; h < 2; h++)
                 if (glove_ok[h] != s_ok_was[h]) {
@@ -3435,6 +4019,7 @@ static int scene_draw_inner(const PSXModOpenXRSceneEye *e) {
     }
     pop_draw_layers();   /* the game's layers in front of the picture: after the gloves, before the glass */
     draw_pads_see_through(lamps);
+    menu_draw();   /* the pause menu, in front of the player */
     /* The monitor glass, last: a faint veil over what is behind it. */
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
@@ -3459,9 +4044,9 @@ static int scene_draw_inner(const PSXModOpenXRSceneEye *e) {
      * tipped up to eye height. */
     if (s_perf_on && s_perf_tex) {
         const float px = PERF_PANEL_X, py = PERF_PANEL_Y, pz = -(SLIDER_DEPTH - 0.010f);
-        s_perf_at = m_mul(s_cab, m_mul(m_translate(px, py, pz), m_mul(m_rot_y(-0.672f), m_rot_x(-0.21f))));
+        s_perf_at = m_mul(s_plate[0], m_mul(m_translate(px, py, pz), m_rot_x(-0.21f)));   /* the plate already faces the player */
         s_perf_at_ok = 1;
-        draw_box_in(s_cab, px, (SLIDER_Y1 + 0.075f + py - 0.065f) * 0.5f, pz - 0.005f, 0.020f,
+        draw_box_in(s_plate[0], px, (SLIDER_Y1 + 0.075f + py - 0.065f) * 0.5f, pz - 0.005f, 0.020f,
                     py - 0.065f - (SLIDER_Y1 + 0.075f) + 0.01f, 0.020f, 0.05f, 0.05f, 0.055f, 0);   /* post */
         draw_box_in(s_perf_at, 0, 0, -0.007f, 0.256f, 0.136f, 0.012f, 0.04f, 0.04f, 0.045f, 0);     /* back */
         p_glActiveTexture(GL_TEXTURE0);
@@ -3491,6 +4076,12 @@ static uint64_t s_coin_until;
 
 static void buttons_update(const PSXModOpenXRInput *in, uint64_t frame) {
     uint32_t b = 0;
+    if (s_menu_open) {   /* the sticks and buttons drive the pause menu */
+        s_stick_held[0] = s_stick_held[1] = 0;
+        s_coin_was_down = 1;   /* a Y still down when the menu closes is not a coin */
+        s_vr_buttons = 0;
+        return;
+    }
     if (in->focused && s_fit) {
         s_stick_held[0] = s_stick_held[1] = 0;    /* the sticks are fitting the gloves */
         if (in->buttons[1] & PSX_MOD_XR_PRIMARY) b |= SYS573_BTN_START;
@@ -3550,14 +4141,8 @@ static void autoplay_update(void) {
     static int s_done[SYS573_PAD_COUNT];
     static uint8_t s_prev;
     static double s_start_on_at, s_start_hold_until, s_start_last;
-    static int s_lo = -1, s_hi;
     static uint32_t s_rng = 0x2545F491u;
-    if (s_lo < 0) {
-        s_lo = 60; s_hi = 140;
-        const char *e = getenv("FM573_AUTOPLAY_MS");
-        int a, b;
-        if (e && sscanf(e, "%d,%d", &a, &b) == 2 && a >= 0 && b >= a && b <= 2000) { s_lo = a; s_hi = b; }
-    }
+    const int s_lo = s_auto_lo, s_hi = s_auto_hi > s_auto_lo ? s_auto_hi : s_auto_lo;   /* pause menu / FM573_AUTOPLAY_MS */
     if (!s_autoplay || !s_board) {
         s_auto_pads = 0; s_auto_buttons = 0;
         for (int i = 0; i < SYS573_PAD_COUNT; i++) { s_due[i] = 0; s_done[i] = 0; s_hold_until[i] = 0; }
@@ -3602,6 +4187,30 @@ static void autoplay_update(void) {
 void fm_vr_poll(sys573 *board, uint64_t frame) {
     (void)frame;
     s_board = board;
+    if (s_paused) {   /* the pause menu: hold the game here until it closes */
+        log_line("PAUSE: game held");
+        psx_mod_hold(pause_keep, NULL);
+        log_line("PAUSE: game running again");
+    }
+    {   /* the headset view lost while the game runs (2026-11-22: once, back to Virtual Desktop): log it */
+        static int s_xr_lost;
+        uint32_t seen = s_scene_ms;
+        if (seen) {
+            uint32_t age = (uint32_t)(SDL_GetTicks() - seen);
+            if (!s_xr_lost && age > 1500u) {
+                s_xr_lost = 1;
+                log_line("XR LOST: the headset has not drawn for %.1f s while the game runs (session ended, headset asleep, or the streamer dropped it); keep console_last.txt", (double)age / 1000.0);
+            } else if (s_xr_lost && age < 200u) {
+                s_xr_lost = 0;
+                log_line("XR BACK: the headset is drawing again");
+            }
+        }
+    }
+    if (s_pad_speed_apply && board) {   /* the pause menu's pad motor speed (or the saved one) */
+        s_pad_speed_apply = 0;
+        sys573_set_pad_speed(board, (double)s_pad_speed);
+        log_line("PAD SPEED %.0f units/s", (double)s_pad_speed);
+    }
     s_game_frames = (uint32_t)frame;   /* emulated time in 60ths: the log's "f" column, the game speed */
     {   /* the emulation thread's own frame time, for the play log */
         static uint64_t s_prev;

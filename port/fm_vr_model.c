@@ -545,84 +545,6 @@ void fm_model_cabinet(fm_vbuf *b) {
                 cyl(b, P((float)i * 0.36f, 0, -d), P((float)i * 0.36f, CAB_FOOT_H, -d), 0.032f, 0.022f, 16, 0, 0);
             }
     }
-    /* --- Sliders (not on the real machine): a plate on the outside of each
-     * side panel with an upright track and a tick every tenth. Right: room
-     * lights; left: pad lamps. The knobs and markers are drawn by fm_vr.c. */
-    for (int i = -1; i <= 1; i += 2) {
-        float sx = (float)i;
-        colour(b, C_DARK);
-        dbox(b, sx * HW, sx * (HW + SLIDER_PLATE_W), SLIDER_Y0 - 0.075f, SLIDER_Y1 + 0.075f, SLIDER_DEPTH, SLIDER_DEPTH + 0.020f);
-        colour(b, C_STEEL);
-        dbox(b, sx * SLIDER_X - 0.005f, sx * SLIDER_X + 0.005f, SLIDER_Y0 - 0.012f, SLIDER_Y1 + 0.012f,
-             SLIDER_DEPTH - 0.002f, SLIDER_DEPTH);
-        for (int k = 0; k <= 10; k++) {
-            float y = SLIDER_Y0 + (SLIDER_Y1 - SLIDER_Y0) * (float)k / 10.0f, w = (k % 5) ? 0.012f : 0.020f;
-            dbox(b, sx * (SLIDER_X + 0.030f), sx * (SLIDER_X + 0.030f + w), y - 0.0015f, y + 0.0015f,
-                 SLIDER_DEPTH - 0.001f, SLIDER_DEPTH);
-        }
-    }
-    /* The hand panel beside the right plate (the room lights): a plate with a
-     * dark window at the top for the turning model of the current hand. Its
-     * buttons, dots and the model are drawn by fm_vr.c. */
-    {
-        const float x0 = HW + SLIDER_PLATE_W, x1 = HW + 2.0f * SLIDER_PLATE_W;
-        colour(b, C_DARK);
-        dbox(b, x0, x1, SLIDER_Y0 - 0.075f, SLIDER_Y1 + 0.075f, SLIDER_DEPTH, SLIDER_DEPTH + 0.020f);
-        colour(b, 0.015f, 0.015f, 0.025f);
-        dbox(b, x0 + 0.010f, x1 - 0.010f, HANDPANEL_WIN_Y - 0.085f, HANDPANEL_WIN_Y + 0.085f, SLIDER_DEPTH - 0.0015f, SLIDER_DEPTH);
-        colour(b, C_STEEL);   /* a lip under the window */
-        dbox(b, x0 + 0.006f, x1 - 0.006f, HANDPANEL_WIN_Y - 0.092f, HANDPANEL_WIN_Y - 0.085f, SLIDER_DEPTH - 0.040f, SLIDER_DEPTH);
-    }
-    /* A third plate beside the left one: blacklight strength. */
-    {
-        const float x0 = -(HW + SLIDER_PLATE_W), x1 = -(HW + 2.0f * SLIDER_PLATE_W), tx = -SLIDER_X3;
-        colour(b, C_DARK);
-        dbox(b, x0, x1, SLIDER_Y0 - 0.075f, SLIDER_Y1 + 0.075f, SLIDER_DEPTH, SLIDER_DEPTH + 0.020f);
-        colour(b, C_STEEL);
-        dbox(b, tx - 0.005f, tx + 0.005f, SLIDER_Y0 - 0.012f, SLIDER_Y1 + 0.012f, SLIDER_DEPTH - 0.002f, SLIDER_DEPTH);
-        for (int k = 0; k <= 10; k++) {
-            float y = SLIDER_Y0 + (SLIDER_Y1 - SLIDER_Y0) * (float)k / 10.0f, w = (k % 5) ? 0.012f : 0.020f;
-            dbox(b, tx - 0.030f, tx - 0.030f - w, y - 0.0015f, y + 0.0015f, SLIDER_DEPTH - 0.001f, SLIDER_DEPTH);
-        }
-    }
-    /* The autoplay plate, far left (testing aid): its button and lamp are
-     * drawn by fm_vr.c. */
-    {
-        const float x0 = -(HW + 2.0f * SLIDER_PLATE_W), x1 = -(HW + 3.0f * SLIDER_PLATE_W);
-        colour(b, C_DARK);
-        dbox(b, x0, x1, SLIDER_Y0 - 0.075f, SLIDER_Y1 + 0.075f, SLIDER_DEPTH, SLIDER_DEPTH + 0.020f);
-        colour(b, C_STEEL);   /* a ring round the button */
-        dbox(b, x1 + 0.012f, x0 - 0.012f, AUTOPANEL_BTN_Y - 0.054f, AUTOPANEL_BTN_Y + 0.054f, SLIDER_DEPTH - 0.002f, SLIDER_DEPTH);
-        colour(b, 0.015f, 0.015f, 0.025f);   /* a dark window for the lamp */
-        dbox(b, x1 + 0.014f, x0 - 0.014f, AUTOPANEL_ICON_Y - 0.060f, AUTOPANEL_ICON_Y + 0.060f, SLIDER_DEPTH - 0.0015f, SLIDER_DEPTH);
-    }
-    /* The pop-out plate, far left beyond the autoplay plate: its buttons,
-     * dots and labels are drawn by fm_vr.c. */
-    {
-        const float x0 = -(HW + 3.0f * SLIDER_PLATE_W), x1 = -(HW + 4.0f * SLIDER_PLATE_W);
-        colour(b, C_DARK);
-        dbox(b, x0, x1, SLIDER_Y0 - 0.075f, SLIDER_Y1 + 0.075f, SLIDER_DEPTH, SLIDER_DEPTH + 0.020f);
-    }
-    /* The picture plate, far right: its buttons, dots and labels are drawn
-     * by fm_vr.c. */
-    {
-        const float x0 = HW + 2.0f * SLIDER_PLATE_W, x1 = HW + 3.0f * SLIDER_PLATE_W;
-        colour(b, C_DARK);
-        dbox(b, x0, x1, SLIDER_Y0 - 0.075f, SLIDER_Y1 + 0.075f, SLIDER_DEPTH, SLIDER_DEPTH + 0.020f);
-    }
-    /* A fourth plate on the right, beyond the picture plate: the pads
-     * see-through slider (track and ticks; knob and label drawn by fm_vr.c). */
-    {
-        const float x0 = HW + 3.0f * SLIDER_PLATE_W, x1 = HW + 4.0f * SLIDER_PLATE_W, tx = SLIDER_X4;
-        colour(b, C_DARK);
-        dbox(b, x0, x1, SLIDER_Y0 - 0.075f, SLIDER_Y1 + 0.075f, SLIDER_DEPTH, SLIDER_DEPTH + 0.020f);
-        colour(b, C_STEEL);
-        dbox(b, tx - 0.005f, tx + 0.005f, SLIDER_Y0 - 0.012f, SLIDER_Y1 + 0.012f, SLIDER_DEPTH - 0.002f, SLIDER_DEPTH);
-        for (int k = 0; k <= 10; k++) {
-            float y = SLIDER_Y0 + (SLIDER_Y1 - SLIDER_Y0) * (float)k / 10.0f, w = (k % 5) ? 0.012f : 0.020f;
-            dbox(b, tx + 0.030f, tx + 0.030f + w, y - 0.0015f, y + 0.0015f, SLIDER_DEPTH - 0.001f, SLIDER_DEPTH);
-        }
-    }
     /* --- Marquee face: the raised dot-matrix housing in the middle and a
      * speaker panel each side. */
     fm_model_marquee_frame(b->m);
@@ -664,6 +586,43 @@ void fm_model_cabinet(fm_vbuf *b) {
  * cabinet's flat top, a red trim up each side as on the user's photo. The art
  * window is left open at the front; fm_vr.c draws the lit art in it. */
 #define C_TRIM    0.700f, 0.080f, 0.060f   /* topper side trims: red */
+/* One option plate (not on the real machine), in the cabinet's own frame
+ * where it stood beside the side panels; fm_vr.c moves each onto its place
+ * on an arc round the player and turns it to face them. k: 0-3 the right
+ * side from the cabinet outwards (room lights, hand panel, picture plate,
+ * pads see-through), 4-7 the left (pad lamps, blacklight, autoplay, pop-out).
+ * The plate, a slider's track with a tick every tenth (on its outer side),
+ * the hand panel's window and the autoplay button's ring; the knobs,
+ * buttons, dots and labels are drawn by fm_vr.c. */
+void fm_model_plate(fm_vbuf *b, int k) {
+    const float sx = k < 4 ? 1.0f : -1.0f;
+    const int i = k & 3;
+    const float x0 = sx * (HW + (float)i * SLIDER_PLATE_W), x1 = sx * (HW + (float)(i + 1) * SLIDER_PLATE_W);
+    colour(b, C_DARK);
+    dbox(b, x0, x1, SLIDER_Y0 - 0.075f, SLIDER_Y1 + 0.075f, SLIDER_DEPTH, SLIDER_DEPTH + 0.020f);
+    if (k == 0 || k == 3 || k == 4 || k == 5) {   /* a slider's track */
+        const float tx = sx * (SLIDER_X + (float)i * SLIDER_PLATE_W);
+        colour(b, C_STEEL);
+        dbox(b, tx - 0.005f, tx + 0.005f, SLIDER_Y0 - 0.012f, SLIDER_Y1 + 0.012f, SLIDER_DEPTH - 0.002f, SLIDER_DEPTH);
+        for (int t = 0; t <= 10; t++) {
+            float y = SLIDER_Y0 + (SLIDER_Y1 - SLIDER_Y0) * (float)t / 10.0f, w = (t % 5) ? 0.012f : 0.020f;
+            dbox(b, tx + sx * 0.030f, tx + sx * (0.030f + w), y - 0.0015f, y + 0.0015f, SLIDER_DEPTH - 0.001f, SLIDER_DEPTH);
+        }
+    }
+    if (k == 1) {   /* hand panel: a dark window at the top for the turning model of the current hand */
+        colour(b, 0.015f, 0.015f, 0.025f);
+        dbox(b, x0 + 0.010f, x1 - 0.010f, HANDPANEL_WIN_Y - 0.085f, HANDPANEL_WIN_Y + 0.085f, SLIDER_DEPTH - 0.0015f, SLIDER_DEPTH);
+        colour(b, C_STEEL);   /* a lip under the window */
+        dbox(b, x0 + 0.006f, x1 - 0.006f, HANDPANEL_WIN_Y - 0.092f, HANDPANEL_WIN_Y - 0.085f, SLIDER_DEPTH - 0.040f, SLIDER_DEPTH);
+    }
+    if (k == 6) {   /* autoplay: a ring round the button and a dark window for the lamp */
+        colour(b, C_STEEL);
+        dbox(b, x1 + 0.012f, x0 - 0.012f, AUTOPANEL_BTN_Y - 0.054f, AUTOPANEL_BTN_Y + 0.054f, SLIDER_DEPTH - 0.002f, SLIDER_DEPTH);
+        colour(b, 0.015f, 0.015f, 0.025f);
+        dbox(b, x1 + 0.014f, x0 - 0.014f, AUTOPANEL_ICON_Y - 0.060f, AUTOPANEL_ICON_Y + 0.060f, SLIDER_DEPTH - 0.0015f, SLIDER_DEPTH);
+    }
+}
+
 void fm_model_topper(fm_vbuf *b) {
     const float hw = TOPPER_W * 0.5f, d0 = TOPPER_DEPTH, d1 = TOPPER_DEPTH + TOPPER_BOX_D;
     const float art_bot = TOPPER_ART_Y - 0.5f * TOPPER_ART_H, art_top = art_bot + TOPPER_ART_H, ax = TOPPER_ART_W * 0.5f;

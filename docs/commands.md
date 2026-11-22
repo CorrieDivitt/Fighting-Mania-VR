@@ -170,3 +170,7 @@ Build commands run in the MSYS2 MINGW64 shell from `/f/FightingMania/repo`.
 - `set FM573_VR_POP_DEPTH=0..4`: general depth (every layer the game draws, each a step in front of the last): 0 off, 1-4 = 20/40/60/80 mm between layers. Same as the DEPTH button on the POP plate.
 - `set FM573_VR_PAD_SEE=0..1`: pads see-through for one run (0 solid, 1 most see-through). Normally the PADS slider on the far-right plate.
 - `set FM573_VR_CABINET=0` / `=1`: cabinet off or on for one run, in any screen mode. Normally the CABINET button on the picture plate.
+- Left Menu button in the headset: the pause menu (pauses the game; sticks choose and change, A select, B back). Every setting is there and saved.
+- `set FM573_VR_PLATE_R=0.80`: option plates' distance round the player for one run (0.5-1.5 m). Normally PLACE AND COMFORT > PLATES DISTANCE in the menu.
+- `set FM573_VR_MENU_OPEN=0`: (testing) open the pause menu at start on that page.
+- `set FM573_VR_PLATE_ANGLE=45`: where the option plates start round the player for one run (30-140 degrees from straight ahead). Normally PLACE AND COMFORT > PLATES AROUND YOU.
