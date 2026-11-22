@@ -114,6 +114,23 @@
 #define FM573_DATA_DIR "data573"
 #endif
 
+/* Folders (release layout, 2026-11-22). Each falls back to the game-data folder
+ * ($FM573_DATA, else FM573_DATA_DIR), so a dev checkout keeps everything in data573:
+ *   $FM573_ASSETS  our shipped files: pad, glove and hand meshes, vr_hands.txt, photo art
+ *   $FM573_USER    the player's own files: vr_settings.txt (the game's RTC is kept there too, fm_board.c) */
+static const char *dir_data(void) {
+    const char *d = getenv("FM573_DATA");
+    return d && *d ? d : FM573_DATA_DIR;
+}
+static const char *dir_assets(void) {
+    const char *d = getenv("FM573_ASSETS");
+    return d && *d ? d : dir_data();
+}
+static const char *dir_user(void) {
+    const char *d = getenv("FM573_USER");
+    return d && *d ? d : dir_data();
+}
+
 /* ---------------------------------------------------------------- layout */
 /* The cabinet's own measurements are in fm_vr_model.h. */
 #define FM_VR_STAND  0.40f    /* head at recentre to the cabinet's front (the roll) */
@@ -542,12 +559,12 @@ static int s_scr_have;                        /* zone colours have been read at 
  *   COMBO  the combo number and its COMBO label come forward to the depth of
  *          the pads' back faces, keeping their layout from the picture. */
 static int s_pop_good = 2, s_pop_combo = 2;
-static int s_pop_depth = 2;   /* general depth: 0 off, 1..POP_DEPTH_LEVELS-1 the spacing (k_pop_step) */
+static int s_pop_depth = 0;   /* general depth (off for new players, 2026-11-22): 0 off, 1..POP_DEPTH_LEVELS-1 the spacing (k_pop_step) */
 #define POP_DEPTH_LEVELS 5
 static float s_pad_lit_out[SYS573_PAD_COUNT] = { 0.85f, 0.85f, 0.85f, 0.85f, 0.85f, 0.85f };   /* pad's opening while lit */
 enum { POP_LAYER_JUDGE = 1, POP_LAYER_COMBO = 2, POP_LAYER_GENERAL = 3, POP_LAYER_KEEP = 4 };   /* KEEP: matched only to stay in the picture */
 static void pop_rules_apply(void);
-enum { LABEL_SCREEN, LABEL_CRT, LABEL_GLOW, LABEL_AUTO, LABEL_GOOD, LABEL_COMBO, LABEL_DEPTH, LABEL_CAB, LABEL_PADS, LABEL_N };   /* lit labels on the plates */
+enum { LABEL_SCREEN, LABEL_CRT, LABEL_GLOW, LABEL_AUTO, LABEL_GOOD, LABEL_COMBO, LABEL_DEPTH, LABEL_CAB, LABEL_PADS, LABEL_LAMPS, LABEL_BLACK, LABEL_N };   /* lit labels on the plates */
 static void label_draw(int which, float x, float y);
 static volatile uint32_t s_vr_buttons;  /* cabinet buttons held on the Touch controllers */
 /* Gloves against pads, for the emulation thread (fm_vr_pad_pushes): the
@@ -567,8 +584,8 @@ static mat4 s_vp, s_cab, s_deck;   /* view-projection; cabinet frame; pad plane 
 static mat4 s_plate[PLATES];
 static fm_mesh s_plate_mesh[PLATES];
 static uint32_t s_plates_folded;     /* bit k: plate k folded to its icon (saved) */
-static float s_plate_r = 0.80f;      /* arc radius round the player, metres (FM573_VR_PLATE_R) */
-static float s_plate_a0 = 0.785f;    /* angle of the first plate from straight ahead, radians (45 degrees; FM573_VR_PLATE_ANGLE) */
+static float s_plate_r = 0.75f;      /* arc radius round the player, metres (FM573_VR_PLATE_R) */
+static float s_plate_a0 = 1.2217f;   /* angle of the first plate from straight ahead, radians (70 degrees, clear of the cabinet; FM573_VR_PLATE_ANGLE) */
 #define PLATE_A_MIN 30.0f            /* degrees: beside the cabinet (smaller angles reach into it) */
 #define PLATE_A_MAX 140.0f           /* degrees: behind you (the last plates meet at 180) */
 static int plate_at(float x) {       /* the plate a cabinet-frame x lies on */
@@ -589,7 +606,7 @@ static int s_glove_plain;   /* 1: the stand-in glove (it carries its own colours
 static fm_mesh s_hand_mesh[HAND_MAX][2];
 static char s_hand_title[HAND_MAX][48] = { "Boxing gloves (black)", "Boxing gloves (red)" };
 static float s_hand_front[HAND_MAX];   /* palm to the front of the knuckles, metres (0: GLOVE_FRONT) */
-static int s_hand_n = 2, s_hand = 0;
+static int s_hand_n = 2, s_hand = 1;   /* new players start with the red boxing gloves */
 /* FM573_VR_BENCH=1: the glove benchmark. Every 6 s the next hand option is
  * drawn (all of them, then none at all as the baseline), and the scene's
  * average GPU and CPU time over the last 5 s of each is written to the play
@@ -703,8 +720,7 @@ static void mesh_prism(fm_mesh *m, int n) {
 /* tools/make_vr_models.py output: "FMM1", uint32 count, count x 6 floats
  * (position, normal). A second mesh, if given, gets the same data mirrored. */
 static void mesh_load(fm_mesh *m, fm_mesh *mirrored, const char *name) {
-    const char *dir = getenv("FM573_DATA");
-    if (!dir || !*dir) dir = FM573_DATA_DIR;
+    const char *dir = dir_assets();
     char path[1024];
     snprintf(path, sizeof path, "%s/%s", dir, name);
     FILE *f = fopen(path, "rb");
@@ -728,8 +744,7 @@ static void mesh_load(fm_mesh *m, fm_mesh *mirrored, const char *name) {
  * does not shimmer from a distance. avg (optional): the average colour of the
  * left and right halves. */
 static GLuint tex_load(const char *name, float avg[2][3]) {
-    const char *dir = getenv("FM573_DATA");
-    if (!dir || !*dir) dir = FM573_DATA_DIR;
+    const char *dir = dir_assets();
     char path[1024];
     snprintf(path, sizeof path, "%s/%s", dir, name);
     FILE *f = fopen(path, "rb");
@@ -781,8 +796,7 @@ static GLuint tex_load(const char *name, float avg[2][3]) {
  * distance from the palm to the front of the knuckles, or 0 if the file is
  * not there. */
 static float hand_load(fm_mesh *left, fm_mesh *right, const char *name) {
-    const char *dir = getenv("FM573_DATA");
-    if (!dir || !*dir) dir = FM573_DATA_DIR;
+    const char *dir = dir_assets();
     char path[1024];
     snprintf(path, sizeof path, "%s/%s", dir, name);
     FILE *f = fopen(path, "rb");
@@ -815,8 +829,7 @@ static float hand_load(fm_mesh *left, fm_mesh *right, const char *name) {
 }
 
 static void hands_load(void) {
-    const char *dir = getenv("FM573_DATA");
-    if (!dir || !*dir) dir = FM573_DATA_DIR;
+    const char *dir = dir_assets();
     char path[1024], line[160];
     snprintf(path, sizeof path, "%s/vr_hands.txt", dir);
     FILE *f = fopen(path, "r");
@@ -902,6 +915,7 @@ static float s_pad_speed;               /* pad motor speed, game units/s; 0 = th
 static volatile int s_pad_speed_apply;  /* hand s_pad_speed to the board on the emulation thread */
 static int s_auto_lo = 60, s_auto_hi = 140;   /* autoplay's delay after a pad lights, ms (FM573_AUTOPLAY_MS) */
 static int s_skip_saved = -1;           /* Start skips the warning screens: saved choice, -1 none */
+static int s_free_saved = -1;           /* free play (fm_board.c, on by default): saved choice, -1 none */
 static int s_vsync_saved = -1;          /* desktop mirror vsync: saved choice, -1 none (runtime default) */
 
 /* A vibration on one controller, scaled by FM573_VR_HAPTICS. */
@@ -913,8 +927,7 @@ static void buzz(uint32_t hand, float amp, uint32_t ms) {
 
 /* What the player sets in the headset, kept between runs. */
 static void settings_path(char *path, size_t n) {
-    const char *dir = getenv("FM573_DATA");
-    if (!dir || !*dir) dir = FM573_DATA_DIR;
+    const char *dir = dir_user();
     snprintf(path, n, "%s/vr_settings.txt", dir);
 }
 
@@ -957,6 +970,7 @@ static void settings_load(void) {
         if (!strcmp(key, "auto_lo") && v >= 0.0f && v <= 2000.0f) s_auto_lo = (int)v;
         if (!strcmp(key, "auto_hi") && v >= 0.0f && v <= 2000.0f) s_auto_hi = (int)v;
         if (!strcmp(key, "skip_warnings")) s_skip_saved = v > 0.5f;
+        if (!strcmp(key, "free_play")) s_free_saved = v > 0.5f;
         if (!strcmp(key, "mirror_vsync")) s_vsync_saved = v > 0.5f;
         if (!strcmp(key, "crt") && v >= 0.0f && v <= 2.0f) s_crt = (int)v;
         if (!strcmp(key, "glow") && v >= 0.0f && v <= 2.0f) s_glow = (int)v;
@@ -990,6 +1004,7 @@ static void settings_save(void) {
     fprintf(f, "plate_angle %.1f\n", (double)(s_plate_a0 * 57.29578f));
     if (s_pad_speed > 0.0f) fprintf(f, "pad_speed %.1f\n", (double)s_pad_speed);
     if (s_skip_saved >= 0) fprintf(f, "skip_warnings %d\n", s_skip_saved);
+    if (s_free_saved >= 0) fprintf(f, "free_play %d\n", s_free_saved);
     if (s_vsync_saved >= 0) fprintf(f, "mirror_vsync %d\n", s_vsync_saved);
     fclose(f);
 }
@@ -1200,6 +1215,7 @@ static int gl_setup(void) {
       if (e && sscanf(e, "%d,%d", &a, &b2) == 2 && a >= 0 && b2 >= a && b2 <= 2000) { s_auto_lo = a; s_auto_hi = b2; } }
     if (getenv("FM573_PAD_SPEED") && *getenv("FM573_PAD_SPEED")) s_pad_speed_apply = 0;   /* the board took the env value */
     if (s_skip_saved >= 0 && !getenv("FM573_SKIP_WARNINGS")) fm_board_skip_warnings(s_skip_saved);
+    if (s_free_saved >= 0 && !getenv("FM573_FREE_PLAY")) fm_board_free_play(s_free_saved);
     if (s_vsync_saved >= 0 && !getenv("PSX_OPENXR_MIRROR_VSYNC") && s_ab_period <= 0.0f) psx_mod_openxr_mirror_vsync(s_vsync_saved);
     return s_cube.count > 0 && s_cabinet.count > 0;
 }
@@ -2452,16 +2468,32 @@ static void perf_frame(double interval_ms) {
 /* Small lit labels on the plates, drawn once with the monitor's font. */
 #define LABEL_W 80
 #define LABEL_H 16
+#define LABEL_LINES_MAX 2
 static GLuint s_label_tex[LABEL_N];
+static int s_label_lines[LABEL_N];
 
 static void labels_make(void) {
-    static const char *const text[LABEL_N] = { "SCREEN", "CRT", "GLOW", "AUTO", "GOOD", "COMBO", "DEPTH", "CABINET", "PADS" };
-    static uint8_t px[LABEL_W * LABEL_H * 4];
+    /* A '\n' makes a two-line label (the pad lamp and blacklight sliders, 2026-11-22). */
+    static const char *const text[LABEL_N] = { "SCREEN", "CRT", "GLOW", "AUTO", "GOOD", "COMBO", "DEPTH", "CABINET", "PADS",
+                                               "PAD\nLAMPS", "BLACK\nLIGHT" };
+    static uint8_t px[LABEL_W * LABEL_H * LABEL_LINES_MAX * 4];
     for (int i = 0; i < LABEL_N; i++) {
+        char line[LABEL_LINES_MAX][16];
+        int lines = 0;
+        for (const char *s = text[i]; *s && lines < LABEL_LINES_MAX; lines++) {
+            size_t len = strcspn(s, "\n");
+            if (len > sizeof line[0] - 1) len = sizeof line[0] - 1;
+            memcpy(line[lines], s, len); line[lines][len] = 0;
+            s += len; if (*s == '\n') s++;
+        }
+        if (!lines) { line[0][0] = 0; lines = 1; }
+        s_label_lines[i] = lines;
+        int h = LABEL_H * lines;
         memset(px, 0, sizeof px);
-        s_txt_px = px; s_txt_w = LABEL_W; s_txt_h = LABEL_H;
-        perf_rect(0, 0, LABEL_W, LABEL_H, 10, 10, 14);
-        perf_text((LABEL_W - (int)strlen(text[i]) * 12 + 2) / 2, 1, text[i], 2, 235, 235, 220);
+        s_txt_px = px; s_txt_w = LABEL_W; s_txt_h = h;
+        perf_rect(0, 0, LABEL_W, h, 10, 10, 14);
+        for (int l = 0; l < lines; l++)
+            perf_text((LABEL_W - (int)strlen(line[l]) * 12 + 2) / 2, 1 + LABEL_H * l, line[l], 2, 235, 235, 220);
         s_txt_px = s_perf_px; s_txt_w = PERF_W; s_txt_h = PERF_H;
         glGenTextures(1, &s_label_tex[i]);
         glBindTexture(GL_TEXTURE_2D, s_label_tex[i]);
@@ -2469,7 +2501,7 @@ static void labels_make(void) {
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, 0x812F);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, 0x812F);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, LABEL_W, LABEL_H, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, LABEL_W, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
     }
 }
 
@@ -2477,7 +2509,7 @@ static void label_draw(int which, float x, float y) {
     if (!s_label_tex[0]) labels_make();
     p_glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, s_label_tex[which]);
-    draw_box_in(s_plate[plate_at(x)], x, y, -(SLIDER_DEPTH - 0.0015f), 0.095f, 0.019f, 0.001f, 0.8f, 0.8f, 0.8f, 1);
+    draw_box_in(s_plate[plate_at(x)], x, y, -(SLIDER_DEPTH - 0.0015f), 0.095f, 0.019f * (float)s_label_lines[which], 0.001f, 0.8f, 0.8f, 0.8f, 1);
 }
 
 /* ----------------------------------------------------------- picture panel */
@@ -3081,10 +3113,10 @@ static void pop_panel_draw(void) {
  * plates is here, plus the settings that were only environment variables;
  * all are saved in vr_settings.txt as they change (an env variable still
  * overrides the saved value for one run). */
-enum { MP_MAIN, MP_PICTURE, MP_POP, MP_ROOM, MP_HANDS, MP_PADS, MP_SOUND, MP_PLACE, MP_TEST, MP_N };
+enum { MP_MAIN, MP_PICTURE, MP_POP, MP_ROOM, MP_HANDS, MP_PADS, MP_SOUND, MP_PLACE, MP_GAME, MP_TEST, MP_N };
 enum {
     MI_END = -1,
-    MI_RESUME, MI_GO_PICTURE, MI_GO_POP, MI_GO_ROOM, MI_GO_HANDS, MI_GO_PADS, MI_GO_SOUND, MI_GO_PLACE, MI_GO_TEST,
+    MI_RESUME, MI_GO_PICTURE, MI_GO_POP, MI_GO_ROOM, MI_GO_HANDS, MI_GO_PADS, MI_GO_SOUND, MI_GO_PLACE, MI_GO_GAME, MI_GO_TEST,
     MI_SCREEN, MI_CRT, MI_GLOW, MI_CABINET,
     MI_POP_GOOD, MI_POP_COMBO, MI_POP_DEPTH,
     MI_ROOM, MI_LIGHT, MI_BLACKLIGHT, MI_TOPPER, MI_CARD, MI_MQ_LIGHT, MI_DOT,
@@ -3092,15 +3124,16 @@ enum {
     MI_LAMP, MI_PAD_SEE, MI_PAD_FLEX, MI_PAD_SNAP, MI_PAD_SPEED,
     MI_HAPTICS, MI_SFX, MI_SUCCESS,
     MI_RECENTRE, MI_STAND, MI_EYE, MI_FLOOR, MI_HEADSET_FLOOR, MI_PLATE_R, MI_PLATE_A, MI_UNFOLD,
-    MI_PERF, MI_AUTOPLAY, MI_AUTO_LO, MI_AUTO_HI, MI_SKIP, MI_VSYNC, MI_MARK
+    MI_PERF, MI_AUTOPLAY, MI_AUTO_LO, MI_AUTO_HI, MI_SKIP, MI_VSYNC, MI_MARK,
+    MI_FREE_PLAY
 };
 #define MENU_ROWS 11
 static const char *const k_mp_title[MP_N] = {
     "PAUSED", "PICTURE", "POP-OUT AND DEPTH", "ROOM AND LIGHTS", "HANDS AND GLOVES", "PADS",
-    "SOUND AND HAPTICS", "PLACE AND COMFORT", "TESTING"
+    "SOUND AND HAPTICS", "PLACE AND COMFORT", "GAME", "TESTING"
 };
 static const signed char k_mp_items[MP_N][MENU_ROWS] = {
-    { MI_RESUME, MI_GO_PICTURE, MI_GO_POP, MI_GO_ROOM, MI_GO_HANDS, MI_GO_PADS, MI_GO_SOUND, MI_GO_PLACE, MI_GO_TEST, MI_END },
+    { MI_RESUME, MI_GO_PICTURE, MI_GO_POP, MI_GO_ROOM, MI_GO_HANDS, MI_GO_PADS, MI_GO_SOUND, MI_GO_PLACE, MI_GO_GAME, MI_GO_TEST, MI_END },
     { MI_SCREEN, MI_CRT, MI_GLOW, MI_CABINET, MI_END },
     { MI_POP_GOOD, MI_POP_COMBO, MI_POP_DEPTH, MI_END },
     { MI_ROOM, MI_LIGHT, MI_BLACKLIGHT, MI_TOPPER, MI_CARD, MI_MQ_LIGHT, MI_END },   /* the marquee fix (FM573_VR_DOT) stays an env switch */
@@ -3108,7 +3141,8 @@ static const signed char k_mp_items[MP_N][MENU_ROWS] = {
     { MI_LAMP, MI_PAD_SEE, MI_PAD_FLEX, MI_PAD_SNAP, MI_PAD_SPEED, MI_END },
     { MI_HAPTICS, MI_SFX, MI_SUCCESS, MI_END },
     { MI_RECENTRE, MI_STAND, MI_EYE, MI_FLOOR, MI_HEADSET_FLOOR, MI_PLATE_R, MI_PLATE_A, MI_UNFOLD, MI_END },
-    { MI_PERF, MI_AUTOPLAY, MI_AUTO_LO, MI_AUTO_HI, MI_SKIP, MI_VSYNC, MI_MARK, MI_END },
+    { MI_FREE_PLAY, MI_SKIP, MI_END },
+    { MI_PERF, MI_AUTOPLAY, MI_AUTO_LO, MI_AUTO_HI, MI_MARK, MI_END },   /* the A/B mirror-vsync line went for the release (2026-11-22); PSX_OPENXR_MIRROR_VSYNC stays */
 };
 #define MENU_TW 512
 #define MENU_TH 512
@@ -3146,6 +3180,7 @@ static const char *menu_name(int id) {
     case MI_GO_PADS: return "PADS";
     case MI_GO_SOUND: return "SOUND AND HAPTICS";
     case MI_GO_PLACE: return "PLACE AND COMFORT";
+    case MI_GO_GAME: return "GAME";
     case MI_GO_TEST: return "TESTING";
     case MI_SCREEN: return "SCREEN";
     case MI_CRT: return "CRT LOOK";
@@ -3186,6 +3221,7 @@ static const char *menu_name(int id) {
     case MI_AUTO_LO: return "AUTOPLAY FASTEST";
     case MI_AUTO_HI: return "AUTOPLAY SLOWEST";
     case MI_SKIP: return "START SKIPS WARNINGS";
+    case MI_FREE_PLAY: return "FREE PLAY";
     case MI_VSYNC: return "DESKTOP MIRROR VSYNC";
     case MI_MARK: return "DROP A LOG MARK";
     default: return "";
@@ -3201,7 +3237,7 @@ static void menu_value(int id, char *v, size_t n) {
     v[0] = 0;
     switch (id) {
     case MI_GO_PICTURE: case MI_GO_POP: case MI_GO_ROOM: case MI_GO_HANDS: case MI_GO_PADS:
-    case MI_GO_SOUND: case MI_GO_PLACE: case MI_GO_TEST: snprintf(v, n, ">"); break;
+    case MI_GO_SOUND: case MI_GO_PLACE: case MI_GO_GAME: case MI_GO_TEST: snprintf(v, n, ">"); break;
     case MI_SCREEN: snprintf(v, n, "%s", screen[s_screen_mode]); break;
     case MI_CRT: snprintf(v, n, "%s", crt[s_crt]); break;
     case MI_GLOW: snprintf(v, n, "%s", glow[s_glow]); break;
@@ -3251,6 +3287,7 @@ static void menu_value(int id, char *v, size_t n) {
     case MI_AUTO_LO: snprintf(v, n, "%d MS", s_auto_lo); break;
     case MI_AUTO_HI: snprintf(v, n, "%d MS", s_auto_hi); break;
     case MI_SKIP: snprintf(v, n, "%s", onoff(fm_board_skip_warnings(-1))); break;
+    case MI_FREE_PLAY: snprintf(v, n, "%s", onoff(fm_board_free_play(-1))); break;
     case MI_VSYNC: snprintf(v, n, "%s", onoff(psx_mod_openxr_mirror_vsync(-1))); break;
     case MI_MARK: snprintf(v, n, "%d SO FAR", s_mark_n); break;
     default: break;
@@ -3308,6 +3345,10 @@ static int menu_adjust(int id, int dir) {
     case MI_AUTO_LO: s_auto_lo = (int)stepf((float)s_auto_lo, 10.0f, dir, 0.0f, (float)s_auto_hi); break;
     case MI_AUTO_HI: s_auto_hi = (int)stepf((float)s_auto_hi, 10.0f, dir, (float)s_auto_lo, 1000.0f); break;
     case MI_SKIP: s_skip_saved = !fm_board_skip_warnings(-1); fm_board_skip_warnings(s_skip_saved); break;
+    case MI_FREE_PLAY:
+        s_free_saved = !fm_board_free_play(-1); fm_board_free_play(s_free_saved);
+        log_line("FREE PLAY %s (pause menu)", s_free_saved ? "on" : "off");
+        break;
     case MI_VSYNC: s_vsync_saved = !psx_mod_openxr_mirror_vsync(-1); psx_mod_openxr_mirror_vsync(s_vsync_saved); break;
     default: return 0;
     }
@@ -3742,7 +3783,9 @@ static void draw_cabinet_live(const PSXModOpenXRSceneEye *e, uint8_t lamps) {
         float k = s_slider_hand[i] >= 0 ? 1.0f : 0.55f;
         draw_box_in(P, x, SLIDER_Y0 + (SLIDER_Y1 - SLIDER_Y0) * t, z, 0.058f, 0.026f, 0.026f,
                     knob[i][0] * k, knob[i][1] * k, knob[i][2] * k, 2);
-        if (i == 3) label_draw(LABEL_PADS, x, SLIDER_Y1 + 0.045f);   /* the see-through slider is labelled instead */
+        if (i == 3) label_draw(LABEL_PADS, x, SLIDER_Y1 + 0.045f);   /* these sliders are labelled instead */
+        else if (i == 1) label_draw(LABEL_LAMPS, x, SLIDER_Y1 + 0.045f);
+        else if (i == 2) label_draw(LABEL_BLACK, x, SLIDER_Y1 + 0.045f);
         else draw_box_in(P, x, SLIDER_Y1 + 0.045f, -(SLIDER_DEPTH - 0.001f), 0.030f, 0.030f, 0.002f, mark[i][0], mark[i][1], mark[i][2], 2);
         draw_box_in(P, x, SLIDER_Y0 - 0.045f, -(SLIDER_DEPTH - 0.001f), 0.014f, 0.014f, 0.002f,
                     mark[i][0] * 0.26f, mark[i][1] * 0.26f, mark[i][2] * 0.26f, 2);

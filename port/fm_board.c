@@ -94,6 +94,32 @@ static uint8_t s_cart_eeprom[SYS573_CART_EEPROM_SIZE];
 static uint8_t s_cart_id[8];
 static uint8_t s_h8_response[64];
 
+/* Release: the player's folder ($FM573_USER) keeps the RTC/NVRAM between runs
+ * (high scores and operator settings; the game sets up a blank one by itself,
+ * tested 2026-11-22). It is loaded from there when present, and written back
+ * when it changes (checked every 5 s of play) and at exit. Without
+ * $FM573_USER nothing is written: a dev run keeps data573's image as it is. */
+static uint8_t s_nvram_saved[sizeof s_nvram];
+static int s_nvram_keep;
+static char s_nvram_path[1024];
+static uint64_t s_nvram_next;
+
+static void nvram_save_if_changed(void) {
+    /* 0x1FF8-0x1FFF are the clock control and time registers, refreshed on every
+     * read (runtime573 rtc_latch): only the game's own data counts as a change. */
+    if (!s_nvram_keep || !memcmp(s_nvram, s_nvram_saved, 0x1FF8)) return;
+    uint8_t copy[sizeof s_nvram];
+    memcpy(copy, s_nvram, sizeof copy);
+    char tmp[1100];
+    snprintf(tmp, sizeof tmp, "%s.part", s_nvram_path);
+    FILE *f = fopen(tmp, "wb");
+    if (!f) return;
+    size_t put = fwrite(copy, 1, sizeof copy, f);
+    if (fclose(f) != 0 || put != sizeof copy) { remove(tmp); return; }
+    remove(s_nvram_path);   /* rename() does not replace a file on Windows */
+    if (rename(tmp, s_nvram_path) == 0) memcpy(s_nvram_saved, copy, sizeof copy);
+}
+
 static void board_fatal(const char *what, const char *file) {
     static char reason[1300];
     snprintf(reason, sizeof reason, "System 573 data: %s (%s)", what, file);
@@ -130,7 +156,23 @@ static sys573 *board_get(void) {
         board_fatal("out of memory", dir);
     load_exact(dir, "main_flash.bin", s_main_flash, 16u << 20);
     load_exact(dir, "card1.bin", s_card1, 32u << 20);
-    load_exact(dir, "m48t58.bin", s_nvram, sizeof s_nvram);
+    {
+        const char *user = getenv("FM573_USER");
+        int got = 0;
+        if (user && *user) {
+            snprintf(s_nvram_path, sizeof s_nvram_path, "%s/m48t58.bin", user);
+            s_nvram_keep = 1;
+            FILE *f = fopen(s_nvram_path, "rb");
+            if (f) {
+                got = fread(s_nvram, 1, sizeof s_nvram, f) == sizeof s_nvram && fgetc(f) == EOF;
+                fclose(f);
+            }
+            if (!got) memset(s_nvram, 0, sizeof s_nvram);
+        }
+        if (!got) load_exact(dir, "m48t58.bin", s_nvram, sizeof s_nvram);
+        memcpy(s_nvram_saved, s_nvram, sizeof s_nvram);
+        if (s_nvram_keep) atexit(nvram_save_if_changed);
+    }
     load_exact(dir, "cart_eeprom.bin", s_cart_eeprom, sizeof s_cart_eeprom);
     load_exact(dir, "cart_id.bin", s_cart_id, sizeof s_cart_id);
     load_exact(dir, "h8_response.bin", s_h8_response, sizeof s_h8_response);
@@ -382,6 +424,29 @@ static void fast_boot_cancel(void) {
 static int s_skip_on = -1;
 /* The pause menu's switch (fm_vr.c): set >= 0 to turn the skip on or off,
  * negative only to ask. FM573_SKIP_WARNINGS=0 still sets the starting value. */
+/* Free play, on by default (2026-11-22, so a new player needs no coins). The
+ * game keeps its FREE PLAY setting (operator menu, COIN OPTIONS) in RAM at
+ * 0x801DAB02, in its settings at 0x801DAA70 + 0x92 (found by reading the EXE:
+ * the COIN OPTIONS page copies 6 bytes from there, 0x80051D50; the attract
+ * credit line shows "FREE PLAY" when it is set, 0x80066E40; the coin and start
+ * logic reads it, 0x8005A5E0). While ours is on, the byte is held at 1 once the
+ * game proper runs (the settings load from the RTC at boot would otherwise put
+ * it back). Off: the game's own operator setting applies. FM573_FREE_PLAY=0
+ * turns it off for one run; the pause menu (GAME page) saves the choice. */
+#define FMW_FREE_PLAY     0x801DAB02u
+static int s_free_play = -1;   /* -1: not read from the environment yet */
+
+int fm_board_free_play(int set) {
+    if (s_free_play < 0) { const char *e = getenv("FM573_FREE_PLAY"); s_free_play = !(e && *e == '0'); }
+    if (set >= 0) s_free_play = set != 0;
+    return s_free_play;
+}
+
+static void free_play_hold(void) {
+    if (!fm_board_free_play(-1) || psx_mod_read_word(FMW_TOP) != 1u) return;
+    if (psx_mod_read_byte(FMW_FREE_PLAY) != 1u) psx_mod_write_byte(FMW_FREE_PLAY, 1u);
+}
+
 int fm_board_skip_warnings(int set) {
     if (s_skip_on < 0) { const char *e = getenv("FM573_SKIP_WARNINGS"); s_skip_on = !(e && *e == '0'); }
     if (set >= 0) s_skip_on = set ? 1 : 0;
@@ -440,6 +505,7 @@ static void input_poll(sys573 *b) {
     uint32_t held = input_held(frame) | (fm_vr_pads() << 16) | fm_vr_buttons();
     if (held & (SYS573_BTN_COIN | SYS573_BTN_START | SYS573_BTN_TEST)) fast_boot_cancel();
     held = skip_warnings(held);
+    free_play_hold();
     sys573_set_buttons(b, held & 0xFFFFu);
     for (int i = 0; i < SYS573_PAD_COUNT; i++) {
         int key = (held & (FM_IN_PAD0 << i)) != 0;
@@ -462,6 +528,7 @@ static void input_poll(sys573 *b) {
         for (int i = 0; i < SYS573_PAD_COUNT; i++) sys573_set_pad_push(b, i, limit[i], velocity[i]);
     }
     lamps_show(b, frame);
+    if (s_nvram_keep && frame >= s_nvram_next) { s_nvram_next = frame + 300; nvram_save_if_changed(); }
     s_status_held = held;
     s_status_frame = frame;
     const sys573_outputs *o = sys573_get_outputs(b);

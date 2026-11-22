@@ -159,7 +159,8 @@ static volatile unsigned s_feeds, s_feed_frames;
 static void sfx_log(const char *fmt, ...) {
     if (s_log_lines > 200) return;
     if (!s_log) {
-        const char *dir = getenv("FM573_DATA");
+        const char *dir = getenv("FM573_USER");   /* the player's folder in a release */
+        if (!dir || !*dir) dir = getenv("FM573_DATA");
         char path[1024];
         snprintf(path, sizeof path, "%s/vr_sfx_log.txt", dir && *dir ? dir : FM573_DATA_DIR);
         s_log = fopen(path, "w");

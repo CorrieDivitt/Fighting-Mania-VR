@@ -1,0 +1,288 @@
+/* fm_setup.cpp - first-launch setup for Fighting Mania VR (t704).
+ *
+ * The release ships no game data. The player points this tool at their own
+ * MAME files for the English set:
+ *   fghtmn.zip     security cartridge (gq918eaa.u1 / .u6)
+ *   sys573.zip     the 700B01 BIOS and its H8 answer table
+ *   918xxb02.chd   the install disc (anywhere under the folder, e.g. fghtmn\)
+ * It checks every input by hash (MAME's CRC32 for the zip members, SHA-256
+ * pinned here), and writes the board data the game loads:
+ *   main_flash.bin   onboard flash  = MAIN_EA.DAT from the disc (16 MiB)
+ *   card1.bin        PC card        = SOUND_EA.DAT from the disc (32 MiB)
+ *   m48t58.bin       RTC/NVRAM, all zeros (the game sets itself up; tested
+ *                    2026-11-22); an existing one is kept
+ *   cart_eeprom.bin, cart_id.bin, h8_response.bin, 700b01.22g
+ *   GQ918_EAA_main.exe  the game program, from the flash (PS-X EXE at 0x24)
+ * This is the same result as MAME's install, byte for byte (t103), without
+ * running MAME.
+ *
+ * Usage: fm-setup <folder with the MAME files> <output folder>
+ *        fm-setup --verify <output folder>   (check an existing setup)
+ * Exit code 0 = ready, 1 = a file is missing or wrong, 2 = usage.
+ */
+#include "iso_reader.h"
+#include "psx_sha256.h"
+#include "miniz.h"
+
+#include <cctype>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <vector>
+
+namespace fs = std::filesystem;
+
+/* ---- pinned identities (all checked against MAME's ksys573.cpp, 2026-11-22) ---- */
+struct Want { const char *name; size_t size; uint32_t crc; const char *sha256; };
+static const Want k_cart_u1 = { "gq918eaa.u1", 548, 0x4bf384d9u,
+    "6a1273bbc2e71aab2efb9aafa23e0009ea78df397eecd39c49c1dcf8553de549" };
+static const Want k_cart_u6 = { "gq918eaa.u6", 8, 0xce84419eu,
+    "2980fd1dcd6433ac65355886bd009221f60d43960b25863a1cd4232b9cca8f8b" };
+static const Want k_bios = { "700b01.22g", 524288, 0x6cf852afu,
+    "cc8a6628a324ac57e4773b92614bf64eff9fef5109a4a038e3a63872955c3256" };
+static const Want k_h8 = { "h8b01.bin", 64, 0x508b057du,
+    "efe5b8c89a3aff8f9defdb6b51da22b0a25796de26bfb57003b42234c0a5e3ce" };
+static const Want k_main = { "MAIN_EA.DAT", 16u << 20, 0,
+    "93eebd33bee69a3fda6a0ca41e9a9ff2d2268df9c64d3d3231d1fb01b01ca146" };
+static const Want k_sound = { "SOUND_EA.DAT", 32u << 20, 0,
+    "6c8e7278fd6cbd0b3e2bb0a3da3d0eb8f631c1000a59cb0248d280126db4f8d4" };
+static const Want k_exe = { "GQ918_EAA_main.exe", 1488896, 0,
+    "e1c9916e6da806108e7f75580c8fea9a88490bc04018137c0e3c997119b7210d" };
+/* MAME: DISK_IMAGE_READONLY( "918xxb02", 0, BAD_DUMP SHA1(8ced8952...) ) */
+static const char *k_chd_sha1 = "8ced8952fff3e70ce0621a491f0973af5a6ccd82";
+
+/* The files written, and their SHA-256 (m48t58.bin is not checked: the game writes it). */
+struct OutFile { const char *name; const Want *want; };
+static const OutFile k_out[] = {
+    { "main_flash.bin", &k_main }, { "card1.bin", &k_sound },
+    { "cart_eeprom.bin", &k_cart_u1 }, { "cart_id.bin", &k_cart_u6 },
+    { "h8_response.bin", &k_h8 }, { "700b01.22g", &k_bios },
+    { "GQ918_EAA_main.exe", &k_exe },
+};
+
+typedef std::vector<uint8_t> Bytes;
+
+static std::string hexs(const uint8_t *p, size_t n) {
+    static const char *d = "0123456789abcdef";
+    std::string s;
+    for (size_t i = 0; i < n; i++) { s += d[p[i] >> 4]; s += d[p[i] & 15]; }
+    return s;
+}
+static std::string sha256(const Bytes &b) {
+    uint8_t h[32];
+    psx_sha256_compute(b.data(), b.size(), h);
+    return hexs(h, 32);
+}
+static std::string lower(std::string s) {
+    for (char &c : s) c = (char)std::tolower((unsigned char)c);
+    return s;
+}
+static bool read_all(const fs::path &p, Bytes &out) {
+    std::ifstream f(p, std::ios::binary);
+    if (!f) return false;
+    out.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+    return true;
+}
+static bool write_all(const fs::path &p, const Bytes &b) {
+    fs::path tmp = p; tmp += ".part";
+    {
+        std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
+        if (!f) return false;
+        f.write((const char *)b.data(), (std::streamsize)b.size());
+        if (!f) return false;
+    }
+    std::error_code ec;
+    fs::rename(tmp, p, ec);   /* replaces an existing file on Windows and POSIX */
+    return !ec;
+}
+
+static int s_problems = 0;
+static void fail(const std::string &what) { printf("  PROBLEM: %s\n", what.c_str()); s_problems++; }
+
+static bool check(const Want &w, const Bytes &b, const char *from) {
+    if (b.size() != w.size) {
+        fail(std::string(w.name) + " in " + from + " is " + std::to_string(b.size()) +
+             " bytes, expected " + std::to_string(w.size));
+        return false;
+    }
+    if (w.crc && mz_crc32(MZ_CRC32_INIT, b.data(), b.size()) != w.crc) {
+        fail(std::string(w.name) + " in " + from + ": CRC32 does not match MAME's");
+        return false;
+    }
+    if (sha256(b) != w.sha256) {
+        fail(std::string(w.name) + " in " + from + ": SHA-256 does not match the supported dump");
+        return false;
+    }
+    printf("  ok  %-18s (%s)\n", w.name, from);
+    return true;
+}
+
+/* ---- a small ZIP reader: central directory, stored or deflated entries ---- */
+static uint32_t rd16(const uint8_t *p) { return p[0] | (p[1] << 8); }
+static uint32_t rd32(const uint8_t *p) { return p[0] | (p[1] << 8) | (p[2] << 16) | ((uint32_t)p[3] << 24); }
+
+static bool zip_get(const Bytes &z, const std::string &want, Bytes &out) {
+    if (z.size() < 22) return false;
+    size_t eocd = std::string::npos;
+    size_t lo = z.size() > 65557 ? z.size() - 65557 : 0;
+    for (size_t i = z.size() - 22 + 1; i-- > lo;)
+        if (rd32(&z[i]) == 0x06054b50u) { eocd = i; break; }
+    if (eocd == std::string::npos) return false;
+    uint32_t count = rd16(&z[eocd + 10]), cd = rd32(&z[eocd + 16]);
+    for (uint32_t n = 0; n < count; n++) {
+        if (cd + 46 > z.size() || rd32(&z[cd]) != 0x02014b50u) return false;
+        uint32_t method = rd16(&z[cd + 10]), csize = rd32(&z[cd + 20]), usize = rd32(&z[cd + 24]);
+        uint32_t nlen = rd16(&z[cd + 28]), xlen = rd16(&z[cd + 30]), clen = rd16(&z[cd + 32]);
+        uint32_t loc = rd32(&z[cd + 42]);
+        if (cd + 46 + nlen > z.size()) return false;
+        std::string name((const char *)&z[cd + 46], nlen);
+        cd += 46 + nlen + xlen + clen;
+        if (lower(name) != lower(want)) continue;   /* top-level entry only, not fghtmna/... */
+        if (loc + 30 > z.size() || rd32(&z[loc]) != 0x04034b50u) return false;
+        size_t data = loc + 30 + rd16(&z[loc + 26]) + rd16(&z[loc + 28]);
+        if (data + csize > z.size()) return false;
+        out.assign(usize, 0);
+        if (method == 0) {
+            if (csize != usize) return false;
+            memcpy(out.data(), &z[data], usize);
+            return true;
+        }
+        if (method == 8) {
+            size_t got = tinfl_decompress_mem_to_mem(out.data(), usize, &z[data], csize, 0);
+            return got == usize;
+        }
+        return false;
+    }
+    return false;
+}
+
+/* ---- finding the player's files ---- */
+static fs::path find_file(const fs::path &root, const char *name) {
+    std::error_code ec;
+    if (fs::is_regular_file(root / name, ec)) return root / name;
+    fs::recursive_directory_iterator it(root, fs::directory_options::skip_permission_denied, ec), end;
+    for (; !ec && it != end; it.increment(ec)) {
+        if (it.depth() > 3) { it.disable_recursion_pending(); continue; }
+        if (it->is_regular_file(ec) && lower(it->path().filename().string()) == lower(name))
+            return it->path();
+    }
+    return fs::path();
+}
+
+static std::string chd_header_sha1(const fs::path &p) {
+    uint8_t h[124] = {0};
+    std::ifstream f(p, std::ios::binary);
+    f.read((char *)h, sizeof h);
+    if (memcmp(h, "MComprHD", 8)) return "";
+    uint32_t ver = (h[12] << 24) | (h[13] << 16) | (h[14] << 8) | h[15];
+    if (ver == 3 || ver == 4) return hexs(h + (ver == 3 ? 80 : 48), 20);
+    if (ver == 5) return hexs(h + 84, 20);
+    return "";
+}
+
+/* The PS-X EXE at flash 0x24: 0x800 header + text, with the 573 CRC at 0x20. */
+static uint32_t crc573(const uint8_t *exe, uint32_t length) {
+    uint32_t crc = 0xFFFFFFFFu, off = 0;
+    while (off < length) {
+        crc ^= exe[off];
+        for (int i = 0; i < 8; i++) crc = (crc >> 1) ^ ((crc & 1) ? 0xEDB88320u : 0);
+        off = off ? off << 1 : 1;
+    }
+    return ~crc;
+}
+
+static int verify(const fs::path &out) {
+    printf("Checking %s\n", out.string().c_str());
+    for (const OutFile &o : k_out) {
+        Bytes b;
+        if (!read_all(out / o.name, b)) { fail(std::string(o.name) + " is missing"); continue; }
+        check(*o.want, b, o.name);
+    }
+    Bytes rtc;
+    if (!read_all(out / "m48t58.bin", rtc) || rtc.size() != 8192) fail("m48t58.bin is missing or not 8192 bytes");
+    return s_problems ? 1 : 0;
+}
+
+int main(int argc, char **argv) {
+    printf("Fighting Mania VR setup\n");
+    if (argc == 3 && !strcmp(argv[1], "--verify")) {
+        int r = verify(fs::u8path(argv[2]));
+        printf(r ? "\nSetup is not complete (%d problem(s)).\n" : "\nAll files present and correct.\n", s_problems);
+        return r;
+    }
+    if (argc != 3) {
+        printf("Usage: fm-setup <folder with fghtmn.zip, sys573.zip and 918xxb02.chd> <output folder>\n"
+               "       fm-setup --verify <output folder>\n");
+        return 2;
+    }
+    fs::path src = fs::u8path(argv[1]), out = fs::u8path(argv[2]);
+    printf("Looking for your MAME files in %s\n", src.string().c_str());
+    fs::path zgame = find_file(src, "fghtmn.zip"), zbios = find_file(src, "sys573.zip"),
+             chd = find_file(src, "918xxb02.chd");
+    if (zgame.empty()) fail("fghtmn.zip not found (MAME's Fighting Mania set)");
+    if (zbios.empty()) fail("sys573.zip not found (MAME's System 573 BIOS set)");
+    if (chd.empty()) fail("918xxb02.chd not found (the install disc, usually in a fghtmn folder)");
+    if (s_problems) { printf("\nNothing was written.\n"); return 1; }
+
+    Bytes zg, zb, u1, u6, bios, h8;
+    if (!read_all(zgame, zg)) fail("cannot read " + zgame.string());
+    if (!read_all(zbios, zb)) fail("cannot read " + zbios.string());
+    if (!zip_get(zg, k_cart_u1.name, u1)) fail("gq918eaa.u1 is not in fghtmn.zip (an older or different set?)");
+    else check(k_cart_u1, u1, "fghtmn.zip");
+    if (!zip_get(zg, k_cart_u6.name, u6)) fail("gq918eaa.u6 is not in fghtmn.zip");
+    else check(k_cart_u6, u6, "fghtmn.zip");
+    if (!zip_get(zb, k_bios.name, bios)) fail("700b01.22g is not in sys573.zip");
+    else check(k_bios, bios, "sys573.zip");
+    if (!zip_get(zb, k_h8.name, h8)) fail("h8b01.bin is not in sys573.zip");
+    else check(k_h8, h8, "sys573.zip");
+
+    std::string hs = chd_header_sha1(chd);
+    if (hs.empty()) fail(chd.filename().string() + " is not a CHD file");
+    else if (hs != k_chd_sha1) printf("  note: the CHD's own SHA-1 (%s) differs from MAME's; checking its files instead\n", hs.c_str());
+    Bytes main_ea, sound_ea;
+    {
+        PS1::ISOReader disc;
+        if (!disc.Open(chd.string())) fail("cannot open the disc image " + chd.string());
+        else {
+            for (int k = 0; k < 2; k++) {
+                const Want &w = k ? k_sound : k_main;
+                Bytes &b = k ? sound_ea : main_ea;
+                b.assign(w.size, 0);
+                size_t got = disc.ReadFile(w.name, b.data(), b.size());
+                if (got != w.size) { fail(std::string(w.name) + " not found on the disc, or short"); b.clear(); }
+                else check(w, b, chd.filename().string().c_str());
+            }
+        }
+    }
+    if (s_problems) { printf("\n%d problem(s); nothing was written.\n", s_problems); return 1; }
+
+    /* the game program, from the flash, checked by the 573's own CRC */
+    uint32_t t_size = rd32(&main_ea[0x24 + 0x1C]);
+    if (memcmp(&main_ea[0x24], "PS-X EXE", 8) || 0x24 + 0x800 + (size_t)t_size > main_ea.size() ||
+        crc573(&main_ea[0x24], t_size) != rd32(&main_ea[0x20])) {
+        fail("the flash image has no valid game program");
+        return 1;
+    }
+    Bytes exe(main_ea.begin() + 0x24, main_ea.begin() + 0x24 + 0x800 + t_size);
+    if (!check(k_exe, exe, "MAIN_EA.DAT")) return 1;
+
+    std::error_code ec;
+    fs::create_directories(out, ec);
+    printf("Writing %s\n", out.string().c_str());
+    struct { const char *n; const Bytes *b; } w[] = {
+        { "main_flash.bin", &main_ea }, { "card1.bin", &sound_ea }, { "cart_eeprom.bin", &u1 },
+        { "cart_id.bin", &u6 }, { "h8_response.bin", &h8 }, { "700b01.22g", &bios },
+        { "GQ918_EAA_main.exe", &exe },
+    };
+    for (auto &f : w)
+        if (!write_all(out / f.n, *f.b)) fail(std::string("cannot write ") + (out / f.n).string());
+    if (!fs::exists(out / "m48t58.bin", ec) && !write_all(out / "m48t58.bin", Bytes(8192, 0)))
+        fail("cannot write m48t58.bin");
+    if (s_problems) return 1;
+    int r = verify(out);
+    printf(r ? "\nSetup failed.\n" : "\nSetup complete. You can play.\n");
+    return r;
+}

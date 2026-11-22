@@ -1120,6 +1120,88 @@ Tonight's logs (play_20261122_010057, 011205, 011240):
 - FIX (fork main.cpp, uncommitted): psx_mod_hold now re-presents the last frame to the desktop window at the game's rate while it holds (gl_renderer_present_hold_last, as the netplay hold does), so the window never goes quiet; the loop sleeps 2 ms. File: handoff_pause_1 (main.cpp).
 - To check after a build: open and close the menu a few times with pauses of a few seconds, then look for LATE frames in the play log around "MENU opened" / "MENU closed".
 
+### 2026-11-22 11:00: release session started; polish plan and package layout proposed (waiting for the user)
+
+State at the start: game main 0116500, fork sys573 03a31d7b (both pushed by the user). Tracker: t1101, t1102 and t704 set to In progress.
+
+Findings while planning (not yet acted on):
+- PSXRecomp is PolyForm Noncommercial 1.0.0 plus PERMISSIONS.md (donations/ads allowed; the game and its updates must be free). A release must carry LICENSE, PERMISSIONS.md (or its URL) and any "Required Notice:" lines, plus the runtime's third-party notices (psxrecomp/runtime/licenses).
+- The game repo has no LICENSE file of its own. runtime573 carries MAME's BSD-3 notice (runtime573/LICENSES).
+- data573 today comes from tools/make_573_data.py reading MAME's nvram after the install. t103 showed the onboard flash equals MAIN_EA.DAT and the PC card equals SOUND_EA.DAT byte for byte, so first launch can build both straight from the CHD (libchdr is already in the fork). The cartridge (fghtmn.zip), H8 table and BIOS (sys573.zip) need no MAME run either.
+- OPEN: m48t58.bin (RTC/NVRAM) is copied from MAME's nvram after the install. To check: does the game boot from a blank RTC (it may run its own first-time setup), or can setup write one, so players need only the three MAME files and never a MAME install.
+- vr_settings.txt and the play logs live in repo\data573 and repo\logs; a release needs a user folder apart from the built data. The play log is on by default (FM573_LOG=0 turns it off): off in the release.
+- data573\vr_art_topper.fmt / vr_art_card.fmt (from the user's photos) and the converted meshes live in the same folder as the dump-derived files; packaging must pick files by name, never copy data573 whole.
+- The user's own saved settings (screen 4 wall, cabinet off, CRT off, plate angle 70, radius 0.75, stand 0.45) are not the first-time defaults; the release ships with no vr_settings.txt.
+
+### 2026-11-22 11:15: decisions; new-player defaults; RTC test built
+
+User's answers to the 11:00 plan:
+- Plan approved, with the depth default changed to 0 (off).
+- Our code is MIT. New repo LICENSE, with a scope note: it does not cover psxrecomp/ (PolyForm NC + PERMISSIONS.md), runtime573's MAME-derived parts (BSD-3), third-party models, or the game.
+- Distribution: **the same as PSXRecomp.** The release ships the built FightingManiaVR.exe (the machine-translated game and BIOS code are inside it, as in upstream's release exes). It never ships the game EXE, the generated C, the BIOS file, the flash/card/RTC images, the cartridge or H8 dumps, Konami art or logs. The player's own MAME files are checked by hash and supply all the game data. No compiler in the package and no first-launch build. This replaces the "first launch builds locally" idea in t704.
+- Ship the converted pad and hand meshes (.fmm) with a CREDITS file and their licences.
+- Test pieces: autoplay and the perf monitor stay in the menu; the A/B mirror-vsync line goes; census tools stay in the source only.
+
+New-player defaults (port/fm_vr.c; a saved vr_settings.txt still wins): general depth 0 (was 2 = 40 mm), plates radius 0.75 m (was 0.80) and angle 70 degrees (was 45, which can reach into the cabinet), red boxing gloves (hand 1). Already defaults: screen 0 (cabinet monitor), cabinet on, CRT subtle, glow soft, GOOD/combo move, see-through 0, den. The release launcher will set FM573_LOG=0 and leave the perf monitor off; the dev .bat files keep logging.
+
+PSXRecomp's disc identity (docs/ORIGINAL_DISC_POLICY.md): `required_disc_sha256` in game.toml, SHA-256 over all decoded 2352-byte raw sectors for a CHD. Our game boots from the board, not the disc, so setup will use the same hash for the CHD and SHA1 for the zip members, then check the extracted data files each launch.
+
+RTC (m48t58.bin, 8 KiB): bytes 0x00-0x77 are an install header ("GQ918", 0x20, "EAA", then what looks like a 2-byte checksum and 0xFF fill); 0x78-0x387 zero; from 0x388 the game's own tables (initials and scores such as S.K, T.K, Y.Y, and settings). The runtime loads it and never writes it back. Test (play_rtc_test.bat): A = all zeros, B = header kept, the rest zeros, in work\rtc_test\A and B with copies of the other data files (the real data573 is untouched; console to logs\console_rtc_A.txt / _B.txt, fast boot off). If A or B boots to the title, setup can write that and players never need a MAME install.
+
+Files: handoff_release_1 (fm_vr.c 979032990b704ad8ad8af2eda3daf29d, LICENSE 7797325f8ab73d60fffeac1a178caf1c, play_rtc_test.bat c7e9d1d653f9a7144f5233b9fc2015e5).
+
+### 2026-11-22 12:40: RTC answer; first-launch setup tool (t704)
+
+RTC test (user, 12:11): both A (all zeros) and B (header only) ran OK. Setup writes an all-zero m48t58.bin, so the release needs nothing from a MAME install and we ship no game-made data. (The runtime never writes the RTC back, so high scores and operator settings reset each launch; saving it to the player's folder is a polish item.)
+
+MAME's own hashes (ksys573.cpp, read 2026-11-22) match the user's files: gq918eaa.u1 CRC 4bf384d9, gq918eaa.u6 ce84419e (BAD_DUMP in MAME), 700b01.22g 6cf852af, h8b01.bin 508b057d, CHD 918xxb02 SHA1 8ced8952fff3e70ce0621a491f0973af5a6ccd82 (the header's own SHA-1: offset 48 in a v4 CHD, 84 in v5). fghtmn.zip also holds gq918xxb.31m/.27m (MAME's factory flash page 0), which setup does not need. The disc root holds MAIN/SOUND.DAT and the _AA/_EA/_KA/_UA versions plus PSX.EXE.
+
+**port/fm_setup.cpp** (CMake target fm-setup, FightingManiaVR-setup.exe; build_fm.bat now builds fm-runtime and fm-setup):
+- `FightingManiaVR-setup <folder> <out>` finds fghtmn.zip, sys573.zip and 918xxb02.chd under the folder (up to 3 levels down, any letter case).
+- Zip members (top-level only, so fghtmna/... is ignored) through a small central-directory reader and miniz's tinfl (libchdr already links miniz); each is checked by MAME's CRC32 and a pinned SHA-256.
+- The CHD through the runtime's PS1::ISOReader; MAIN_EA.DAT and SOUND_EA.DAT are checked by SHA-256 (the same bytes as data573's main_flash.bin and card1.bin). A different CHD header SHA-1 is only a note, since the files are what count.
+- The game program comes out of the flash at 0x24 (0x800 header + text 0x16B000), checked by the 573 CRC at 0x20 and its SHA-256 (SHA1 2ac7ba69...).
+- Writes main_flash.bin, card1.bin, cart_eeprom.bin, cart_id.bin, h8_response.bin, 700b01.22g, GQ918_EAA_main.exe, and m48t58.bin (zeros, only if none exists), each via a .part file and a rename, then re-checks the folder. `--verify <out>` checks a folder alone. Exit 0 ready, 1 problem (nothing written when an input is wrong), 2 usage.
+- Linux test in the bridge shell (gcc 11; libchdr, lzma, zstd, miniz and the reader compiled by hand in ~/fmset): 0.9 s; every output byte-identical to data573, work\GQ918_EAA_main.exe and psxrecomp\bios\700b01.22g. A flipped byte in gq918eaa.u1 and a missing CHD were refused with nothing written.
+- setup_test.bat: runs setup into work\setup_test, then boots the game in a flat window with FM573_DATA and --bios pointing there.
+
+Still to do for the release folder: the VR meshes also load from the FM573_DATA folder (they had to be copied for the RTC test), so the package needs a separate assets folder; settings and logs need the user folder; does the runtime read game\GQ918_EAA_main.exe at run time (the --game toml names it)?
+
+Files: handoff_release_2 (fm_setup.cpp bf6034a540ba1556a48128611e4a5873, port/CMakeLists.txt 79bb577726a496a0d7a827c3566b5596, build_fm.bat 65f050485464eb008da421df64110582, setup_test.bat 14ac984941b52e68939ae1b62c5fbc00).
+
+### 2026-11-22 12:55: setup works on Windows; the release folders; the RTC kept between runs
+
+Setup test (user, 12:24): build_fm.bat built both exes; setup_test.bat wrote all 8 files into work\setup_test and the game booted from that folder (BIOS from there too). t704 is done.
+
+The runtime reads the game EXE at run time. psxrecomp main.cpp arm_text_image_guard() loads the EXE that game.toml names ("text image guard armed ... local EXE"), or else the disc's boot EXE. With neither, "no statically compiled game function will run; the game's own code is interpreted". game.toml's exe path resolves relative to the toml's folder (recompiler/src/config_loader.cpp host_resolve). So the release ships its own game.toml (our text, no game data) with `exe = "../user/data/GQ918_EAA_main.exe"`, the file setup writes.
+
+Folders (port/fm_vr.c dir_data / dir_assets / dir_user; fm_sfx.c; fm_board.c). Each falls back to the data folder, so a dev checkout behaves as before:
+- `FM573_DATA`: game data from setup (flash, card, cartridge, H8; the BIOS is passed with --bios).
+- `FM573_ASSETS`: our shipped files (vr_pad_shell/led.fmm, vr_glove.fmm, vr_hand_*.fmm, vr_hands.txt, and the photo art if a player makes their own).
+- `FM573_USER`: the player's files (vr_settings.txt, vr_sfx_log.txt, m48t58.bin).
+- `FM573_LOG_DIR` (already there): play logs.
+
+RTC kept between runs (fm_board.c): with FM573_USER set, m48t58.bin loads from that folder if present (else from the data folder) and is written back through a .part file when the game's own bytes 0x0000-0x1FF7 change. It is checked every 300 frames in input_poll, and once more at exit (atexit). 0x1FF8-0x1FFF are the clock control and time registers, refreshed on every read by runtime573 rtc_latch, so they don't count as a change. Without FM573_USER nothing is written (data573's MAME image stays as it is). The clock offset the game sets is still not kept (the clock restarts from host UTC).
+
+Syntax check: fm_board.c, fm_sfx.c, fm_vr.c and tools/vr_preview.c compile with gcc -Wall -Wextra against SDL2 headers in the cloud (one sign-compare warning at the XR focus log, already there before).
+
+Test: play_release_test.bat runs VR with FM573_DATA=work\setup_test, FM573_ASSETS=repo\data573, FM573_USER and FM573_LOG_DIR in work\user_test. The first run has no settings file, so it shows the new-player defaults. The second run should keep menu changes, and user_test should hold m48t58.bin once the game has written its data.
+
+Files: handoff_release_3 (fm_board.c af2acb8bb5853ad29930e0264e810408, fm_sfx.c 4c36e8a3c732a9cccfd23773bd81e1c2, fm_vr.c f07645f473dd4acabdfe46e466acb855, play_release_test.bat d9f45611de89754478fd96a166bebfb0).
+
+### 2026-11-22 13:20: slider labels; free play on by default; release test without photo art
+
+User (12:47): the release-layout test saved settings and the RTC fine. They asked for labels on the pad lamp and blacklight sliders, and for free play to be on for new players.
+
+- Slider labels: plate labels can have two lines now ('\n' in labels_make; texture 80 x 16 per line, drawn 19 mm tall per line). PAD/LAMPS on the pad lamp slider and BLACK/LIGHT on the blacklight slider, where their coloured end markers were, the same place as the PADS label. The room light slider still has its white marker.
+- RTC settings block (read from the EXE, for later use): the game copies RTC bytes 0x50-0x75 (38 bytes, read with a stride of 2 from 0x1F6200A0) to RAM 0x801DB1A8 (load 0x80058AD8). The check value at 0x74 (low) and 0x75 (high) = NOT(16-bit sum of 0x50-0x73); the table at 0x78 has its own check at 0x388/0x389. Our MAME image and the fresh one both pass this check.
+- Free play: the game's working settings live at 0x801DAA70, with FREE PLAY at +0x92 = 0x801DAB02. The COIN OPTIONS page (menu table at 0x80013988; entry text 0x80013ABC, draw 0x800514B8, toggle 0x8005154C) copies 6 bytes from there (0x80051D50). The attract credit line shows "FREE PLAY" when it is set (0x80066E40), and the coin/start logic reads it (0x8005A5E0). fm_board.c fm_board_free_play() / free_play_hold(): while ours is on (default), the byte is held at 1 once the game proper runs (FMW_TOP == 1), so the settings load at boot can't undo it. Off: the game's own operator setting applies. Pause menu: a new GAME page (FREE PLAY, START SKIPS WARNINGS), saved as free_play; FM573_FREE_PLAY=0 turns it off for one run. With it on, the operator menu shows FREE PLAY ON, and a SAVE there writes it into the RTC too.
+- The TESTING page lost DESKTOP MIRROR VSYNC (agreed 11:15); PSX_OPENXR_MIRROR_VSYNC and FM573_VR_AB still work.
+- play_release_test.bat now takes its models from work\assets_test, which holds only what the release ships: vr_pad_shell.fmm, vr_pad_led.fmm, vr_glove.fmm, the four vr_hand_*.fmm and vr_hands.txt. No photo art, so it shows the cabinet as a new player sees it.
+- Syntax check in the cloud (gcc -Wall -Wextra, SDL2 headers): clean apart from the old sign-compare warning.
+
+Files: handoff_release_4 (fm_vr.c 2ec9629141eba38e351d24025f8baa3d, fm_vr.h d5824cb58583e20c4f36fa1bc7afe8ce, fm_board.c 1461dc674e1b81d84293c8657c621f7d, tools/vr_preview.c 59bcf8bc8771ae440a7cb456c0496e8b, play_release_test.bat 5645be4d84c9fba3c035c5e7518b0467).
+
 ### Next session
 
 State at the end of the 2026-11-22 night session (about 01:30): everything committed. Fork psxrecomp573 `sys573` at `03a31d7b`; game repo `main` at the commit carrying this handoff (submodule bumped to 03a31d7b). **Push from the assistant's VM is blocked (403); the user pushes, fork first:** `cd /d F:\FightingMania\repo\psxrecomp && git push origin sys573`, then `cd /d F:\FightingMania\repo && git push origin main`. Git in the bridge shell needs delete permission (device_request_delete_permission on F:\FightingMania) or it leaves .lock files; run it with `-c core.autocrlf=true -c user.name=Corrie -c user.email=26758304+CorrieDivitt@users.noreply.github.com` and add files by name.

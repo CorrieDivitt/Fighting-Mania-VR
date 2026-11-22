@@ -60,3 +60,20 @@ psxrecomp_add_runtime_target(fm-runtime
     EXTRAS_SOURCES ${FM_RUNTIME573_SOURCES}
     ${FM_GAME_ARGS}
 )
+
+# First-launch setup (t704): checks the player's own MAME files (fghtmn.zip,
+# sys573.zip, 918xxb02.chd) by hash and writes the board data the game loads.
+# Uses the runtime's CHD/ISO reader and SHA-256, and libchdr's miniz for the zips.
+add_executable(fm-setup
+    ${CMAKE_CURRENT_SOURCE_DIR}/fm_setup.cpp
+    ${PSXRECOMP_ROOT}/runtime/src/iso_reader.cpp
+    ${PSXRECOMP_ROOT}/runtime/src/cue_sheet.cpp
+    ${PSXRECOMP_ROOT}/runtime/src/psx_sha256.c
+)
+target_include_directories(fm-setup PRIVATE
+    ${PSXRECOMP_ROOT}/runtime/include
+    ${PSXRECOMP_ROOT}/runtime/src
+    ${PSXRECOMP_ROOT}/recompiler/include
+    $<TARGET_PROPERTY:miniz,SOURCE_DIR>)
+target_link_libraries(fm-setup PRIVATE chdr-static miniz)
+set_target_properties(fm-setup PROPERTIES OUTPUT_NAME "FightingManiaVR-setup")

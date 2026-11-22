@@ -21,6 +21,8 @@ int fm_vr_pad_pushes(float limit[SYS573_PAD_COUNT], float velocity[SYS573_PAD_CO
 uint32_t fm_vr_buttons(void);
 /* fm_board.c: Start skips the warning screens (set >= 0 to change, < 0 to ask). */
 int fm_board_skip_warnings(int set);
+/* fm_board.c: free play, on by default (set >= 0 to change, < 0 to ask). */
+int fm_board_free_play(int set);
 
 /* Test hook (tools/vr_preview.c): draw one eye of the cabinet scene into the
  * bound framebuffer with no headset. */
