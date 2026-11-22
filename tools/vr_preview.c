@@ -40,6 +40,8 @@ int psx_mod_openxr_scene(PSXModOpenXRSceneDraw d, void *u, double n, double f) {
 static int s_buzzes;
 int psx_mod_openxr_haptic(uint32_t h, float a, uint32_t ms) { (void)h; (void)a; (void)ms; s_buzzes++; return 0; }
 void psx_mod_openxr_recenter(void) {}
+static int s_mirror_keep;
+int psx_mod_openxr_mirror_vsync(int keep) { if (keep >= 0) s_mirror_keep = keep ? 1 : 0; return s_mirror_keep; }
 
 static void look_at(float *m, const float *eye, const float *at) {
     float f[3] = { at[0] - eye[0], at[1] - eye[1], at[2] - eye[2] };

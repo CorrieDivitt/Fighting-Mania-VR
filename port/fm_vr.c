@@ -340,6 +340,7 @@ static const char *k_fs =
     "    for (int i = 0; i < u_nl; i++) { vec3 d = u_lpos[i].xyz - v_wpos; float r2 = dot(d, d);\n"
     "      float nl = (dot(n, d) * inversesqrt(r2 + 1e-6) + 0.3) / 1.3;\n"
     "      float reach = u_lpos[i].w;\n"
+    "      if (u_ldir[i].w > 0.0 && r2 > 3.0625 * reach * reach) continue;\n"   /* one-sided: dark past 1.75 x reach (below), so skip it */
     "      float side = 1.0;\n"
     "      if (u_ldir[i].w > 0.0) side = clamp(0.5 - dot(d, u_ldir[i].xyz) / u_ldir[i].w, 0.0, 1.0)\n"
     "        * (1.0 - smoothstep(1.35 * reach, 1.75 * reach, sqrt(r2)));\n"
@@ -438,6 +439,15 @@ static GLint u_mvp, u_model, u_color, u_mode, u_linear, u_tex, u_nl, u_lpos, u_l
 static sys573 *s_board;
 static volatile uint32_t s_vr_pads;     /* pads a fist is on, bit = pad */
 static volatile uint32_t s_vr_touch;    /* cabinet buttons a glove is on (SYS573_BTN_*) */
+/* Autoplay (testing aid, t604): the button on the far-left plate turns it on
+ * and off. While on, every pad the game lights is hit for you after a short
+ * random delay (FM573_AUTOPLAY_MS="min,max", default 60,140 ms), and Start is
+ * pressed when its lamp has been on for a moment (to start, continue and pick
+ * on the course select; it still needs credits). Works like the keyboard's
+ * pad keys. Each hit is an "AUTO hit" line in the play log. Off at start. */
+static volatile int s_autoplay;
+static volatile uint32_t s_auto_pads, s_auto_buttons;   /* held by the autoplayer now */
+static volatile uint32_t s_auto_thud;                   /* pads hit since the XR thread last looked */
 static volatile uint32_t s_vr_buttons;  /* cabinet buttons held on the Touch controllers */
 /* Gloves against pads, for the emulation thread (fm_vr_pad_pushes): the
  * furthest in each pad has been held since the last time it was taken. */
@@ -469,6 +479,19 @@ static int s_hand_n = 2, s_hand = 0;
  * s_bench_hand: the option being measured (s_hand_n = no hands), or -1. */
 #define BENCH_ROUNDS 2   /* the benchmark stops by itself after this many rounds */
 static int s_bench_on, s_bench_hand = -1, s_bench_round;
+/* A/B test of the runtime's desktop-mirror vsync fix (t712): "fix" = the
+ * desktop mirror swaps without vsync while the headset runs, "old" = it
+ * waits for the monitor as before. FM573_VR_AB=<seconds> alternates the two
+ * in blocks of that length during one session; with the performance monitor
+ * shown, touching its screen with a glove switches by hand. Every switch is
+ * an "AB" line in the play log and each PERF line ends with "ab fix|old";
+ * tools/analyse_play_log.py compares the two. */
+static float s_ab_period;      /* FM573_VR_AB: seconds per block, 0 = by hand only */
+static int s_ab_mode = -1;     /* 0 fix, 1 old; -1 not asked yet */
+static int s_ab_block;
+static uint64_t s_ab_since;    /* performance counter at the last switch */
+static int s_ab_touch[2];      /* per glove: on the monitor's screen */
+static int s_perf_at_ok;       /* the monitor has been placed (s_perf_at valid) */
 static double s_bench_t, s_bench_gpu, s_bench_cpu, s_bench_late;
 static int s_bench_n, s_bench_gpu_n;
 static uint32_t s_bench_tris;
@@ -730,12 +753,14 @@ static double log_now(void) {
 }
 static void log_line(const char *fmt, ...) {
     if (!s_log) return;
+    /* One write per line: the XR thread and the emulation thread both log. */
+    char line[512];
+    int k = snprintf(line, sizeof line, "%9.3f f%-7u ", log_now(), (unsigned)s_game_frames);
     va_list ap;
     va_start(ap, fmt);
-    fprintf(s_log, "%9.3f f%-7u ", log_now(), (unsigned)s_game_frames);
-    vfprintf(s_log, fmt, ap);
+    if (k > 0 && k < (int)sizeof line) vsnprintf(line + k, sizeof line - (size_t)k, fmt, ap);
     va_end(ap);
-    fputc('\n', s_log);
+    fprintf(s_log, "%s\n", line);
     fflush(s_log);
 }
 static int s_pad_snap;            /* FM573_VR_PAD_SNAP: touch = punch, no hinge physics */
@@ -817,6 +842,9 @@ static void log_open(void) {
     fprintf(s_log, "Room %s; hand %d (%s); cords %s; topper %s; card %s; success sound %s; haptics %.2f\n",
             s_room_style == 1 ? "den" : "arcade", s_hand, s_hand_title[s_hand], s_cord_on > 0.0f ? "on" : "off",
             s_art_topper ? "on" : "off", s_art_card ? "on" : "off", s_success_sound ? "on" : "off", (double)s_haptic_gain);
+    if (s_ab_period > 0.0f)
+        fprintf(s_log, "A/B test: desktop mirror vsync fix and old behaviour alternate every %.0f s (FM573_VR_AB)\n", (double)s_ab_period);
+    fprintf(s_log, "Clock: SDL_GetTicks %u ms at 0.000 (to line up with the console's hitch lines)\n", (unsigned)SDL_GetTicks());
     fprintf(s_log, "Hands available:");
     for (int i = 0; i < s_hand_n; i++) fprintf(s_log, " %d=%s;", i, s_hand_title[i]);
     fprintf(s_log, "\n");
@@ -942,6 +970,8 @@ static int gl_setup(void) {
     s_hand = (int)env_float("FM573_VR_HAND", (float)s_hand, 0.0f, (float)(s_hand_n - 1));
     { const char *h = getenv("FM573_VR_PERF"); if (h && *h) s_perf_on = *h != '0'; }
     { const char *h = getenv("FM573_VR_BENCH"); s_bench_on = h && *h && *h != '0'; }
+    s_ab_period = env_float("FM573_VR_AB", 0.0f, 0.0f, 3600.0f);
+    if (s_ab_period > 0.0f && s_ab_period < 5.0f) s_ab_period = 5.0f;
     log_open();
     s_glove_pitch = env_float("FM573_VR_GLOVE_PITCH", s_glove_pitch / 0.0174533f, -FIT_PITCH_MAX, FIT_PITCH_MAX) * 0.0174533f;
     s_haptic_gain = env_float("FM573_VR_HAPTICS", 1.0f, 0.0f, 1.0f);
@@ -1327,6 +1357,8 @@ static void lights_update(uint8_t lamps) {
                       s_topper_col[i][0] * k, s_topper_col[i][1] * k, s_topper_col[i][2] * k);
             light_one_sided(&s_cab, 0.040f);
         }
+    if (s_autoplay)   /* the autoplay button's green glow */
+        light_add(&s_cab, AUTOPANEL_X, AUTOPANEL_BTN_Y + 0.05f, -(SLIDER_DEPTH - 0.10f), 0.10f, 0.10f, 0.55f, 0.18f);
     /* A small lamp in the hand panel's window, so the turning hand shows. */
     light_add(&s_cab, HANDPANEL_X, HANDPANEL_WIN_Y + 0.07f, -(SLIDER_DEPTH - 0.12f), 0.10f, 0.60f, 0.60f, 0.65f);
     if (lamps & SYS573_LAMP_START)
@@ -1792,6 +1824,49 @@ static void hand_panel_draw(void) {
     draw_mesh(hm, m, r, g, b, 0);
 }
 
+/* ---------------------------------------------------------- autoplay panel */
+static int s_ap_held[2];   /* per glove: on the autoplay button */
+
+static void autoplay_panel_update(const mat4 glove[2], const int glove_ok[2]) {
+    const float bz = -(SLIDER_DEPTH - 0.012f);
+    for (int hnd = 0; hnd < 2; hnd++) {
+        if (!glove_ok[hnd] || s_fit) { s_ap_held[hnd] = 0; continue; }
+        float ball[3], c[3];
+        m_point(&glove[hnd], 0, 0, GLOVE_BALL_Z, ball);
+        m_point_into(&s_cab, ball, c);
+        float dx = c[0] - AUTOPANEL_X, dy = c[1] - AUTOPANEL_BTN_Y, dz = c[2] - bz;
+        float d = sqrtf(dx * dx + dy * dy + dz * dz);
+        if (s_ap_held[hnd]) { if (d > GLOVE_BALL_R + 0.040f) s_ap_held[hnd] = 0; continue; }
+        if (d < GLOVE_BALL_R + 0.010f && !s_ap_held[1 - hnd]) {
+            s_ap_held[hnd] = 1;
+            s_autoplay = !s_autoplay;
+            log_line("AUTOPLAY %s (button on the left plate)", s_autoplay ? "on" : "off");
+            printf("[fm_vr] autoplay %s\n", s_autoplay ? "on" : "off");
+            buzz((uint32_t)hnd, 0.8f, 45u);
+            fm_sfx_play(FM_SFX_CLICK, 0.8f, -0.8f);
+        }
+    }
+    /* The autoplayer's hits, heard: a thud from the pad's side. */
+    uint32_t t = s_auto_thud;
+    if (t) {
+        s_auto_thud = 0;
+        for (int i = 0; i < SYS573_PAD_COUNT; i++)
+            if (t & (1u << i)) fm_sfx_play(FM_SFX_THUD, 0.7f, i < 3 ? -0.4f : 0.4f);
+    }
+}
+
+static void autoplay_panel_draw(void) {
+    const float x = AUTOPANEL_X, zf = -SLIDER_DEPTH;
+    const int on = s_autoplay, held = s_ap_held[0] || s_ap_held[1];
+    float h = held ? 0.008f : 0.018f;
+    draw_mesh(&s_cyl, m_mul(s_cab, m_mul(m_translate(x, AUTOPANEL_BTN_Y, zf), m_scale(0.040f, 0.040f, h))),
+              on ? 0.15f : 0.30f, on ? 0.95f : 0.30f, on ? 0.30f : 0.32f, on ? 2 : 0);
+    /* A "play" triangle (a 3-sided prism has a corner on +x), green while on. */
+    float k = on ? 1.0f : 0.10f;
+    draw_mesh(&s_prism, m_mul(s_cab, m_mul(m_translate(x, AUTOPANEL_ICON_Y, zf + 0.001f), m_scale(0.040f, 0.040f, 0.004f))),
+              0.15f * k, 0.95f * k, 0.30f * k, 2);
+}
+
 /* ----------------------------------------------------- performance monitor */
 /* Hold B (right controller) for a second, or FM573_VR_PERF=1, to show a small
  * screen on a post above the room light slider (right side of the cabinet): the headset's frame rate and frame time,
@@ -1998,8 +2073,12 @@ static void perf_frame(double interval_ms) {
     if (gpu >= 0.0) snprintf(line, sizeof line, "CPU %.1f GPU %.1f MS", s_perf_cpu_ms / s_perf_win_frames, gpu);
     else snprintf(line, sizeof line, "CPU %.1f MS GPU --", s_perf_cpu_ms / s_perf_win_frames);
     perf_text(6, 42, line, 2, 230, 240, 255);
-    snprintf(line, sizeof line, "GAME SPEED %.0f%%", (double)(gf - s_game_frames_seen) / secs / 60.0 * 100.0);
+    snprintf(line, sizeof line, "SPEED %.0f%%", (double)(gf - s_game_frames_seen) / secs / 60.0 * 100.0);
     perf_text(6, 60, line, 2, 230, 240, 255);
+    if (s_ab_mode >= 0) {   /* the A/B mode; touch the screen to switch */
+        snprintf(line, sizeof line, "AB %s%s", s_ab_mode ? "OLD" : "FIX", s_ab_period > 0.0f ? " AUTO" : "");
+        perf_text(6 + 12 * 12, 60, line, 2, s_ab_mode ? 255 : 90, s_ab_mode ? 170 : 230, s_ab_mode ? 60 : 120);
+    }
     snprintf(line, sizeof line, "TRIS %uK LAMPS %d", (unsigned)((s_perf_tris_shown + 500) / 1000), s_nlights);
     perf_text(6, 78, line, 2, 230, 240, 255);
     /* Graph: the last 128 frame times; the line is one display period. */
@@ -2033,15 +2112,51 @@ static void perf_frame(double interval_ms) {
     {
         float emu_worst = s_emu_worst_ms;
         s_emu_worst_ms = 0.0f;
-        log_line("PERF xr %.1f fps %.2f ms late %d worst %.1f ms cpu %.2f gpu %.2f ms game %.1f fps emu_gap %.1f ms emu_stalls %u tris %u lamps %d hand %d",
+        log_line("PERF xr %.1f fps %.2f ms late %d worst %.1f ms cpu %.2f gpu %.2f ms game %.1f fps emu_gap %.1f ms emu_stalls %u tris %u lamps %d hand %d ab %s",
                  1000.0 / avg, avg, s_perf_late, s_perf_worst, s_perf_cpu_ms / s_perf_win_frames, gpu,
                  (double)(gf - s_game_frames_seen) / secs, (double)emu_worst, (unsigned)s_emu_stalls,
-                 (unsigned)s_perf_tris_shown, s_nlights, s_bench_hand >= 0 ? s_bench_hand : s_hand);
+                 (unsigned)s_perf_tris_shown, s_nlights, s_bench_hand >= 0 ? s_bench_hand : s_hand,
+                 s_ab_mode < 0 ? "-" : s_ab_mode ? "old" : "fix");
         fflush(stdout); fflush(stderr);   /* so the console capture (play_vr_test.bat) keeps up */
     }
     s_game_frames_seen = gf;
     s_perf_win_ms = s_perf_cpu_ms = s_perf_gpu_ms = s_perf_worst = 0.0;
     s_perf_win_frames = s_perf_late = s_perf_gpu_frames = 0;
+}
+
+/* ------------------------------------------------- A/B: desktop mirror vsync */
+static void ab_set(int mode, const char *why) {
+    s_ab_mode = psx_mod_openxr_mirror_vsync(mode) ? 1 : 0;
+    s_ab_since = SDL_GetPerformanceCounter();
+    s_ab_block++;
+    log_line("AB %s (%s), block %d: desktop mirror %s", s_ab_mode ? "old" : "fix", why, s_ab_block,
+             s_ab_mode ? "waits for the monitor's vsync (old behaviour)" : "swaps without vsync (the fix)");
+    printf("[fm_vr] A/B: %s (%s)\n", s_ab_mode ? "old behaviour, mirror with vsync" : "the fix, mirror without vsync", why);
+}
+
+static void ab_update(const mat4 glove[2], const int glove_ok[2]) {
+    if (s_ab_mode < 0) ab_set(psx_mod_openxr_mirror_vsync(-1), s_ab_period > 0.0f ? "start, auto" : "start");
+    if (s_ab_period > 0.0f &&
+        (double)(SDL_GetPerformanceCounter() - s_ab_since) / (double)SDL_GetPerformanceFrequency() >= (double)s_ab_period)
+        ab_set(!s_ab_mode, "auto");
+    /* A glove on the monitor's screen (0.24 x 0.12 m) switches. */
+    for (int hnd = 0; hnd < 2; hnd++) {
+        if (!glove_ok[hnd] || !s_perf_on || !s_perf_at_ok || s_fit) { s_ab_touch[hnd] = 0; continue; }
+        float ball[3], c[3];
+        m_point(&glove[hnd], 0, 0, GLOVE_BALL_Z, ball);
+        m_point_into(&s_perf_at, ball, c);
+        const int over = fabsf(c[0]) < 0.12f + 0.02f && fabsf(c[1]) < 0.06f + 0.02f;
+        if (s_ab_touch[hnd]) {
+            if (!over || c[2] > GLOVE_BALL_R + 0.035f) s_ab_touch[hnd] = 0;   /* lift clear to touch again */
+            continue;
+        }
+        if (over && c[2] < GLOVE_BALL_R + 0.008f && c[2] > -0.06f && !s_ab_touch[1 - hnd]) {
+            s_ab_touch[hnd] = 1;
+            ab_set(!s_ab_mode, "touched the monitor");
+            buzz((uint32_t)hnd, 0.8f, 45u);
+            fm_sfx_play(FM_SFX_CLICK, 0.8f, 0.8f);
+        }
+    }
 }
 
 /* ----------------------------------------------------------------- cords */
@@ -2245,6 +2360,7 @@ static void draw_cabinet_live(const PSXModOpenXRSceneEye *e, uint8_t lamps) {
                     mark[i][0] * 0.26f, mark[i][1] * 0.26f, mark[i][2] * 0.26f, 2);
     }
     hand_panel_draw();
+    autoplay_panel_draw();
     /* Coin entry: the little lamp behind the slot. */
     draw_box_in(s_cab, -0.002f, 0.581f, -(LOWER_DEPTH + 0.006f - 0.0165f), 0.030f, 0.022f, 0.001f, 0.55f, 0.05f, 0.03f, 2);
     /* Artwork from the user's photos, if there: the POP topper (a light box,
@@ -2358,6 +2474,8 @@ static int scene_draw_inner(const PSXModOpenXRSceneEye *e) {
         glove_fit_update(&e->input, dt);
         sliders_update(glove, s_holding ? none : glove_ok);
         hand_panel_update(glove, s_holding ? none : glove_ok);
+        autoplay_panel_update(glove, s_holding ? none : glove_ok);
+        ab_update(glove, s_holding ? none : glove_ok);
         /* B held for a second: the performance monitor on or off. */
         if (e->input.focused && (e->input.buttons[1] & PSX_MOD_XR_SECONDARY)) {
             float before = s_perf_b_held;
@@ -2495,6 +2613,7 @@ static int scene_draw_inner(const PSXModOpenXRSceneEye *e) {
     if (s_perf_on && s_perf_tex) {
         const float px = PERF_PANEL_X, py = PERF_PANEL_Y, pz = -(SLIDER_DEPTH - 0.010f);
         s_perf_at = m_mul(s_cab, m_mul(m_translate(px, py, pz), m_mul(m_rot_y(-0.672f), m_rot_x(-0.21f))));
+        s_perf_at_ok = 1;
         draw_box_in(s_cab, px, (SLIDER_Y1 + 0.075f + py - 0.065f) * 0.5f, pz - 0.005f, 0.020f,
                     py - 0.065f - (SLIDER_Y1 + 0.075f) + 0.01f, 0.020f, 0.05f, 0.05f, 0.055f, 0);   /* post */
         draw_box_in(s_perf_at, 0, 0, -0.007f, 0.256f, 0.136f, 0.012f, 0.04f, 0.04f, 0.045f, 0);     /* back */
@@ -2558,6 +2677,81 @@ static void buttons_update(const PSXModOpenXRInput *in, uint64_t frame) {
 /* ------------------------------------------------------------------ hooks */
 static int s_vr_state = -1;   /* -1 unchecked, 0 off, 1 registered */
 
+/* Stall probe (play log on): a thread that only sleeps 2 ms at a time and
+ * draws nothing. If it wakes late at the same moment the headset and the
+ * emulation stall, the whole program (or Windows) stopped; if it does not,
+ * the stall is in the graphics driver. Logged as "PROBE late N ms". */
+static int SDLCALL stall_probe(void *unused) {
+    (void)unused;
+    const double f = (double)SDL_GetPerformanceFrequency();
+    Uint64 prev = SDL_GetPerformanceCounter();
+    for (;;) {
+        SDL_Delay(2);
+        Uint64 now = SDL_GetPerformanceCounter();
+        double ms = (double)(now - prev) * 1000.0 / f;
+        if (ms > 20.0) log_line("PROBE late %.1f ms (a thread that only sleeps; SDL_GetTicks %u)", ms, (unsigned)SDL_GetTicks());
+        prev = now;
+    }
+    return 0;
+}
+
+/* The autoplayer, on the emulation thread (it runs with the headset off
+ * too): hits each lit pad once, after a random delay, for 60 ms (the board
+ * holds a pad key at least 100 ms, like a keyboard tap). */
+static void autoplay_update(void) {
+    static double s_due[SYS573_PAD_COUNT], s_hold_until[SYS573_PAD_COUNT], s_lit_at[SYS573_PAD_COUNT];
+    static int s_done[SYS573_PAD_COUNT];
+    static uint8_t s_prev;
+    static double s_start_on_at, s_start_hold_until, s_start_last;
+    static int s_lo = -1, s_hi;
+    static uint32_t s_rng = 0x2545F491u;
+    if (s_lo < 0) {
+        s_lo = 60; s_hi = 140;
+        const char *e = getenv("FM573_AUTOPLAY_MS");
+        int a, b;
+        if (e && sscanf(e, "%d,%d", &a, &b) == 2 && a >= 0 && b >= a && b <= 2000) { s_lo = a; s_hi = b; }
+    }
+    if (!s_autoplay || !s_board) {
+        s_auto_pads = 0; s_auto_buttons = 0;
+        for (int i = 0; i < SYS573_PAD_COUNT; i++) { s_due[i] = 0; s_done[i] = 0; s_hold_until[i] = 0; }
+        s_prev = 0; s_start_on_at = 0; s_start_hold_until = 0;
+        return;
+    }
+    const double now = (double)SDL_GetPerformanceCounter() / (double)SDL_GetPerformanceFrequency();
+    const uint8_t lamps = sys573_get_outputs(s_board)->lamps;
+    uint32_t pads = 0;
+    for (int i = 0; i < SYS573_PAD_COUNT; i++) {
+        int lit = (lamps >> i) & 1, was = (s_prev >> i) & 1;
+        if (lit && !was) {
+            s_rng = s_rng * 1664525u + 1013904223u;
+            double ms = (double)s_lo + (double)((s_rng >> 8) % (uint32_t)(s_hi - s_lo + 1));
+            s_due[i] = now + ms * 0.001; s_lit_at[i] = now; s_done[i] = 0;
+        }
+        if (!lit) { s_due[i] = 0; s_done[i] = 0; }
+        if (lit && !s_done[i] && s_due[i] > 0 && now >= s_due[i]) {
+            s_done[i] = 1;
+            s_hold_until[i] = now + 0.060;
+            s_lit_touched[i] = 1;                    /* so the log says OUT, not MISS */
+            s_auto_thud |= 1u << i;
+            log_line("AUTO hit %s, %.0f ms after it lit", k_pad_name[i], (now - s_lit_at[i]) * 1000.0);
+        }
+        if (now < s_hold_until[i]) pads |= 1u << i;
+    }
+    s_prev = lamps;
+    s_auto_pads = pads;
+    /* Start: once its lamp has been on 0.6 s (it blinks), a 0.15 s press, at
+     * most every 2.5 s. */
+    uint32_t buttons = 0;
+    if (lamps & SYS573_LAMP_START) { if (s_start_on_at <= 0) s_start_on_at = now; }
+    else if (now - s_start_on_at > 0.6) s_start_on_at = 0;   /* bridges the blink's off half */
+    if (s_start_on_at > 0 && now - s_start_on_at >= 0.6 && now - s_start_last >= 2.5) {
+        s_start_last = now; s_start_hold_until = now + 0.15; s_start_on_at = 0;
+        log_line("AUTO start");
+    }
+    if (now < s_start_hold_until) buttons |= SYS573_BTN_START;
+    s_auto_buttons = buttons;
+}
+
 void fm_vr_poll(sys573 *board, uint64_t frame) {
     (void)frame;
     s_board = board;
@@ -2569,9 +2763,11 @@ void fm_vr_poll(sys573 *board, uint64_t frame) {
             float ms = (float)((double)(now - s_prev) * 1000.0 / (double)SDL_GetPerformanceFrequency());
             if (ms > s_emu_worst_ms) s_emu_worst_ms = ms;
             if (ms > 50.0f) s_emu_stalls++;
+            if (ms > 30.0f) log_line("EMU gap %.1f ms (the game's input reads; normally 16.4)", (double)ms);
         }
         s_prev = now;
     }
+    autoplay_update();
     static uint32_t s_recentre_seen;
     if (s_vr_state == 1 && s_recentre_seen != s_recentre_request) {
         s_recentre_seen = s_recentre_request;
@@ -2584,10 +2780,12 @@ void fm_vr_poll(sys573 *board, uint64_t frame) {
         if (!psx_mod_openxr_enable(1)) return;
         if (!psx_mod_openxr_scene(scene_draw, NULL, 0.05, 50.0)) { psx_mod_openxr_enable(0); return; }
         s_vr_state = 1;
+        { const char *pr = getenv("FM573_STALL_PROBE");
+          if (!(pr && *pr == '0')) { SDL_Thread *t = SDL_CreateThread(stall_probe, "fm_stall_probe", NULL); if (t) SDL_DetachThread(t); } }
     }
 }
 
-uint32_t fm_vr_pads(void) { return s_vr_state == 1 ? s_vr_pads : 0; }
+uint32_t fm_vr_pads(void) { return s_vr_state == 1 ? (s_vr_pads | s_auto_pads) : 0; }
 
 int fm_vr_pad_pushes(float limit[SYS573_PAD_COUNT], float velocity[SYS573_PAD_COUNT]) {
     /* If the scene has stopped drawing (headset off, session lost) what it
@@ -2604,4 +2802,4 @@ int fm_vr_pad_pushes(float limit[SYS573_PAD_COUNT], float velocity[SYS573_PAD_CO
     s_push_taken++;
     return live;
 }
-uint32_t fm_vr_buttons(void) { return s_vr_state == 1 ? (s_vr_buttons | s_vr_touch) : 0; }
+uint32_t fm_vr_buttons(void) { return s_vr_state == 1 ? (s_vr_buttons | s_vr_touch | s_auto_buttons) : 0; }

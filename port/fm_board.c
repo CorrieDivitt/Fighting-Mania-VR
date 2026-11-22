@@ -45,6 +45,10 @@
  * inputs from that 60 Hz guest frame on ("-" = nothing held). Tokens: coin,
  * start, test, service, sell, selr, lt, lm, lb, rt, rm, rb.
  *
+ * Start skips the warning screens (FM573_SKIP_WARNINGS=0 to turn off): the
+ * copyright WARNING that opens every attract loop and the safety warning
+ * pages shown after Start before the course select (see skip_warnings).
+ *
  * Debug server (PSX_DEBUG_SERVER=1, port 4370), {"cmd":"mod_cmd","name":"fm573","args":...}:
  *   "status"           held inputs, lamps, pad positions, motor directions
  *   "lamps [index]"    lamp or motor changes from change number index (default:
@@ -345,6 +349,77 @@ static void fast_boot_cancel(void) {
     if (s_fast_boot == 1) { s_fast_boot = 0; psx_mod_set_fast_forward(0); }
 }
 
+/* Start skips the warning screens (t711, found by reading the EXE; offsets
+ * from the game's nested state machines, all inside the work area the game
+ * gives its top state machine at 0x80180A18, call at 0x8002CDFC):
+ *   top machine (0x80031588)      word  0x80180A18: 1 = the game proper
+ *   game machine (0x80032A80)     byte  0x80180A2C: 0 attract, 3 play
+ *   attract (0x8005A3F8 byte 0x80180B24 = 0, then 0x8005A8F4 word 0x80180B2C):
+ *     state 0 = the copyright WARNING (0x8005B3E8): a frame counter at
+ *     0x80180CB8 ends it at 181 (3 s). Skip: set it to 180, the game's own
+ *     code ends the screen on the next frame. Start still reaches the game
+ *     (with a credit it starts as usual).
+ *   play (0x800331A4 word 0x80180B24 = 0; 0x80047A24 word 0x80180B30 = 0):
+ *     the safety warning (0x80047208, folder "warning", step byte 0x801825CC
+ *     = 3 while shown, 0x80047324): three pages, phase half 0x80182848
+ *     (0, 1, 2), each counted by half 0x8018284A to 192, 192 and 210 frames
+ *     (10 s). Each Start press skips one page: the counter is set to its
+ *     page's last frame (191, 191 or 209), so the game's own code turns the
+ *     page (or, after the third, ends the screen). These Start presses are
+ *     held back from the game until released, so the last one does not also
+ *     pick something on the course select that follows.
+ * Every value is checked before anything is written; FM573_SKIP_WARNINGS=0
+ * turns it off. "fm573 screens" on the debug server prints them. */
+#define FMW_TOP           0x80180A18u
+#define FMW_GAME          0x80180A2Cu
+#define FMW_SUB           0x80180B24u
+#define FMW_ATTRACT       0x80180B2Cu
+#define FMW_ATTRACT_TIMER 0x80180CB8u
+#define FMW_WARN_STEP     0x80180B30u
+#define FMW_WARN_SUB      0x801825CCu
+#define FMW_WARN_PHASE    0x80182848u
+#define FMW_WARN_COUNT    0x8018284Au
+static int s_skip_on = -1;
+static int s_start_was, s_start_eaten;
+
+static uint32_t skip_warnings(uint32_t held) {
+    if (s_skip_on < 0) { const char *e = getenv("FM573_SKIP_WARNINGS"); s_skip_on = !(e && *e == '0'); }
+    int start = (held & SYS573_BTN_START) != 0;
+    if (s_start_eaten) {                 /* hold this Start back until it is released */
+        if (!start) s_start_eaten = 0;
+        s_start_was = start;
+        return held & ~(uint32_t)SYS573_BTN_START;
+    }
+    int pressed = start && !s_start_was;
+    s_start_was = start;
+    if (!pressed || !s_skip_on || psx_mod_read_word(FMW_TOP) != 1u) return held;
+    int8_t game = (int8_t)psx_mod_read_byte(FMW_GAME);
+    if (game == 0 && psx_mod_read_byte(FMW_SUB) == 0 && psx_mod_read_word(FMW_ATTRACT) == 0) {
+        uint32_t t = psx_mod_read_word(FMW_ATTRACT_TIMER);
+        if (t > 0 && t < 180u) {
+            psx_mod_write_word(FMW_ATTRACT_TIMER, 180u);
+            printf("[fm573] Start: skipped the copyright warning (frame %u of 181)\n", (unsigned)t);
+        }
+        return held;
+    }
+    if (game == 3 && psx_mod_read_word(FMW_SUB) == 0 && psx_mod_read_word(FMW_WARN_STEP) == 0 &&
+        psx_mod_read_byte(FMW_WARN_SUB) == 3) {
+        uint16_t phase = psx_mod_read_half(FMW_WARN_PHASE), count = psx_mod_read_half(FMW_WARN_COUNT);
+        const uint16_t last = phase == 2 ? 0xD1u : 0xBFu;   /* a page's last frame: 209 or 191 */
+        if (phase <= 2 && count < last) {
+            psx_mod_write_half(FMW_WARN_COUNT, last);
+            printf("[fm573] Start: skipped safety warning page %u of 3 (at frame %u)\n", (unsigned)phase + 1u, (unsigned)count);
+            s_start_eaten = 1;
+            return held & ~(uint32_t)SYS573_BTN_START;
+        }
+        if (phase <= 2) {   /* already turning: still keep this Start from the course select */
+            s_start_eaten = 1;
+            return held & ~(uint32_t)SYS573_BTN_START;
+        }
+    }
+    return held;
+}
+
 static void input_poll(sys573 *b) {
     uint64_t now = board_now_us(NULL);
     if (s_last_poll_us != UINT64_MAX && now - s_last_poll_us < FM_INPUT_POLL_US)
@@ -357,6 +432,7 @@ static void input_poll(sys573 *b) {
     fm_vr_poll(b, frame);
     uint32_t held = input_held(frame) | (fm_vr_pads() << 16) | fm_vr_buttons();
     if (held & (SYS573_BTN_COIN | SYS573_BTN_START | SYS573_BTN_TEST)) fast_boot_cancel();
+    held = skip_warnings(held);
     sys573_set_buttons(b, held & 0xFFFFu);
     for (int i = 0; i < SYS573_PAD_COUNT; i++) {
         int key = (held & (FM_IN_PAD0 << i)) != 0;
@@ -440,7 +516,17 @@ static int fm_command(const char *args, char *reply, int cap) {
                  (unsigned long long)frames);
         return 0;
     }
-    snprintf(reply, (size_t)cap, "error: status | lamps | hold <inputs> | tap <inputs> [frames]");
+    if (strcmp(verb, "screens") == 0) {   /* the state words skip_warnings checks */
+        snprintf(reply, (size_t)cap,
+                 "top=%u game=%d sub=0x%08X attract=%u attract_timer=%u select=%u warn_step=%u warn_sub=%u warn_phase=%u warn_count=%u",
+                 (unsigned)psx_mod_read_word(FMW_TOP), (int)(int8_t)psx_mod_read_byte(FMW_GAME),
+                 (unsigned)psx_mod_read_word(FMW_SUB), (unsigned)psx_mod_read_word(FMW_ATTRACT),
+                 (unsigned)psx_mod_read_word(FMW_ATTRACT_TIMER), (unsigned)psx_mod_read_word(FMW_SUB),
+                 (unsigned)psx_mod_read_word(FMW_WARN_STEP), (unsigned)psx_mod_read_byte(FMW_WARN_SUB),
+                 (unsigned)psx_mod_read_half(FMW_WARN_PHASE), (unsigned)psx_mod_read_half(FMW_WARN_COUNT));
+        return 0;
+    }
+    snprintf(reply, (size_t)cap, "error: status | lamps | screens | hold <inputs> | tap <inputs> [frames]");
     return 1;
 }
 

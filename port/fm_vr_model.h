@@ -95,6 +95,12 @@
 #define HANDPANEL_DOT_Y 1.150f
 #define HANDPANEL_NEXT_Y 1.075f
 #define HANDPANEL_PREV_Y 0.965f
+/* Autoplay panel (testing aid), a fourth plate on the far left, beside the
+ * blacklight plate: one big button that turns autoplay on and off, and a
+ * "play" triangle above it that lights green while it is on. */
+#define AUTOPANEL_X     (-(SLIDER_X + 2.0f * SLIDER_PLATE_W))
+#define AUTOPANEL_BTN_Y 1.060f
+#define AUTOPANEL_ICON_Y 1.230f
 
 /* ------------------------------------------------------------------ mesh */
 /* Vertex: position, normal, uv, colour. */
