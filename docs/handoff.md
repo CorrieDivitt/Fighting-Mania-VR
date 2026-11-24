@@ -1300,6 +1300,53 @@ Next (Q2, to agree with the user): GLES 3 port of the runtime's GL renderer (gpu
 User: saw the game picture in the Quest's flat window and heard sound during the benchmark; lock it in. Fork psxrecomp573 sys573 4d1aac4f "Android/Quest build; board-boot media hook for the launcher". Game repo main: the commit carrying this entry (submodule bumped). It includes the marquee mod and setup's folder picker, and the board-media launcher changes the user found still had issues (parked, t1102). Not committed: game/game.toml's new `[controller] multitap_analog = true` (not written by the assistant; most likely the launcher saved it during the launcher test). The user pushes, fork first:
 `cd /d F:\FightingMania\repo\psxrecomp && git push origin sys573`, then `cd /d F:\FightingMania\repo && git push origin main`.
 
+### 2026-11-23 22:40: Quest Q2a: the runtime's GL renderer on GLES 3.2 (built, not yet run)
+
+The first step towards VR on the Quest: draw the game on the GPU. The runtime's GL renderer is GL 3.3 core / GLSL 330 and maps closely onto GLES 3.2. Its formats (R16UI/RED_INTEGER, RGBA8, DEPTH24_STENCIL8) and calls (glBlitFramebuffer, glReadBuffer) exist there. glMapBuffer is loaded at run time and its feature switches itself off when missing; glGetTexImage is only in the OpenXR capture path.
+
+Changes (Android only):
+- main.cpp configure_core_gl_context_attributes() and gpu_gl_renderer.c gl_renderer_init_context(): request an ES 3.2 context (SDL_GL_CONTEXT_PROFILE_ES).
+- gpu_gl_renderer.c compile_shader(): GLSL 330 becomes GLSL ES 3.20 (version line, default precisions for float/int/sampler2D/usampler2D/isampler2D, `#define noperspective`; PlayStation vertices all have w = 1, so perspective interpolation gives the same values). On a compile failure the converted source goes to the log.
+- glClearDepth becomes glClearDepthf (declared; it is in libGLESv2). The two BGRA uploads (the present texture and the OSD) use GL_BGRA_EXT as their internal format (EXT_texture_format_BGRA8888; Adreno has it).
+- FightingManiaActivity.java: reads files/env.txt (NAME=VALUE lines) before the game starts. The renderer comes from FM573_RENDERER (default opengl).
+- APK 0.4-gles (versionCode 4) 42fa8b4cfeb2fc7b6d7201049e7a96ac; quest_bench.ps1 3051f4d59eee54efaf4305512c8bd1e8 with -Renderer opengl|software and -Lines 240|480|960 (written into env.txt).
+- Possible next problem: GLSL ES has no implicit int-to-float conversion; the first run logs every shader that fails.
+- Repo (quest_src_4): main.cpp 3263b436dd569ccb8eb601b0eaee2aec, gpu_gl_renderer.c bc04229cf39f90e245c98cd8c3b53d76, port/android/FightingManiaActivity.java efe04407a2c999f4409bcac8207a5c32, make_manifest.py 1e59640c3df2ae67228f38877f500b48.
+
+### 2026-11-23 22:55: Q2a works (GLES picture); Q2b: the first native VR build (built, not yet run)
+
+Q2a result (user): "a sharper game picture". The log shows "OpenGL context created (OpenGL ES 3.2 V@0837.0.9 ... Adreno (TM) 740)", internal resolution 480 lines (2x), and **every renderer shader compiled** after the GLSL ES rewrite. Speed is about the same as with the CPU renderer (fast-forward boot 3.0-3.3x, game 1.5-1.8x real time, a steady 60 fps at normal speed): the time goes on running the game, not drawing it.
+
+Q2b, OpenXR on the Quest (Android only, all guarded):
+- psx_openxr.c: an Android branch: EGL + GLES 3.2 headers, XR_USE_PLATFORM_ANDROID / XR_USE_GRAPHICS_API_OPENGL_ES, swapchain images XrSwapchainImageOpenGLESKHR. Before the first call, xrInitializeLoaderKHR (XR_KHR_loader_init_android) with the Java VM and activity from SDL_GetAndroidJNIEnv / SDL_GetAndroidActivity. Instance with XR_KHR_opengl_es_enable + XR_KHR_android_create_instance (XrInstanceCreateInfoAndroidKHR). xrGetOpenGLESGraphicsRequirementsKHR. Session binding XrGraphicsBindingOpenGLESAndroidKHR (eglGetCurrentDisplay/Context, the config found by EGL_CONFIG_ID). The rest is unchanged.
+- openxr_dependency.cmake allows ANDROID. The Khronos loader (OpenXR-SDK 1.1.54, from the PC's build/port/_deps) builds for Android, statically. The toolchain needs CMAKE_SYSTEM_LIBRARY_PATH .../aarch64-linux-android/29 for find_library(android/log).
+- The whole Android build with -DPSX_OPENXR=ON compiles and links: the runtime's XR present paths and fm_vr.c's scene. The only new import is libz (a stable system library).
+- fm_vr.c: compile() rewrites GLSL 330 core to 320 es with precisions and now logs a failing shader. Both of the scene's shaders were checked offline with glslangValidator (built from KhronosGroup/glslang in the cloud) as GLSL ES 3.20: no errors. glClearDepth becomes glClearDepthf; the GPU timer read falls back to glGetQueryObjectui64vEXT.
+- To watch: the sRGB handling. On Windows the runtime turns GL_FRAMEBUFFER_SRGB off around its copy into the sRGB swapchain. On GLES the same enum is EXT_sRGB_write_control (Adreno has it), so it should behave the same; if colours look too dark or washed out in the headset, look there.
+- Manifest (port/android/make_manifest.py; axml.py gains authorities and resizeableActivity): GLES 3.2, android.hardware.vr.headtracking, the org.khronos.openxr OPENXR / OPENXR_SYSTEM permissions, `<queries>` for the runtime broker providers and the OpenXRRuntimeService / OpenXRApiLayerService intents, com.oculus.supportedDevices, the com.oculus.intent.category.VR category, resizeableActivity false. Label "Fighting Mania VR".
+- APK 0.5-vr (versionCode 5): work\quest\FightingManiaVR.apk 21ebc4eb4469b1c8a9eebd6167075955. Script work\quest\quest_vr.ps1 50c418bc975c30129f10c3583011bd36: data + work\assets_test models into private storage, env.txt = opengl, 480 lines, supersample 1, host sampler 0, PSX_OPENXR_ENABLE=1, FM573_VR=1, FM573_BENCH=0, FM573_VR_PERF=1. It waits until the game quits or Enter is pressed, then pulls console_quest.txt, play_quest.txt (the VR play log), logcat_game.txt and logcat_all.txt.
+- Repo (quest_src_5): psx_openxr.c e25b15812a85f67304bd92579669f48f, openxr_dependency.cmake d05d61043594944bf59dd900d453acbf, port/fm_vr.c 5e4b1537c70e19138b01ba1d2c2e89e2, port/android/axml.py bf1a0002321e319f451cbcb1509b5535, make_manifest.py c662e62a872f3e4f3e4e6b5e8eb45324, android-arm64.cmake 6f31b282f42f50890523c1ae90409c1c.
+
+### 2026-11-23 23:05: VR run 1: the Quest's loading screen stayed up; GL pipeline init fails with OpenXR on
+
+User: "the quest loading screen showed and it just sat there". Log: the game runs (game_entry at frame 358), but "GL pipeline init failed - falling back to software renderer" comes right after the ES 3.2 context, with no shader, link or FBO message. So the XR session never starts, and the Quest waits for frames (the VR category shows its loading screen). The panel ran at 90 Hz, and "supersampling 2x (antialiasing on)" although env.txt set PSX_SUPERSAMPLE=1. Q2a's log was never checked for this fallback line, so the "sharper picture" may have been the CPU renderer in a larger panel.
+
+Most likely cause: load_modern_gl() requires glBindFragDataLocationIndexed (dual-source blending for the semi-transparency modes). On GLES it is glBindFragDataLocationIndexedEXT (EXT_blend_func_extended). Changes (gpu_gl_renderer.c c3fec851b80489c55b5410f273c9ba61):
+- On Android, LOAD tries the name, then the name + "EXT", and prints "GL entry point missing: <name>" for anything still missing.
+- The GLES shader header enables GL_EXT_blend_func_extended (enable, so only a warning without it).
+- "GL init: entry points or the present program failed", and each return 0 in init_gpu_raster prints its line number.
+- TEX_FS (frag + blend_factor) passes glslangValidator as GLSL ES 3.20 with the extension enabled. (The validator also flags GEO_VS, TEX_VS, BLIT_VS and FB_FS, but those are cut-offs in my extraction at C macros inside the strings; the same shaders compile on the Quest.)
+- APK 0.6-vr 235e182f633da91dc1c9e155485211e1 (make_manifest.py d3ca761cd28982f84c00460c8661fbd2). Run it with the same quest_vr.ps1.
+
+### 2026-11-23 23:10: VR run 2: the GL pipeline now starts; the XR scene thread fails on EGL
+
+User: "same issue" (the loading screen stays). Log: the EXT fix worked: "GL GPU pipeline ready (internal scale 2x, mask-bit stencil, texture window, GPU copy/upload)". But the app's process never calls OpenXR (no loader lines), and logcat has one "eglMakeCurrentImpl:1053 error 3002 (EGL_BAD_ACCESS)" from a background thread. Cause: gpu_gl_renderer.c openxr_scene_thread() makes its shared context current on the same window (SDL_GL_MakeCurrent(s_win, ...)). WGL allows that; EGL lets a window surface be current on one thread only. So the thread returns at once, OpenXR never starts, and the Quest keeps its loading screen.
+
+Fix (APK 0.7-vr b9bd77d8c29eb2b2a053d53621534938):
+- gpu_gl_renderer.c 88154e0659b856baef029402c4c6289b: on Android the scene thread uses SDL_GL_MakeCurrent(NULL, ctx), a surfaceless context (SDL allows a NULL window when EGL_KHR_surfaceless_context and GL_OES_surfaceless_context exist). It only draws to its own FBOs and the XR swapchain. It logs "OpenXR scene thread started (surfaceless GL context)" or why it could not.
+- psx_openxr.c 4891562aca73de802d9c1e0c21475d4c: on Android every failed XR call prints "OpenXR <stage> failed (XrResult n)", a failed start-up prints its stage, and success prints the runtime, the eye size and the swapchain format.
+- make_manifest.py 8a70d04988aa03624de3f616bb2ff573.
+
 ### Next session
 
 State at the end of the 2026-11-22 night session (about 01:30): everything committed. Fork psxrecomp573 `sys573` at `03a31d7b`; game repo `main` at the commit carrying this handoff (submodule bumped to 03a31d7b). **Push from the assistant's VM is blocked (403); the user pushes, fork first:** `cd /d F:\FightingMania\repo\psxrecomp && git push origin sys573`, then `cd /d F:\FightingMania\repo && git push origin main`. Git in the bridge shell needs delete permission (device_request_delete_permission on F:\FightingMania) or it leaves .lock files; run it with `-c core.autocrlf=true -c user.name=Corrie -c user.email=26758304+CorrieDivitt@users.noreply.github.com` and add files by name.
@@ -1333,3 +1380,412 @@ Testing tools: play log per session (`repo\logs\play_*.txt`), `tools\analyse_pla
 ## Sources
 
 Pages read for this assessment: [MAME ksys573.cpp](https://raw.githubusercontent.com/mamedev/mame/master/src/mame/konami/ksys573.cpp), [psx-spx Konami System 573](https://github.hscsec.cn/psx-spx/psx-spx.github.io/blob/master/docs/konamisystem573.md) (partial), [PSXRecomp](https://github.com/mstan/psxrecomp), [Wikipedia: Fighting Mania](https://en.wikipedia.org/wiki/Fighting_Mania). Other links in the tables come from search results and were not read in full. File findings come from direct analysis of the three files in tools/gamefiles.
+
+### Quest VR bring-up - v0.8 (2026-11-23)
+- v0.7 log: "OpenXR scene thread started" then "OpenXR start-up stopped at: opengl_version".
+- Cause: SDL3's Android backend (Android_GLES_MakeCurrent) turns SDL_GL_MakeCurrent(NULL, ctx) into an
+  unbind and still returns success, so the scene thread had no GL context; GL_MAJOR/MINOR_VERSION read 0.
+- Fix (gpu_gl_renderer.c, Android only): the scene thread binds its context with
+  eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, ctx) and logs the GL ES version it sees;
+  unbinds with eglMakeCurrent(..., EGL_NO_CONTEXT) at the end. SDL's EGL GLContext is the EGLContext.
+- APK v0.8 (versionCode 8, "0.8-vr") md5 2d28768ea8f218597d939562c83cfbd4. Not yet tested.
+- work\quest\quest_logs.ps1 pulls the logs without reinstalling (use if the VR script window was closed).
+
+### Quest VR - v0.8 result and v0.9 (2026-11-23)
+- v0.8 RUNS in the headset: "surfaceless EGL context, GL ES 3.2", "OpenXR session created (Oculus), eyes 1680x1760, swapchain 0x8C43 (sRGB)".
+- No models: files/assets was empty. `adb shell run-as pkg sh -c "cp a/* b/"` - adb joins the args, so sh -c only got "cp".
+  quest_vr.ps1 now copies the assets file by file (and picks the newest play log by name).
+- Framerate (v0.8, VrApi): app runs at 72 Hz, FPS 21-55, GPU% 0.97-1.00, App GPU 20-43 ms (budget 13.9 ms).
+  GPU-bound. The game itself drops to 20-40 fps (shares the GPU). Scene: 11-19 lamps, per-pixel loop over up to 40 lamps,
+  procedural carpet/wall shaders, 1680x1760 per eye. Play-log "gpu -1.00": timer query result never read on GLES.
+- v0.9 (versionCode 9, md5 31bc6f61f693d0a1341393652d1594aa):
+  - GPU timer fixed for GLES (glGetQueryObjectuiv fallback).
+  - Screen-light readback (small FBO + glReadPixels) moved before the eye clear: it used to switch FBO mid-eye,
+    forcing the tiler to store and reload the whole eye image.
+  - Depth/stencil invalidated after each eye (glInvalidateFramebuffer), so it is never written to memory.
+  - FM573_VR_SWEEP=1 (quest_vr.ps1 -Sweep): after 20 s, 15 s per stage, logged as "SWEEP stage N":
+    0 full, 1 lamps <=4, 2 no lamps, 3 70% eye image, 4 clear only. Compare VrApi App GPU / play-log PERF per stage.
+- Next ideas depending on the sweep: lamp culling per mesh / fewer lamps on Quest, XR_FB_foveation (fixed foveated
+  rendering), lower eye resolution, cheaper procedural shaders, PSX internal 1x on Quest, drop the window mirror.
+
+### Quest VR - v0.9 sweep result and v0.10 (2026-11-23)
+- Models load now (8 files in files/assets; hands list has 6). 182-188K tris with them.
+- Sweep (play-log GPU ms for the eye scene, 72 Hz = 13.9 ms budget):
+  full 11-14 lamps 10-30 ms (21-60 fps) | lamps <=4: 8-9 ms, solid 72 | no lamps: 6.5-7 ms | 70% eye: 5-10 ms | clear only: 0.06 ms.
+  => fill-rate bound, and the per-pixel lamp loop is the big cost (~0.6-1.5 ms per lamp).
+- "Freeze then black" = the sweep's own 70%-image and clear-only steps (plus a game load pause, frame counter stopped).
+  The user then pressed the Meta button and the app was closed; on the way out: FORTIFY "pthread_mutex_lock called on a
+  destroyed mutex" on the AudioTrack thread, signal 6. Shutdown-only (audio callback after SDL audio teardown) - to fix later.
+- v0.10 (versionCode 10, md5 34d13390fd3e56f0d84b6241a3c9307d): per-chunk lamp culling. mesh_upload sorts every mesh's
+  triangles into ~1 m cells (<=128 chunks) with a bounding sphere each; draw_mesh_a draws chunk by chunk with only the lamps
+  that reach it (one-sided: 1.75 x reach, as the shader cuts; all-round: 7 x reach, <2%). Same look. PERF line gains
+  "lpt" (average lamps per triangle). FM573_VR_LAMP_CULL=0 turns it off.
+  quest_vr.ps1 -Sweep is now an A/B: culling OFF/ON every 15 s ("SWEEP stage 5/6"); -Sweep2 = the old 5-step sweep.
+
+### Quest VR - v0.10 result and v0.11 (2026-11-24)
+- v0.10: no crash. Lamp culling: lamps per triangle 10.9 -> 8.2 only; scene GPU ~13-20 ms either way (30-55 fps).
+  Why: the den's 7 ceiling pots (reach 1.8 m, one-sided down, cut at 3.15 m) + the main lamp reach nearly every wall/floor
+  pixel, so ~8 lamps stay per pixel. Culling still helps the small lamps (pads, buttons, screen zones); kept on.
+- v0.11 (versionCode 11, md5 b103e99068732756d536a94cfeaefbe9): fixed foveated rendering in psx_openxr.c (Android only):
+  XR_FB_swapchain_update_state + XR_FB_foveation + XR_FB_foveation_configuration, swapchains created with
+  SCALED_BIN (GLES/QCOM binning), level profile PSX_XR_FOVEATION (0-3, default 3 high, dynamic off).
+  Also PSX_XR_EYE_SCALE (0.5-1.5, default 1.0) for the eye image size. quest_vr.ps1 -Fov N -EyeScale X.
+  Log lines: "OpenXR foveation on/off (extensions present/missing, level N)", "OpenXR foveation applied".
+- If still short: bake the den's static lamps (7 pots + lamp; only the room-light slider scales them) into the room,
+  or a cheaper static-lamp path; PSX internal 1x on Quest (-Lines 240); 0.85 eye scale.
+
+### Quest VR - v0.11 result and v0.12 baked room light (2026-11-24)
+- v0.11: foveation applied (level 3), eyes 1432x1496 at -EyeScale 0.85, -Lines 240: still choppy, scene GPU 6.5-28 ms.
+  User agrees the lamps are the problem (has dealt with it in other projects).
+- v0.12 (versionCode 12, md5 e1e1eef14758bbde51d2f2d33ecd4dca): baked room light (fm_vr.c bake_build / bake_bind).
+  The room's fixed lamps (den: 7 ceiling pots; arcade: its 8 lamps) are evaluated once with the shader's own diffuse
+  formula at every ~10 cm cell of the room box (cabinet frame, <=64 per axis) for surfaces facing +-x, +-y, +-z, into six
+  RGBA16F 3D textures (units 1-6). Shader: l += ambient-cube(n in cabinet frame) * u_bake_k (= room-light slider).
+  Those lamps are then left out of the per-pixel loop. Exact for axis-aligned surfaces at the cells; lights the gloves too;
+  lost: the pots' specular. Main lamp, TV, screen zones, pads, buttons stay live. Rebuilt in room_build (room change).
+  FM573_VR_BAKE=0/1 (default Quest on, PC off). Log: "[fm_vr] baked room light ready: N lamps into AxBxC cells".
+  -Sweep now A/Bs the bake (stage 5 off / 6 on). Shaders verified with glslang as GLES 3.2.
+- Next if needed: bake the main den lamp too (keep its specular as a cheap single-lamp term), cheaper procedural carpet/wall.
+
+### Quest VR - v0.12 result and v0.13 boot (2026-11-24)
+- Bake A/B (play log, after 20 s): bake OFF 37.9 fps / scene GPU 22.2 ms; bake ON 53.0 fps / 14.3 ms. Bake takes ~50 ms
+  (53x30x53 cells of 10 cm, 7 pots; arcade 8 lamps). User could see the difference (better). Still short of 72.
+- Slow start: the Activity set FM573_FAST_BOOT=0 (and FM573_BENCH=1 by default) from the benchmark work, so the 47 s boot
+  + flash check ran in real time. Removed (v0.13, versionCode 13, md5 6dd14980e339c5a156504d7514bf7a3d; Java rebuilt with
+  javac + d8 from work\tmp\android.jar / d8.jar).
+- "RTC failed" every start: quest_vr.ps1 did `adb uninstall` first, which wipes files/user (the saved RTC, written every 5 s).
+  Now `adb install -r`; -Fresh uninstalls on purpose. The script prints files/user before starting.
+
+### Quest VR - v0.13 result and v0.14: lighting round 2 + hand tracking (2026-11-24)
+- v0.13: fast boot and the kept RTC both confirmed working by the user.
+- v0.14 (versionCode 14, md5 10316123e5195b68f6824df3b3e81fd3). NOT yet tested on the headset.
+  Performance:
+  - Draw order: cabinet, pads, pop-outs, cords, gloves first; the room LAST (was first), so the room's lit pixels behind
+    the cabinet fail the depth test instead of being shaded and painted over. Blended things still come after the room.
+  - Bake v2: ONE 3D texture (six volumes stacked along y, R11F_G11F_B10F, shader clamps half a cell inside each) and
+    3 lookups without branches (v0.12: six RGBA16F textures, up to 6 lookups). The den's main lamp is baked too (diffuse;
+    its glints are lost on the Quest). Live in the den now: TV glow, 2x2 screen zones, pads, buttons, marquee, plates.
+  - quest_vr.ps1 -Sweep now A/Bs the CARPET pattern (stage 5 plain floor / 6 pattern): mode 4 runs two 3x3 scatter()
+    loops per floor pixel and is the next suspect. If it shows, bake the carpet into a 2D texture once.
+  Hand tracking (Android build only for now):
+  - Runtime: XR_EXT_hand_tracking; psx_mod_openxr_hand_joints() (mod_plugins.h, PSXModOpenXRHandJoints: 26 joints per hand,
+    raw LOCAL metres, located with the frame's hands; snapshot, safe in the scene callback). PSX_XR_HAND_TRACKING=0 = off.
+    Log: "OpenXR hand tracking ready / not available / off".
+  - Manifest: oculus.software.handtracking (not required), com.oculus.permission.HAND_TRACKING, frequency HIGH, V2.0.
+  - fm_vr.c: a hand with no tracked controller but tracked joints gets its glove frame from the palm joint
+    (palm_frame: palm * Rz(+90 right / -90 left)), so ANY glove option works bare-handed. New last hand option
+    "Your hands (hand tracking)" (s_hand_real): draws the hand from its joints (balls, bones, palm slab; pale blue-white);
+    with a controller it shows the red gloves. FM573_VR_REAL_HANDS=1 / quest_vr.ps1 -RealHands starts on it.
+    Play log: "left/right hand: hand tracking ON (no controller)".
+  - Limits: no buttons without controllers (pause menu, coin, test, recentre, world grab), no haptics; the cabinet's own
+    Start/Select buttons and the plates are pressed by hand as before. Fast punches can outrun the headset's hand tracking.
+
+### Quest VR - v0.14 result and v0.15 (2026-11-24)
+- PERFORMANCE: v0.14 holds 72 fps. Play log after 20 s: avg 71.1 fps, scene GPU 8.95 ms (budget 13.9), 3 live lamps,
+  1.4 lamps per triangle; game itself 72/60 fps. User: "way smoother". Carpet pattern A/B: no visible difference (user),
+  so the carpet stays procedural. What did it: room drawn last + bake v2 (one texture, main lamp baked).
+- HAND TRACKING: runtime ready ("OpenXR hand tracking ready", option 6 listed), but the gloves still showed: with the
+  controllers down the Quest keeps reporting grip/aim poses made up from the hand, so glove_ok stayed true and the palm
+  path (only used when no controller pose) never ran. v0.15 (versionCode 15, md5 6cea238c0aef8acf12a9084178626206):
+  tracked joints win over the controller pose. Not yet tested.
+
+### Quest VR - v0.15 result and v0.16 (2026-11-24)
+- v0.15 (user): jointed hands WORK and look pretty good. Two problems:
+  1. Hands turned into golden gloves now and then = glove-fit mode (hold X) and the pause menu, set off by the Quest
+     turning hand gestures into controller buttons. v0.16: while any hand is joint-tracked, scene_draw scrubs buttons,
+     triggers, squeezes and sticks from the frame's input and leaves fit mode.
+  2. Performance bad DURING PLAY: attract = 3 live lamps, 72 fps, 7-8.5 ms; play = 9-12 live lamps (4 screen zones,
+     4 marquee zones, 2 per lit pad, buttons), 5-7 lamps per triangle, scene GPU 18-23 ms, 31-40 fps.
+- v0.16 (versionCode 16, md5 ef393f2ee096f378f29b4320bd954fa2), NOT yet tested. "Lite lamps" (lamps_lite(), default on
+  Android, FM573_VR_LAMPS_LITE=0/1): screen zones 4 -> 1 lamp (average colour, reach x1.25, x1.6), marquee 4 -> 1
+  (reach x1.5, x1.8), lit pad 2 -> 1; all-round lamps fade to zero between 3x and 4.5x reach in the shader (u_fade;
+  PC: no fade) and are culled past 4.5x (was 7x). Chunks for lamp culling: an eighth of the mesh, 25 cm to 1 m
+  (cabinet ~30 cm; was 1 m for everything).
+- If still short in play: drop specular per lamp on the Quest (normalize + pow per lamp per pixel), vertex lighting for
+  the dense models (gloves, hand models, pad shells), or dynamic eye resolution.
+
+### Quest VR - v0.16 result and v0.17 (2026-11-24)
+- v0.16 (user): still very bad. Log: live lamps now 2-4, lamps per triangle 0.1-1.8, and the scene's own GPU time is
+  ~8.5 ms - yet XR ran at 25-60 fps. KEY: XR fps == game fps in every PERF line (58.4/58.4, 46.7/46.7, 27.7/27.7), and
+  XR free-runs at 72 whenever the game presents nothing (loading pauses). The scene callback's CPU time (16-38 ms) is
+  the whole XR loop: the scene thread is being held in step with the game's presents, it is not short of GPU for itself.
+  So the lamps were only part of it; lamp work stays (it holds 72 in attract).
+- Suspect 1 (fixed in v0.17): the game's present swaps the hidden Android window with vsync. Same thing as on the PC
+  ("a blocking swap held up the XR thread"). Android now defaults to mirror vsync OFF (xr_mirror_keep_now;
+  PSX_OPENXR_MIRROR_VSYNC=1 to get it back). No "desktop swap hitch" lines (>22 ms) were logged, so not proven.
+- Suspect 2 (measured in v0.17): screen_light_update maps last frame's read-back PBO, which can wait for the GPU.
+  PERF line gains "scr X ms" (average per frame in screen_light_update).
+- Suspect 3: the emulator's GL renderer loading the GPU in fights (2x internal); test with -Lines 240 or the
+  software renderer if 1 and 2 are not it.
+- v0.17 (versionCode 17, md5 274253cf1e156921f0dcb36e00049b6a). quest_vr.ps1 -Sweep = FM573_VR_AB=15: the existing
+  mirror-vsync A/B, old/fix every 15 s, tagged "ab old/fix" in each PERF line.
+
+### Quest VR - v0.17 A/B result (2026-11-24)
+- User: "could tell a big difference between the two modes". Play log (after 20 s, 15 s blocks, during fights):
+  old (mirror vsync) 38.9 fps / fix (no vsync) 37.0 fps - no difference in the averages; game fps == XR fps in both.
+  New: the scene callback's CPU time is now ~5.7 ms in BOTH modes (was 16-38 ms in v0.16), "scr" (screen-light read-back)
+  0.00 ms in fights, so suspects 1 and 2 are not what holds the framerate. The scene's GPU timer reads 16-24 ms in
+  fights for the same scene that takes ~8 ms in attract (4 lamps, 1.8 per triangle): the GPU is being shared with
+  something heavier = the emulator's GL renderer at 2x internal resolution during fights (suspect 3).
+- Next test, no new build: quest_vr.ps1 -Lines 240 (game picture at 1x). If that is it: default 1x on the Quest, or
+  the CPU renderer feeding the GL presenter, or look at what the GL renderer does per fight frame on a tiled GPU.
+
+### Quest VR - -Lines 240 result and v0.18 profiler (2026-11-24)
+- -Lines 240 (game picture 1x): still very choppy (user). Log: 30-42 fps, scene GPU timer 14-22 ms with 3-5 lamps and
+  1.0 lamps per triangle; scene CPU ~5.7 ms; xrWaitFrame now waits ~20 ms (the runtime is pacing us down); VrApi App GPU
+  18-29 ms, GPU 98%. So NOT the game's internal resolution either (suspect 3 out, at least as a resolution matter).
+- Note: "game fps" in the PERF line follows the XR rate (it read 72 in the good v0.14 run), so game == XR says nothing.
+- What is known good: v0.14, controllers, attract: 72 fps, 8-9 ms. Never measured good: any fight; and since v0.15 the
+  runs are with tracked hands. Unknown which part of the scene costs the extra 8-14 ms in play (hands close to the eyes?
+  pads swung out, their LED boards? pop-outs? early-Z lost because the one shader has discard?).
+- v0.18 (versionCode 18, md5 d835c349c2de34afa45b6030e36380e7): profiler, FM573_VR_SWEEP=3 / quest_vr.ps1 -Profile.
+  From the start, 5 s per stage, cycling: 10 everything, 11 no hands, 12 no pads, 13 no cabinet body, 14 no picture /
+  panel / marquee (draw_cabinet_live), 15 no room, 16 no lamps + no baked light, 17 no pop-outs, 18 70% eye image,
+  19 clear only. PERF lines carry "sw N". Compare scene GPU ms per stage (and VrApi App= from logcat by time).
+
+### Quest VR - v0.18 profiler result and v0.19 (2026-11-24)
+- Profiler (3-4 cycles in play, tracked hands; scene GPU ms / XR fps / scene CPU ms):
+  everything 17.8 / 35.6 / 5.8 | NO HANDS 11.4 / 59.3 / 1.5 | no pads 18.5 | no cabinet body 16.2 | no picture 18.0 |
+  no room 19.0 | no lamps + no bake 16.0 | no pop-outs 20.4 | 70% eye image 15.4 | clear only 0.9 / 69.5.
+  => THE JOINTED HANDS cost ~6.4 ms GPU and ~4.3 ms CPU: about 84 pieces (balls, bones, slab) x 2 eyes, each a draw with
+  the full lamp shader + lamp culling + baked light, overlapping, close to the eyes. Room now ~free (drawn last).
+  70% image only -2.4 ms: not simply pixel count. Gloves (one mesh, controllers) never showed this.
+- v0.19 (versionCode 19, md5 5d98f4d01a2f2e2fd4c375fa11150602): the tracked hand has its own tiny shader (k_hvs/k_hfs,
+  s_hprog): lit from the viewer only (0.25 + 0.75 |n.v|), no lamps, no bake, no discard; hand_piece() draws each piece
+  with two matrix uniforms. Look: evenly lit pale hands, no longer picking up the pad / screen light. NOT yet tested.
+- Still open: without hands 11.4 ms average in play = ~59 fps, short of 72. Next candidates from the profile: lamps + bake
+  (-1.8), cabinet body (-1.6), eye image (-2.4 at 70%); split the main shader so opaque draws have no discard (early Z);
+  merge the hand into one mesh per frame if its draws still cost CPU.
+
+### Quest VR - v0.20: Meta's own hand mesh (2026-11-24)
+- User: why jointed hands instead of a hand model? Quick & Crash's hands "work great". Read F:\Quickcrash (folder access
+  granted this session): Godot, OpenXRFbHandTrackingMesh (Meta's mesh via XR_FB_hand_tracking_mesh) + XRHandModifier3D,
+  skin material albedo (0.85, 0.66, 0.55); fallback = Godot XR demo Left/RightHandHumanoid.gltf (MIT, godot/hands/LICENSE.md).
+  The jointed hands were my shortcut (fm_vr.c has no skinning) - and the profiler's biggest cost.
+- v0.20 (versionCode 20, md5 7250ee6c25af7243569a4a3400c62128), NOT yet tested:
+  - Runtime: XR_FB_hand_tracking_mesh enabled with hand tracking; xrGetHandMeshFB per hand after the trackers
+    (sizes, then data) into s_hmesh[]; psx_mod_openxr_hand_mesh(hand, PSXModOpenXRHandMesh*) (mod_plugins.h);
+    XrHandTrackingScaleFB chained into each joint locate -> PSXModOpenXRHandJoints.scale[2].
+    Log: "OpenXR hand mesh left/right ready: N vertices, T triangles, 26 joints".
+  - fm_vr.c: skinned shader k_skvs (26 joint mat4s, 4 weights) + k_hfs; meta_hand_upload (one VAO/VBO/EBO per hand),
+    draw_meta_hand: skin_j = joint pose * scale * inverse(bind pose), a lost joint follows the palm; ONE draw per hand.
+    Colour = Quick & Crash's skin colour, lit from the viewer (no lamps). Jointed hands stay as the fallback.
+  - Ships nothing of Meta's: the mesh comes from the headset at run time.
+- Not done: the Godot demo glTF hands as the fallback (mapping their humanoid bone rests to the OpenXR joints is its own
+  job); PC (depends on what Link / Virtual Desktop expose).
+
+## SESSION END 2026-11-24 01:40 - state for the next session (Quest standalone refinement)
+
+v0.20 RESULT (user): "a big improvement. The hands looked good and felt OK." Log: Meta's hand mesh arrived for both hands
+(1360 vertices, 2314 triangles, 26 joints each), uploaded and drawn skinned. Performance in play (after 20 s):
+avg 61.8 fps, scene GPU 10.9 ms, scene CPU 1.6 ms, 32% of samples at 70+ fps. 14 punches, 6 hits in the log.
+=> close to the 72 fps target but not there: about 11 ms of a 13.9 ms budget with frames still missed.
+
+UNCOMMITTED on the PC (all Quest work since fork 4d1aac4f / game ebe3605): repo/port/fm_vr.c, port/android/*
+(FightingManiaActivity.java, make_manifest.py, axml.py, android-arm64.cmake), docs/handoff.md, and in the fork
+psxrecomp/runtime: src/psx_openxr.c, src/gpu_gl_renderer.c, src/main.cpp, src/psx_fiber.c?, include/psx_openxr.h,
+include/mod_plugins.h, openxr_dependency.cmake, runtime.cmake, android_gl_stubs.c (check `git status` in both).
+game/game.toml: the unexplained `[controller] multitap_analog = true` line is still NOT to be committed.
+The user has not said "lock it in" for the Quest build yet: ask before committing.
+
+Cloud build (if the container is fresh it is gone and must be rebuilt from the PC sources): ~/q source tree,
+~/qb build (cmake -DPSX_OPENXR=ON -DPSX_RECOMP_UI=OFF, android-arm64.cmake toolchain), ~/ndk NDK 27.3 sysroot copy,
+~/apk packaging (stage/, tools/axml.py + make_manifest.py, debug.keystore, classes.dex, java/), apksigner/d8/android.jar
+in work\tmp, glslang at ~/glslang/build/StandAlone/glslang for checking GLSL ES.
+
+NEXT (the user's choice): refine the Quest standalone. Open items, roughly in order:
+1. Framerate to a steady 72 in fights: 61.8 fps avg now. Profiler (-Profile) again with Meta's hands to see what is left;
+   candidates: lamps + baked light (~1.8 ms), cabinet body (~1.6 ms), eye image size (-2.4 ms at 70%), main shader's
+   discard blocking early-Z (split opaque / cut-out), dynamic resolution, 90 Hz is out of reach for now.
+2. Hands: menu / coin / test / recentre without controllers (a touch button on a plate, or Meta's palm-pinch menu gesture
+   read properly as in Quick & Crash's bare_hands.gd); simultaneous hands + controllers (XR_META_simultaneous_hands_and_
+   controllers, as Quick & Crash); hand colour/lighting (now viewer-lit, no pad glow); punch detection with bare hands
+   (fast punches vs tracking); the Godot demo glTF hands (MIT) as a fallback; PC hand mesh.
+3. Crash on exit (FORTIFY destroyed mutex on the AudioTrack thread, signal 6).
+4. APK for players: release key, icon, the player's own game data onto the headset (setup on the Quest or from the PC),
+   versionName scheme; t802.
+5. Then commit ("lock it in") and later the parked launcher issues (t1102) and the release package.
+
+Commands: work\quest\quest_vr.ps1 [-RealHands] [-Profile] [-Sweep] [-Lines 240] [-Fov 0-3] [-EyeScale 0.85] [-Fresh];
+quest_logs.ps1 to pull logs only. Logs land in work\quest (console_quest.txt, play_quest.txt, logcat_*.txt).
+
+## SESSION 2026-11-24 (2): Quest refinement, part 2
+
+### 09:20: cloud build rebuilt; v0.21 built (not yet run)
+- The cloud folders were gone. Rebuilt from work\tmp: q_src.tgz + q_game.tgz (the source tree as of 01:37) with the
+  newer PC files laid over them (q_delta_s2.tgz 0fba54b5ed9fb6185bd768e2bb173d37: port/android, fm_board.c, fm_vr*,
+  the fork's runtime files), ndk27_sysroot_aarch64.tgz + ndk27_cpufeatures.tgz into ~/ndk (it already holds
+  lib/clang/18/lib/linux/libclang_rt.builtins-aarch64-android.a and aarch64/libunwind.a); ~/ndk/standalone/sysroot is a
+  link to ~/ndk/sysroot, bin/ has sh wrappers `exec /usr/bin/clang-18 -resource-dir=~/ndk/lib/clang/18 "$@"` (and clang++),
+  and /usr/lib/llvm-18/lib/clang/18/include is copied into ~/ndk/lib/clang/18/include. SDL release-3.4.10, zlib v1.3.1 and
+  libwebp 4fa21912 cloned from GitHub into ~/deps; OpenXR SDK from work\tmp\openxr_sdk_src.tgz (~/deps/openxr).
+  **FM_NDK_KIT must be in the environment** (CMake's try-compile does not see -DFM_NDK_KIT):
+  `export FM_NDK_KIT=$HOME/ndk; cmake -S port -B ~/qb -G Ninja -DCMAKE_TOOLCHAIN_FILE=$HOME/q/port/android/android-arm64.cmake
+  -DCMAKE_BUILD_TYPE=Release -DPSX_OPENXR=ON -DPSX_RECOMP_UI=OFF -DFETCHCONTENT_SOURCE_DIR_SDL3=~/deps/SDL
+  -DFETCHCONTENT_SOURCE_DIR_PSX_ZLIB=~/deps/zlib -DFETCHCONTENT_SOURCE_DIR_PSX_LIBWEBP=~/deps/libwebp
+  -DFETCHCONTENT_SOURCE_DIR_PSX_OPENXR_SDK=~/deps/openxr; ninja -C ~/qb fm-runtime` (full build ~6 min on 2 cores).
+- APK packaging (~/apk/build_apk.sh): make_manifest.py, classes.dex taken from v0.20's APK (the Java is unchanged),
+  libmain.so, zip, apksigner v3 --min-sdk-version 32. NEW DEV KEY: the old cloud debug key was lost with the container, so
+  v0.21 has a new one, now kept at work\quest\keys\fmvr-dev.keystore (212008229b819ceba513fe8599c36414; store/key password
+  fmvrdev, alias fmvrdev). Android refuses to update over a different key: quest_vr.ps1 (ba027ca7c9186ef45d81f1a49dc98d8f)
+  now spots INSTALL_FAILED_UPDATE_INCOMPATIBLE, saves files\user to work\quest\user_backup (binary-safe, cmd /c redirect),
+  uninstalls, installs, and copies the RTC back. New switch -NoSim (PSX_XR_SIMULTANEOUS=0).
+- glslang could not be built in the cloud this session (not allowed): the new hand shader is checked on the headset; if it
+  fails the log says "[fm_vr] shader compile failed" and the hand falls back to the old viewer-lit shader.
+
+v0.21 changes (sources written back to the PC, quest_src_s2a 49f5a6a315b8a1d669ab18dab6c19803; PC md5s:
+fm_vr.c 9acbd80ed96d15637eb3c0f2330e918c, make_manifest.py 89de4ead4552eff7cca784092b82b55b, fork main.cpp
+1d27f364827c366b252f035e0b57fc55, psx_openxr.c e545058c09e77f1381aef35e3215c913, mod_plugins.h 7b30cfb0d8ae6608250c69f88e6e19e8):
+- CRASH ON EXIT (goal 3): the runtime leaves through std::exit() and never closed the audio device, so static destructors
+  ran while the AAudio/AudioTrack thread was still in sdl_drc_callback. main.cpp (Android only): right after the device
+  opens, an atexit handler stops the pull (s_drc_ready = 0) and closes the device (joins the audio thread). Registered after
+  the statics exist, so it runs before their destructors.
+- RUNTIME (psx_openxr.c, Android): XR_FB_hand_tracking_aim (aim state chained into each joint locate: status bits incl.
+  MENU_PRESSED 0x100 = Meta's left palm-up pinch, index pinch strength); XR_EXT_hand_tracking_data_source with UNOBSTRUCTED
+  only (a hand holding a controller is not reported as joints made up from the controller); XR_META_simultaneous_hands_
+  and_controllers (checked in the system properties, resumed right after xrBeginSession; PSX_XR_SIMULTANEOUS=0 = off);
+  joint velocities (palm linear velocity). PSXModOpenXRHandJoints gains aim_supported, aim_status[2], pinch_index[2],
+  velocity_valid[2], palm_velocity_mps[2][3], simultaneous. Log: "OpenXR hand extensions: tracking . mesh . aim .
+  data-source . simultaneous .", "OpenXR simultaneous hands and controllers: on/failed".
+- BARE HANDS (fm_vr.c):
+  - Controller input is now scrubbed PER HAND (only the joint-tracked hand's buttons/trigger/squeeze/stick); glove fit is
+    only cancelled when both hands are bare. So with simultaneous tracking a controller in the other hand keeps working.
+  - Meta's menu gesture (left palm toward you, pinch) = the Menu button: opens/closes the pause menu. Log "MENU gesture".
+  - The pause menu is a touch panel for bare hands (menu_touch_update): index fingertip within 1.2 cm of the panel, lift
+    2.5 cm to release; title bar = back (main page: resume), bottom bar = resume, a line's name = select/press, a value's
+    left half = step down, right half = step up. Hints in the footer change when a hand is bare; "PRESS A" reads "TOUCH".
+  - GAME page gains INSERT COIN, TEST BUTTON (close the menu, then a coin pulse / a 12-frame Test press) and RECENTRE.
+  - Punches: the punch ball leads the tracked palm along its velocity by FM573_VR_HAND_LEAD s (default 0.020, above
+    1.2 m/s, capped at 6 m/s), and if tracking drops mid-punch it coasts along the last velocity for up to
+    FM573_VR_HAND_COAST s (default 0.080; the hand is not drawn while coasting). Log "tracking lost mid-punch, coasting".
+  - Hand lighting: Meta's hand now has a lit shader (k_skfs): the room's baked light (same 3 lookups as the main shader)
+    + the 4 live lamps that reach the palm most (diffuse) + a 0.30 viewer fill; skin colour 0.85/0.66/0.55 unscaled.
+    FM573_VR_HAND_LIGHT=0 = the old viewer-lit hand. Log "[fm_vr] skinned hand shader ready (lit by the room and the lamps)".
+- APK v0.21 (versionCode 21, "0.21-vr"), md5 d7131cfbf8c776c0bdd1e42b220465c7, 15.3 MB. Held back until the profiler run
+  (goal 1) so the performance cuts go into the same build.
+
+### 09:58: goal 4 (player APK) built; v0.21 handed over for the profiler + hands test
+User's choices: players' game files go in through a PC script + USB (with SideQuest instructions in the README); the
+release key's password lives in a file next to the key.
+- FightingManiaActivity.java (3c8e05b74f7f75ac8be623519460d4ca): (a) our own files ship in the APK under assets/fm/
+  (game/game.toml as committed at HEAD, without the uncommitted multitap_analog line; psxrecomp/bios/700B01.toml; the
+  release meshes from work\assets_test) and are unpacked into private storage once per versionCode (files/.bundle_version);
+  (b) IMPORT: on every start, each of setup's 8 files found in /sdcard/Android/data/<pkg>/files/import (made by the app via
+  getExternalFilesDir) is checked by size + SHA-256 (fm_dump_ids.h pins; m48t58.bin by size only), copied in (.part +
+  rename) and deleted from import/; a missing m48t58.bin becomes an all-zero one. import/STATUS.txt lists each file:
+  imported / ok (imported earlier) / MISSING / WRONG FILE. Logcat tag FightingManiaVR ("import <name>: ...").
+  NOT YET CHECKED ON THE HEADSET: that the app can read files adb pushed into its own Android/data folder (it made the folder
+  itself this time, unlike 2026-11-23).
+- Icon without aapt2: port/android/arsc.py writes a minimal resources.arsc (package 0x7f, type mipmap, entry ic_launcher ->
+  res/mipmap/ic_launcher.png, default config; @mipmap/ic_launcher = 0x7f010000); axml.py gains T_REF and the icon attr;
+  make_manifest.py sets application android:icon and takes --release (debuggable false). port/android/zipapk.py zips the
+  APK with resources.arsc and PNGs stored and 4-byte aligned (required from targetSdk 30; there is no zipalign here).
+  androguard reads both APKs back: versionCode 21, icon resolves, dev debuggable=true, release debuggable=false, v2+v3 signed.
+  Icon: port/android/res/ic_launcher.png (256 px, original art: a red boxing glove and "VR"; no Konami or anime art).
+- Keys (outside the repo): work\quest\keys\fmvr-dev.keystore (dev, password fmvrdev) and fmvr-release.keystore (PKCS12,
+  RSA 4096, alias fmvr, 100 years) + release_password.txt (random). BACK BOTH RELEASE FILES UP: a lost release key means
+  players must uninstall (losing settings and scores) to take an update.
+- port/android/build_apk.sh [dev|release] (the cloud packaging script) and port/android/install/install_to_quest.ps1 + .bat
+  (player install: finds adb in PATH / platform-tools next to it / the Android SDK / SideQuest; -Mame <MAME folder> runs
+  FightingManiaVR-setup.exe, -Data <setup folder>, -ApkOnly; installs, starts the app once so it makes its import folder,
+  pushes the files, starts it again and prints STATUS.txt; a different-key build is only replaced after a y/N question).
+- README.md: new section "Playing on a Meta Quest (standalone)": install script, SideQuest steps (Install APK file from
+  folder; start once; Manage files on the headset -> Android/data/com.corriedivitt.fightingmaniavr/files/import; start
+  again; STATUS.txt), and playing with your hands. Status row 6-9 updated.
+- md5s on the PC: quest_src_s2b 3d684e426c7996ce026f3fc2d509c0e6; axml.py 8d2008059b9e11abe1076a05153895d5, make_manifest.py
+  a6bfbf074b3d92bbf949dce94ba69910, arsc.py 6062b61eeea6625e3be09d843c7ebcab, zipapk.py d996767fa2e7c916880efe70b51d19e6,
+  build_apk.sh ac6eb65afda9324d6acdd60874d7361a, ic_launcher.png ec0c79477de5ba049be0dfd8251753ff, install_to_quest.ps1
+  56dab903f68d1db9bdcb806a0d4a15c1, .bat cb2c239ccdd70492c916e5230621e532, README.md 0a98c18a82632181652376ef2fdd489b,
+  release keystore fd9cbdfb47763b7357d8f66d16225d59.
+- APKs (both v0.21, same libmain.so): work\quest\FightingManiaVR.apk (dev) bb98131bc785c8a23cccc1f3cae68e41, 24.3 MB (the
+  bundled meshes add ~9 MB); work\quest\FightingManiaVR-release.apk 35e9dd135349d2524f46c53cbdac0b9c. v0.20 kept as
+  work\quest\FightingManiaVR-v0.20.apk (7250ee6c25af7243569a4a3400c62128).
+- Decided to profile v0.21 itself (it still has the profiler) so one headset session tests the profile, the hand
+  features and the exit fix together.
+
+### 10:15: v0.21 first run: black screen - quest_vr.ps1's RTC backup broke files\user (fixed)
+- User: "neither test ran, I got a black screen". console: "cannot launch with selected mods: cannot create mods
+  directory: File exists" / "start refused (mods)". The key-change backup in quest_vr.ps1 listed files\user with ls and
+  copied every entry with cat; mods and scph1001 are FOLDERS the runtime makes, so they came back as 37/41-byte files.
+  The RTC, settings and memory cards came through intact. The bundle unpack did run (files\assets, game.toml, 700B01.toml
+  dated 10:10). v0.21 itself never got to the scene.
+- quest_vr.ps1 e82ad59c86b4214502aa9b3893aae60d: backs up files only (find -maxdepth 1 -type f) and restores only the
+  names it saved; every run now does `run-as <pkg> rm -f files/user/mods files/user/scph1001` (repairs this; rm -f leaves
+  real folders alone). work\quest\user_backup still holds the two junk files; they are no longer restored.
+
+### 10:22: v0.21 run 2 results; v0.22 dynamic resolution (built, not yet run)
+v0.21 ran (user: "done"). Log: hand extensions all on ("tracking 1 mesh 1 aim 1 data-source 1 simultaneous 1"),
+"simultaneous hands and controllers: on (0)", "skinned hand shader ready (lit by the room and the lamps)" (the new GLSL
+compiled on the Adreno). Meta's left palm pinch opened and closed the menu; the touch menu worked (PLACE AND COMFORT, then
+FLOOR ADJUST down 9 times, +0.36 -> +0.27 m: to ask whether that was meant). 56 PUNCH, 32 HIT, 0 NO HIT; 2 coasts.
+12 of the punches read 12.00 m/s (the speed clamp): the ball jumps when tracking comes back after a gap; harmless so far,
+watch for false punches. No FORTIFY/fatal signal in logcat (whether the app was quit with the Meta button: to ask).
+User's saved settings: CABINET OFF, screen 0 - so the whole room is seen.
+PROFILE (play log after 20 s, 5 s stages; scene GPU ms / XR fps):
+  everything 10.4 / 61 | no hands 11.8 / 58 | no pads 9.9 / 66 | no cabinet body 11.6 / 56 (cabinet already off) |
+  no picture/panel 8.5 / 70 | NO ROOM 3.4 / 72 | no lamps+bake 8.5 / 68 | no pop-outs 10.1 / 65 | 70% eye 7.5 / 71 | clear 0.3 / 72.
+=> with the cabinet off the ROOM costs ~6.4 ms (it was ~free with the cabinet in front of it). Scene CPU rises from ~1.5 ms
+to ~9 ms only in the GPU-heavy stages: the CPU waiting on the GPU, a symptom, not a separate cost.
+v0.22 (versionCode 22, md5 1b99b4eba0934e4ac296591bfe40b17b) - DYNAMIC RESOLUTION:
+- Runtime: psx_openxr_set_render_scale / psx_openxr_render_scale / psx_openxr_eye_extent; mod API
+  psx_mod_openxr_render_scale(0.5..1). openxr_copy_scene draws the scene into the lower-left w*s x h*s of the swapchain
+  image (viewport + scissor, so the clear and the tiler skip the rest; the depth buffer stays full size) and reports it;
+  the projection views' imageRect carry that size to the compositor.
+- fm_vr.c dynres_update (every frame, from the display intervals): a missed frame (> 1.45 x the period) shrinks 5%
+  (at most every 0.25 s) down to FM573_VR_DYNRES_MIN (0.70); after s_calm_need s (3 s, doubled up to 24 s when a miss follows
+  a grow within 1.5 s, eased back 1 s per good grow) it grows 2.5%. FM573_VR_DYNRES=0 = off. Default on Android, off on
+  the PC. Off during profiler stages 3/18. Play log "DYNRES on (smallest 70%)", "DYNRES eye image N%"; PERF lines end "res 0.xx".
+- Sources (quest_src_s2c ab5ead336887d325eb0ef9550b82e033): fm_vr.c 6ad19b7a5f81597ae5c79f171d3f7e74, make_manifest.py
+  b752e1ca76f85589792c84f5862f7a74, psx_openxr.c 41b008ffc1125d5290f8287c7683aeef, gpu_gl_renderer.c
+  9ea2fa0b79a3349e6a5ebb8ca1eb8aa6, psx_openxr.h e245e1b9caa7ddb363264fdcbf03ee55, mod_plugins.h c519d5ad5eb11fb19d5e5024cd8fa135.
+- If dynamic resolution sits low a lot with the cabinet off: a lean shader of its own for the room (the one big shader's
+  register use may limit the GPU for every pixel), or the room's procedural floor/walls baked into textures.
+
+### 10:26: user on v0.21: hands "still feel pretty laggy... interacting with the menu is difficult; some haptics and sound
+feedback would help". (The floor steps were meant; the run was ended with Enter, so the exit fix is still unconfirmed.)
+v0.22 rebuilt (still versionCode 22, not yet run; md5 a80e412b1dbf3f5e7ce2a51b7f1e20ec; fm_vr.c 8d40a3a746ee918dd4bd8d00d2c5ed93):
+menu touch feedback - a fingertip CURSOR on the panel for the nearest bare fingertip within 8 cm (3.2 cm wide far away,
+1 cm on contact, white -> green, darker rim), HOVER: the line under the fingertip is selected and lit before the press,
+with a quiet tick when it changes; a CLICK (0.85) on contact and a TICK (0.30) on lift. Bare hands cannot vibrate; the
+buzz stays for a hand holding a controller. Laggy-feeling hands: expected to improve with steady 72 fps (dynamic res);
+the hand joints are already located for the predicted display time.
+
+### 10:47: v0.22 results; v0.23 (exit crash, round 2; hold to repeat) built, not yet run
+User on v0.22: "the hands did feel better", did not notice the picture changing, "the menu did feel better"; asked for
+hold-to-repeat on menu values; quit with the Meta button.
+- DYNAMIC RESOLUTION WORKS: play log after 20 s: avg 71.2 fps, 89% of samples at 70+ (v0.20: 61.8, 32%), scene GPU 7.4 ms,
+  eye image 70-95%, average 74%. The user did not notice the softer picture. 118 PUNCH, 98 HIT.
+- EXIT CRASH STILL THERE: Meta button -> onPause, nativePause, surfaceDestroyed, onStop, onDestroy; then the AAudio stream
+  s#1 went to STARTED again (thread 12171, 10:43:03.363) and that callback thread hit FORTIFY "pthread_mutex_lock called on
+  a destroyed mutex" 66 ms later, while the OpenXR instance was being destroyed. The v0.21 atexit closed only the runtime's
+  own stream; fm_sfx.c (cabinet sounds) opens a SECOND SDL audio stream on the same AAudio device, so the device and its
+  callback thread stayed alive through exit(), when the libraries' static destructors run.
+  v0.23: the atexit handler (main.cpp, Android) also quits SDL's audio subsystem (SDL_QuitSubSystem(SDL_INIT_AUDIO) until
+  SDL_WasInit says 0, at most 8 times): every device closed, AAudio stream stopped, callback thread joined. It prints
+  "psxrecomp: audio closed at exit" (logcat tag fm573-out) so the next log shows whether it ran.
+- HOLD TO REPEAT (menu_touch_update): a finger kept on a value's left/right half steps again after 0.4 s, then every 0.15 s,
+  every 0.07 s once held 1.5 s; each step ticks.
+- v0.23 (versionCode 23) md5 f574adf85e01537bd282e4e7b1ab34ea. Sources quest_src_s2d dcc29c92a4318fdd86cf44ea5825fabf:
+  fm_vr.c 356f0edc599beb969ae15dc4dcb1b323, make_manifest.py bcc58e6b54ac3e905fb26f704ae4d7a6, main.cpp 1e04d5e274223f5039d6fec20a709928.
+
+### 11:08: v0.23 results; v0.24 (no double presses on the cabinet buttons) built, not yet run
+User on v0.23: "That felt a lot smoother", quit with the Meta button: EXIT CRASH FIXED - logcat "psxrecomp: audio closed at
+exit", then the process died normally, no FORTIFY. Goal 3 done.
+User: the physical Start / Select L / Select R buttons double press: "my hand goes through them and then it double presses
+when I lift up" (log: start lamp on/off pairs at 65.7-68.2 s). Cause (hits_update): a held button was dropped as soon as the
+ball's centre went below the button (c[1] < BUTTON_Y), and pressed again on the way back up.
+v0.24 (versionCode 24, md5 3a88004a5c0a640a280b5fdc9f46e9cc; fm_vr.c e0c002a0a7fa5fc36a80a6247e27e460, make_manifest.py
+5419b4e01de1bcaa14d9e3782bf81748, quest_src_s2e 819f6ed6c2a80e2b6919c85bc43bebe8): a held button stays held while the
+ball's lowest point is under 2 cm above the button top and the ball is within its radius + 2 cm sideways, however deep the
+hand goes; and s_btn_armed[hand][button]: after a press a button only re-arms once that hand's ball has been 3 cm clear
+above it or off to the side (radius + 3 cm), so lifting out cannot press it again.
+
+### 13:09: v0.24 result; v0.25 fingertips press the cabinet buttons (built, not yet run)
+User on v0.24: "the buttons are improved but they can't be pressed with fingers". Cause: a bare hand pressed with the mitt
+ball (7 cm, centred 2 cm in front of the palm joint); a pointing finger reaches past it.
+v0.25 (versionCode 25, md5 070b118bc45d3f019d100aa0457087b2; fm_vr.c 79a14002e0533747db49a6fb8a37e4df, make_manifest.py
+ffe36d0087f09b0074e1c193888708be, quest_src_s2f b7bfe6ee1d749886f9c49936eeac52df): hits_update tests several probes per hand:
+the mitt ball, plus on a bare tracked hand (not coasting) the five fingertips (joints 5/10/15/20/25) as balls of the joint's
+own radius (0.6-2 cm, else 0.9 cm), pressing anywhere within 3.2 cm of a button's axis. Same rules as v0.24 over all probes:
+held while any probe is within 2 cm above / radius + 2 cm sideways; re-armed only when every probe is 3 cm clear.
+Option plates and sliders still use the mitt ball only.

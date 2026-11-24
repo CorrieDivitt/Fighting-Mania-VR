@@ -13,8 +13,9 @@ RES = {  # android:attr -> framework resource id
     "minSdkVersion": 0x0101020c, "versionCode": 0x0101021b, "versionName": 0x0101021c,
     "targetSdkVersion": 0x01010270, "glEsVersion": 0x01010281, "required": 0x0101028e,
     "hardwareAccelerated": 0x010102d3, "extractNativeLibs": 0x010104ea,
+    "authorities": 0x01010018, "resizeableActivity": 0x010104f6, "icon": 0x01010002,
 }
-T_STRING, T_DEC, T_HEX, T_BOOL = 0x03, 0x10, 0x11, 0x12
+T_REF, T_STRING, T_DEC, T_HEX, T_BOOL = 0x01, 0x03, 0x10, 0x11, 0x12   # T_REF: a resource id (resources.arsc)
 
 class Elem:
     def __init__(self, tag, attrs=None, children=None):

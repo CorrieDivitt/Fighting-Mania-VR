@@ -197,6 +197,7 @@ GLF(PFNGLBINDATTRIBLOCATIONPROC, glBindAttribLocation)
 GLF(PFNGLGETUNIFORMLOCATIONPROC, glGetUniformLocation)
 GLF(PFNGLUSEPROGRAMPROC, glUseProgram)
 GLF(PFNGLUNIFORMMATRIX4FVPROC, glUniformMatrix4fv)
+GLF(PFNGLUNIFORMMATRIX3FVPROC, glUniformMatrix3fv)
 GLF(PFNGLUNIFORM4FPROC, glUniform4f)
 GLF(PFNGLUNIFORM2FPROC, glUniform2f)
 GLF(PFNGLUNIFORM3FPROC, glUniform3f)
@@ -214,6 +215,7 @@ GLF(PFNGLVERTEXATTRIBPOINTERPROC, glVertexAttribPointer)
 GLF(PFNGLACTIVETEXTUREPROC, glActiveTexture)
 GLF(PFNGLBINDFRAMEBUFFERPROC, glBindFramebuffer)
 GLF(PFNGLGENERATEMIPMAPPROC, glGenerateMipmap)   /* optional: art textures */
+GLF(PFNGLTEXIMAGE3DPROC, glTexImage3D)             /* optional: the baked room light */
 GLF(PFNGLGENQUERIESPROC, glGenQueries)            /* optional: GPU timing for the performance monitor */
 GLF(PFNGLBEGINQUERYPROC, glBeginQuery)
 GLF(PFNGLENDQUERYPROC, glEndQuery)
@@ -232,13 +234,14 @@ static int gl_load(void) {
     L(glCreateShader) L(glShaderSource) L(glCompileShader) L(glGetShaderiv)
     L(glCreateProgram) L(glAttachShader) L(glLinkProgram) L(glGetProgramiv)
     L(glDeleteShader) L(glBindAttribLocation) L(glGetUniformLocation) L(glUseProgram)
-    L(glUniformMatrix4fv) L(glUniform4f) L(glUniform2f) L(glUniform3f) L(glUniform1i) L(glUniform1f) L(glUniform4fv)
+    L(glUniformMatrix4fv) L(glUniformMatrix3fv) L(glUniform4f) L(glUniform2f) L(glUniform3f) L(glUniform1i) L(glUniform1f) L(glUniform4fv)
     L(glUniform3fv) L(glGenVertexArrays)
     L(glBindVertexArray) L(glGenBuffers) L(glBindBuffer) L(glBufferData)
     L(glEnableVertexAttribArray) L(glVertexAttribPointer) L(glActiveTexture)
     L(glBindFramebuffer)
 #undef L
     p_glGenerateMipmap = (PFNGLGENERATEMIPMAPPROC)SDL_GL_GetProcAddress("glGenerateMipmap");
+    p_glTexImage3D = (PFNGLTEXIMAGE3DPROC)SDL_GL_GetProcAddress("glTexImage3D");
     p_glGenFramebuffers = (PFNGLGENFRAMEBUFFERSPROC)SDL_GL_GetProcAddress("glGenFramebuffers");
     p_glFramebufferTexture2D = (PFNGLFRAMEBUFFERTEXTURE2DPROC)SDL_GL_GetProcAddress("glFramebufferTexture2D");
     p_glMapBufferRange = (PFNGLMAPBUFFERRANGEPROC)SDL_GL_GetProcAddress("glMapBufferRange");
@@ -251,6 +254,12 @@ static int gl_load(void) {
     p_glEndQuery = (PFNGLENDQUERYPROC)SDL_GL_GetProcAddress("glEndQuery");
     p_glGetQueryObjectiv = (PFNGLGETQUERYOBJECTIVPROC)SDL_GL_GetProcAddress("glGetQueryObjectiv");
     p_glGetQueryObjectui64v = (PFNGLGETQUERYOBJECTUI64VPROC)SDL_GL_GetProcAddress("glGetQueryObjectui64v");
+    if (!p_glGetQueryObjectiv)      /* GLES 3: only the unsigned form exists (same layout for 0/1) */
+        p_glGetQueryObjectiv = (PFNGLGETQUERYOBJECTIVPROC)SDL_GL_GetProcAddress("glGetQueryObjectuiv");
+    if (!p_glGetQueryObjectiv)
+        p_glGetQueryObjectiv = (PFNGLGETQUERYOBJECTIVPROC)SDL_GL_GetProcAddress("glGetQueryObjectivEXT");
+    if (!p_glGetQueryObjectui64v)   /* GLES: EXT_disjoint_timer_query */
+        p_glGetQueryObjectui64v = (PFNGLGETQUERYOBJECTUI64VPROC)SDL_GL_GetProcAddress("glGetQueryObjectui64vEXT");
     return 1;
 }
 
@@ -289,14 +298,20 @@ static int gl_load(void) {
 static const char *k_vs =
     "#version 330 core\n"
     "in vec3 a_pos; in vec3 a_nrm; in vec2 a_uv; in vec3 a_col;\n"
-    "uniform mat4 u_mvp; uniform mat4 u_model;\n"
-    "out vec3 v_nrm; out vec2 v_uv; out vec3 v_col; out vec3 v_wpos;\n"
+    "uniform mat4 u_mvp; uniform mat4 u_model; uniform mat4 u_bake_m;\n"
+    "out vec3 v_nrm; out vec2 v_uv; out vec3 v_col; out vec3 v_wpos; out vec3 v_bp;\n"
     "void main(){ v_nrm = mat3(u_model) * a_nrm; v_uv = a_uv; v_col = a_col;\n"
     "  v_wpos = (u_model * vec4(a_pos, 1.0)).xyz;\n"
+    "  v_bp = (u_bake_m * vec4(v_wpos, 1.0)).xyz;\n"
     "  gl_Position = u_mvp * vec4(a_pos, 1.0); }\n";
 static const char *k_fs =
     "#version 330 core\n"
-    "in vec3 v_nrm; in vec2 v_uv; in vec3 v_col; in vec3 v_wpos; out vec4 o;\n"
+    "in vec3 v_nrm; in vec2 v_uv; in vec3 v_col; in vec3 v_wpos; in vec3 v_bp; out vec4 o;\n"
+    /* The baked room light (bake_build): six 3D textures over the room, the
+     * light from the room's fixed lamps on a surface facing +x, -x, +y, -y,
+     * +z, -z; a surface's light is the three it faces, weighted by n^2. */
+    "uniform mat3 u_bake_r; uniform float u_bake_k;\n"
+    "uniform sampler3D u_bk; uniform vec2 u_bake_c; uniform vec2 u_fade;\n"
     "uniform vec4 u_color; uniform int u_mode; uniform int u_linear; uniform sampler2D u_tex;\n"
     "uniform int u_nl; uniform vec4 u_lpos[40]; uniform vec3 u_lcol[40]; uniform vec4 u_ldir[40];\n"
     "uniform vec2 u_dots; uniform vec3 u_eye; uniform vec4 u_front; uniform float u_glow; uniform vec2 u_spec; uniform float u_time; uniform float u_mq;\n"
@@ -410,10 +425,17 @@ static const char *k_fs =
     "      float side = 1.0;\n"
     "      if (u_ldir[i].w > 0.0) side = clamp(0.5 - dot(d, u_ldir[i].xyz) / u_ldir[i].w, 0.0, 1.0)\n"
     "        * (1.0 - smoothstep(1.35 * reach, 1.75 * reach, sqrt(r2)));\n"
+    "      else side = 1.0 - smoothstep(u_fade.x, u_fade.y, r2 / (reach * reach));\n"
     "      float att = side / (1.0 + r2 / (reach * reach));\n"
     "      l += u_lcol[i] * (att * max(nl, 0.0));\n"
     "      if (u_spec.x > 0.0 && dot(n, d) > 0.0) { vec3 hv = normalize(d * inversesqrt(r2 + 1e-6) + vd);\n"
     "        sp += u_lcol[i] * (att * pow(max(dot(n, hv), 0.0), u_spec.y)); } }\n"
+    "    if (u_bake_k > 0.0) { vec3 nb = u_bake_r * n; vec3 w = nb * nb;\n"
+    "      float ty = clamp(v_bp.y, u_bake_c.x, u_bake_c.y) * 0.16666667;\n"   /* the six volumes are stacked along y */
+    "      vec3 bx = texture(u_bk, vec3(v_bp.x, ty + (nb.x >= 0.0 ? 0.0 : 0.16666667), v_bp.z)).rgb;\n"
+    "      vec3 by = texture(u_bk, vec3(v_bp.x, ty + (nb.y >= 0.0 ? 0.33333333 : 0.5), v_bp.z)).rgb;\n"
+    "      vec3 bz = texture(u_bk, vec3(v_bp.x, ty + (nb.z >= 0.0 ? 0.66666667 : 0.83333333), v_bp.z)).rgb;\n"
+    "      l += (bx * w.x + by * w.y + bz * w.z) * u_bake_k; }\n"
     "    if (u_mode == 4) {\n"                                                                   /* carpet */
     "      vec2 p = v_uv; float fib = 0.75 + 0.5 * h1(floor(p * 220.0));\n"
     "      vec3 dye = max(scatter(p, 0.42, 0.85, 0.011), scatter(p + 7.7, 0.19, 0.70, 0.007) * 0.85);\n"
@@ -460,6 +482,72 @@ static const char *k_fs =
     "  if (u_linear != 0) c = pow(max(c, vec3(0.0)), vec3(2.2));\n"
     "  o = vec4(c, u_color.a); }\n";
 
+/* The tracked hand's own small shader (2026-11-24): the Quest profiler showed
+ * the jointed hands, close to the eyes and drawn from some 80 overlapping
+ * pieces with the full lamp shader, cost 6-9 ms of the 13.9 ms frame. Lit
+ * from the viewer only; no lamps, no baked light, no discard. */
+static const char *k_hvs =
+    "#version 330 core\n"
+    "in vec3 a_pos; in vec3 a_nrm;\n"
+    "uniform mat4 u_mvp; uniform mat4 u_model;\n"
+    "out vec3 v_n; out vec3 v_p;\n"
+    "void main(){ v_n = mat3(u_model) * a_nrm; v_p = (u_model * vec4(a_pos, 1.0)).xyz;\n"
+    "  gl_Position = u_mvp * vec4(a_pos, 1.0); }\n";
+static const char *k_hfs =
+    "#version 330 core\n"
+    "in vec3 v_n; in vec3 v_p; out vec4 o;\n"
+    "uniform vec3 u_col; uniform vec3 u_eye; uniform int u_lin;\n"
+    "void main(){ float k = 0.25 + 0.75 * abs(dot(normalize(v_n), normalize(u_eye - v_p)));\n"
+    "  vec3 c = u_col * k;\n"
+    "  if (u_lin != 0) c = pow(c, vec3(2.2));\n"
+    "  o = vec4(c, 1.0); }\n";
+/* Meta's own hand mesh (the headset's XR_FB_hand_tracking_mesh, as in the
+ * Quick & Crash project), bent on the GPU by the 26 tracked joints: one draw
+ * per hand. Same fragment shader as above (v_n, v_p). */
+static const char *k_skvs =
+    "#version 330 core\n"
+    "in vec3 a_pos; in vec3 a_nrm; in vec4 a_bi; in vec4 a_bw;\n"
+    "uniform mat4 u_vp; uniform mat4 u_j[26];\n"
+    "out vec3 v_n; out vec3 v_p;\n"
+    "void main(){ ivec4 i = ivec4(clamp(a_bi, 0.0, 25.0)); vec4 w = a_bw / max(dot(a_bw, vec4(1.0)), 1e-4);\n"
+    "  mat4 s = u_j[i.x] * w.x + u_j[i.y] * w.y + u_j[i.z] * w.z + u_j[i.w] * w.w;\n"
+    "  vec4 p = s * vec4(a_pos, 1.0); v_p = p.xyz; v_n = mat3(s) * a_nrm;\n"
+    "  gl_Position = u_vp * p; }\n";
+/* Meta's hand, lit (2026-11-24, session 2): the room's baked light (the
+ * same three lookups as the main shader) and the HAND_LAMPS live lamps that
+ * reach the hand most (pad glow, screen, marquee, TV), diffuse only, plus a
+ * little light from the viewer so a hand is never black. FM573_VR_HAND_LIGHT=0:
+ * the old viewer-lit hand. */
+#define HAND_LAMPS 4
+static const char *k_skfs =
+    "#version 330 core\n"
+    "in vec3 v_n; in vec3 v_p; out vec4 o;\n"
+    "uniform vec3 u_col; uniform vec3 u_eye; uniform int u_lin; uniform float u_fill;\n"
+    "uniform int u_hn; uniform vec4 u_hl[4]; uniform vec3 u_hc[4];\n"
+    "uniform mat4 u_bake_m; uniform mat3 u_bake_r; uniform float u_bake_k; uniform sampler3D u_bk; uniform vec2 u_bake_c;\n"
+    "void main(){ vec3 n = normalize(v_n); vec3 vd = normalize(u_eye - v_p); if (dot(n, vd) < 0.0) n = -n;\n"
+    "  vec3 l = vec3(u_fill * (0.35 + 0.65 * dot(n, vd)));\n"
+    "  for (int i = 0; i < 4; i++) { if (i >= u_hn) break; vec3 d = u_hl[i].xyz - v_p; float r2 = dot(d, d);\n"
+    "    float nl = (dot(n, d) * inversesqrt(r2 + 1e-6) + 0.3) / 1.3; float rr = u_hl[i].w * u_hl[i].w;\n"
+    "    l += u_hc[i] * (max(nl, 0.0) / (1.0 + r2 / rr)); }\n"
+    "  if (u_bake_k > 0.0) { vec3 bp = (u_bake_m * vec4(v_p, 1.0)).xyz; vec3 nb = u_bake_r * n; vec3 w = nb * nb;\n"
+    "    float ty = clamp(bp.y, u_bake_c.x, u_bake_c.y) * 0.16666667;\n"
+    "    vec3 bx = texture(u_bk, vec3(bp.x, ty + (nb.x >= 0.0 ? 0.0 : 0.16666667), bp.z)).rgb;\n"
+    "    vec3 by = texture(u_bk, vec3(bp.x, ty + (nb.y >= 0.0 ? 0.33333333 : 0.5), bp.z)).rgb;\n"
+    "    vec3 bz = texture(u_bk, vec3(bp.x, ty + (nb.z >= 0.0 ? 0.66666667 : 0.83333333), bp.z)).rgb;\n"
+    "    l += (bx * w.x + by * w.y + bz * w.z) * u_bake_k; }\n"
+    "  vec3 c = u_col * l;\n"
+    "  if (u_lin != 0) c = pow(max(c, vec3(0.0)), vec3(2.2));\n"
+    "  o = vec4(c, 1.0); }\n";
+static GLuint s_hprog, s_skprog;
+static int s_sk_lit;                   /* s_skprog is the lit one (k_skfs) */
+static GLint uh_mvp, uh_model, uh_col, uh_eye, uh_lin;
+static GLint us_vp, us_j, us_col, us_eye, us_lin, us_fill, us_hn, us_hl, us_hc, us_bake_m, us_bake_r, us_bake_k, us_bk, us_bake_c;
+typedef struct { GLuint vao, vbo, ebo; GLsizei count; uint32_t gen; } fm_skin_mesh;
+static fm_skin_mesh s_meta_hand[2];
+static float s_eye_now[3];
+static int s_linear_now;
+
 typedef struct { float m[16]; } mat4;
 
 static mat4 m_mul(mat4 a, mat4 b) {
@@ -501,6 +589,7 @@ static const float k_cube[] = {
 
 static int s_ready = -1;            /* -1 not tried, 0 failed, 1 ready */
 static GLuint s_prog;
+static GLint u_bake_m, u_bake_r, u_bake_k, u_bake_c, u_bk, u_fade;
 static GLint u_mvp, u_model, u_color, u_mode, u_linear, u_tex, u_nl, u_lpos, u_lcol, u_ldir, u_dots, u_eye, u_front, u_glow, u_spec, u_time, u_crt, u_mq;
 static sys573 *s_board;
 static volatile uint32_t s_vr_pads;     /* pads a fist is on, bit = pad */
@@ -575,7 +664,11 @@ static volatile uint32_t s_recentre_request;
 
 /* A drawable: its own VAO/VBO, FM_VTX floats per vertex (pos, normal, uv,
  * colour). */
-typedef struct { GLuint vao, vbo; GLsizei count; } fm_mesh;
+/* A mesh is drawn in chunks of about a metre (big meshes: the room, the
+ * cabinet), each with a bounding sphere in the mesh's own space, so each
+ * chunk gets only the lamps that can reach it (lamps_for_chunk). */
+typedef struct { GLint first; GLsizei count; float c[3], r; } fm_chunk;
+typedef struct { GLuint vao, vbo; GLsizei count; int nch; fm_chunk *ch; } fm_mesh;
 static mat4 s_vp, s_cab, s_deck;   /* view-projection; cabinet frame; pad plane */
 /* Option plates (fm_model_plate): each one's frame takes the cabinet-frame
  * coordinates it was designed in (beside the side panels) to its place on
@@ -595,6 +688,11 @@ static int plate_at(float x) {       /* the plate a cabinet-frame x lies on */
 }
 static int plate_open(int k) { return !(s_plates_folded & (1u << k)); }
 static int s_menu_open;               /* the pause menu is open (pause menu section) */
+static uint32_t s_coin_request, s_test_request;   /* from the pause menu: a coin / a Test press (buttons_update) */
+static int s_menu_bare;               /* a hand is tracked bare: the menu is used by touch */
+static int s_cursor_on, s_cursor_down; /* the fingertip cursor on the menu panel (menu_touch_update) */
+static float s_cursor_x, s_cursor_y, s_cursor_z;
+static fm_mesh s_sphere;
 static fm_mesh s_card, s_cube, s_cyl, s_prism, s_pad_shell, s_pad_led, s_cabinet, s_room, s_room_floor, s_room_walls, s_glove[2];
 static int s_glove_plain;   /* 1: the stand-in glove (it carries its own colours) */
 /* Hand options, cycled with the hand panel on the cabinet's right side.
@@ -605,6 +703,12 @@ static int s_glove_plain;   /* 1: the stand-in glove (it carries its own colours
 #define HAND_MAX 10
 static fm_mesh s_hand_mesh[HAND_MAX][2];
 static char s_hand_title[HAND_MAX][48] = { "Boxing gloves (black)", "Boxing gloves (red)" };
+static int s_hand_real = -1;           /* the option "Your hands" (hand tracking), or -1 */
+static PSXModOpenXRHandJoints s_hj;    /* this frame's hand joints */
+static float s_hand_lead = 0.020f;     /* bare hands: the punch ball leads the palm along its velocity, s (FM573_VR_HAND_LEAD) */
+static float s_hand_coast = 0.080f;    /* bare hands: the ball coasts on through a tracking gap mid-punch, s (FM573_VR_HAND_COAST) */
+static int s_hand_coasting[2];         /* this frame the hand is coasting (not drawn) */
+#define FM_POSE_PALM 2                 /* glove placed from a tracked hand's palm (pose_kind) */
 static float s_hand_front[HAND_MAX];   /* palm to the front of the knuckles, metres (0: GLOVE_FRONT) */
 static int s_hand_n = 2, s_hand = 1;   /* new players start with the red boxing gloves */
 /* FM573_VR_BENCH=1: the glove benchmark. Every 6 s the next hand option is
@@ -638,6 +742,7 @@ static GLuint s_dot_tex;    /* the marquee's dots: SYS573_DOT_COLS x SYS573_DOT_
 static GLuint s_art_topper, s_art_card;
 static fm_mesh s_topper;
 static fm_mesh s_den, s_den_glow, s_den_screen, s_den_posters;
+static int s_plain_floor;            /* -Sweep A/B: the carpet without its pattern, to measure what the pattern costs */
 static int s_room_style = 1;         /* FM573_VR_ROOM: 0 arcade, 1 den (default) */
 static float s_time;                 /* seconds, for the CRT's picture */
 static float s_topper_gain = 1.0f;   /* FM573_VR_TOPPER: 0 no topper, 1 normal, up to 2 brighter */
@@ -648,18 +753,124 @@ static int s_dot_flags;     /* FM573_VR_DOT: 1 mirror left-right, 2 upside down,
 static float s_mq_gain = 1.0f;   /* marquee brightness: its dots and the light they throw (pause menu; FM573_VR_MARQUEE_LIGHT) */
 static float s_blacklight = 1.0f; /* FM573_VR_BLACKLIGHT (draw_room) */
 
+#if defined(__ANDROID__)
+/* Meta Quest (2026-11-23): OpenGL ES 3.2. The shaders are written as GLSL 330
+ * core; the version line becomes 320 es with default precisions (checked with
+ * glslangValidator as GLSL ES 3.20). glClearDepth is glClearDepthf there. */
+void glClearDepthf(float depth);
+#define glClearDepth(d) glClearDepthf((float)(d))
+static const char *gles_source(const char *src, char *buf, size_t cap) {
+    static const char hdr[] = "#version 320 es\nprecision highp float;\nprecision highp int;\nprecision highp sampler2D;\nprecision highp sampler3D;\n";
+    const char *body = src;
+    if (!strncmp(body, "#version", 8)) { const char *nl = strchr(body, '\n'); body = nl ? nl + 1 : body; }
+    if (strlen(hdr) + strlen(body) + 1 > cap) return src;
+    snprintf(buf, cap, "%s%s", hdr, body);
+    return buf;
+}
+#endif
+
 static GLuint compile(GLenum type, const char *src) {
     GLuint sh = p_glCreateShader(type);
+#if defined(__ANDROID__)
+    static char es[16384];
+    src = gles_source(src, es, sizeof es);
+#endif
     p_glShaderSource(sh, 1, &src, NULL);
     p_glCompileShader(sh);
     GLint ok = 0;
     p_glGetShaderiv(sh, GL_COMPILE_STATUS, &ok);
-    if (!ok) { p_glDeleteShader(sh); return 0; }
+    if (!ok) {
+        char log[1024] = "";
+        PFNGLGETSHADERINFOLOGPROC info = (PFNGLGETSHADERINFOLOGPROC)SDL_GL_GetProcAddress("glGetShaderInfoLog");
+        if (info) info(sh, sizeof log, NULL, log);
+        printf("[fm_vr] shader compile failed: %s\n", log);
+        p_glDeleteShader(sh);
+        return 0;
+    }
     return sh;
+}
+
+/* Sort the triangles into cells of about a metre and give each cell's
+ * run of vertices a bounding sphere. Returns the reordered copy (caller
+ * frees) or NULL to keep the vertices as they are (one chunk). */
+#define FM_CHUNK_MAX 128
+static float *mesh_chunk(fm_mesh *m, const float *v, size_t vertices) {
+    m->nch = 0; m->ch = NULL;
+    const size_t tris = vertices / 3;
+    if (!tris) return NULL;
+    float lo[3] = { 1e30f, 1e30f, 1e30f }, hi[3] = { -1e30f, -1e30f, -1e30f };
+    for (size_t i = 0; i < vertices; i++)
+        for (int k = 0; k < 3; k++) {
+            const float x = v[i * FM_VTX + k];
+            if (x < lo[k]) lo[k] = x;
+            if (x > hi[k]) hi[k] = x;
+        }
+    /* About a metre for a room; an eighth of the mesh for smaller things
+     * (the cabinet: 30 cm), so short-reach lamps stay on few chunks. */
+    float emax = 0;
+    for (int k = 0; k < 3; k++) if (hi[k] - lo[k] > emax) emax = hi[k] - lo[k];
+    float cell = emax / 8.0f < 0.25f ? 0.25f : emax / 8.0f > 1.0f ? 1.0f : emax / 8.0f;
+    int n[3];
+    for (;;) {
+        for (int k = 0; k < 3; k++) { n[k] = (int)ceilf((hi[k] - lo[k]) / cell - 0.05f); if (n[k] < 1) n[k] = 1; }
+        if (n[0] * n[1] * n[2] <= FM_CHUNK_MAX) break;
+        cell *= 1.25f;
+    }
+    const int cells = n[0] * n[1] * n[2];
+    int *tc = (int *)malloc(tris * sizeof(int));
+    int *cnt = (int *)calloc((size_t)cells + 1, sizeof(int));
+    float *out = cells > 1 ? (float *)malloc(vertices * FM_VTX * sizeof(float)) : NULL;
+    fm_chunk *ch = (fm_chunk *)calloc((size_t)cells, sizeof(fm_chunk));
+    if (!tc || !cnt || !ch || (cells > 1 && !out)) { free(tc); free(cnt); free(out); free(ch); return NULL; }
+    for (size_t t = 0; t < tris; t++) {
+        int id = 0;
+        for (int k = 2; k >= 0; k--) {
+            const float cx = (v[(t * 3) * FM_VTX + k] + v[(t * 3 + 1) * FM_VTX + k] + v[(t * 3 + 2) * FM_VTX + k]) / 3.0f;
+            int q = (int)((cx - lo[k]) / cell);
+            if (q < 0) q = 0;
+            if (q >= n[k]) q = n[k] - 1;
+            id = id * n[k] + q;
+        }
+        tc[t] = id; cnt[id + 1]++;
+    }
+    for (int i = 0; i < cells; i++) cnt[i + 1] += cnt[i];   /* first triangle of each cell */
+    int nch = 0;
+    for (int i = 0; i < cells; i++) {
+        if (cnt[i + 1] == cnt[i]) continue;
+        fm_chunk *c = &ch[nch++];
+        c->first = cnt[i] * 3; c->count = (cnt[i + 1] - cnt[i]) * 3;
+    }
+    if (out) {
+        int *at = (int *)malloc((size_t)cells * sizeof(int));
+        if (!at) { free(tc); free(cnt); free(out); free(ch); return NULL; }
+        memcpy(at, cnt, (size_t)cells * sizeof(int));
+        for (size_t t = 0; t < tris; t++)
+            memcpy(out + (size_t)(at[tc[t]]++) * 3 * FM_VTX, v + t * 3 * FM_VTX, 3 * FM_VTX * sizeof(float));
+        free(at);
+    }
+    const float *src = out ? out : v;
+    for (int i = 0; i < nch; i++) {   /* each chunk's sphere: its box's centre and half-diagonal */
+        fm_chunk *c = &ch[i];
+        float a[3] = { 1e30f, 1e30f, 1e30f }, b[3] = { -1e30f, -1e30f, -1e30f };
+        for (GLint j = c->first; j < c->first + c->count; j++)
+            for (int k = 0; k < 3; k++) {
+                const float x = src[(size_t)j * FM_VTX + k];
+                if (x < a[k]) a[k] = x;
+                if (x > b[k]) b[k] = x;
+            }
+        float r2 = 0;
+        for (int k = 0; k < 3; k++) { c->c[k] = 0.5f * (a[k] + b[k]); r2 += 0.25f * (b[k] - a[k]) * (b[k] - a[k]); }
+        c->r = sqrtf(r2);
+    }
+    free(tc); free(cnt);
+    m->nch = nch; m->ch = ch;
+    return out;
 }
 
 static void mesh_upload(fm_mesh *m, const float *v, size_t vertices) {
     const GLsizei stride = FM_VTX * sizeof(float);
+    float *sorted = mesh_chunk(m, v, vertices);
+    if (sorted) v = sorted;
     p_glGenVertexArrays(1, &m->vao);
     p_glBindVertexArray(m->vao);
     p_glGenBuffers(1, &m->vbo);
@@ -671,6 +882,7 @@ static void mesh_upload(fm_mesh *m, const float *v, size_t vertices) {
     p_glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, stride, (void *)(6 * sizeof(float)));
     p_glVertexAttribPointer(3, 3, GL_FLOAT, GL_FALSE, stride, (void *)(8 * sizeof(float)));
     m->count = (GLsizei)vertices;
+    free(sorted);
 }
 
 /* Let a mesh go (to build it again). */
@@ -678,6 +890,7 @@ static void mesh_free(fm_mesh *m) {
     if (m->vbo && p_glDeleteBuffers) p_glDeleteBuffers(1, &m->vbo);
     if (m->vao && p_glDeleteVertexArrays) p_glDeleteVertexArrays(1, &m->vao);
     m->vao = m->vbo = 0; m->count = 0;
+    free(m->ch); m->ch = NULL; m->nch = 0;
 }
 
 /* Upload vertices given as `in_stride` floats each (6: pos, normal; 8: + uv;
@@ -694,6 +907,25 @@ static void mesh_upload_from(fm_mesh *m, const float *in, size_t vertices, int i
         if (mirror_x) { o[0] = -o[0]; o[3] = -o[3]; }
     }
     mesh_upload(m, v, vertices);
+    free(v);
+}
+
+/* A unit sphere (the tracked hand's joints). */
+static void mesh_sphere(fm_mesh *m) {
+    enum { RINGS = 8, SEGS = 12 };
+    float *v = (float *)malloc((size_t)RINGS * SEGS * 6 * 8 * sizeof(float));
+    if (!v) return;
+    size_t k = 0;
+    for (int r = 0; r < RINGS; r++)
+        for (int g = 0; g < SEGS; g++) {
+            const int idx[6][2] = { { r, g }, { r + 1, g }, { r + 1, g + 1 }, { r, g }, { r + 1, g + 1 }, { r, g + 1 } };
+            for (int i = 0; i < 6; i++) {
+                const float a = 3.14159265f * (float)idx[i][0] / RINGS, b = 6.2831853f * (float)idx[i][1] / SEGS;
+                const float x = sinf(a) * cosf(b), y = cosf(a), z = sinf(a) * sinf(b);
+                v[k++] = x; v[k++] = y; v[k++] = z; v[k++] = x; v[k++] = y; v[k++] = z; v[k++] = 0; v[k++] = 0;
+            }
+        }
+    mesh_upload_from(m, v, k / 8, 8, 0);
     free(v);
 }
 
@@ -1071,13 +1303,25 @@ static void log_open(void) {
              getenv("FM573_PAD_SPEED") ? getenv("FM573_PAD_SPEED") : "(default)");
 }
 
+static float s_room_lo[3], s_room_hi[3];   /* the room's box, cabinet frame (for the bake) */
+static void room_bounds_add(const fm_vbuf *b) {
+    for (size_t i = 0; i < b->count; i++)
+        for (int k = 0; k < 3; k++) {
+            const float x = b->v[i * FM_VTX + k];
+            if (x < s_room_lo[k]) s_room_lo[k] = x;
+            if (x > s_room_hi[k]) s_room_hi[k] = x;
+        }
+}
+static void bake_build(void);
 /* The room (den or arcade), built again when the pause menu changes it. */
 static void room_build(void) {
+    for (int k = 0; k < 3; k++) { s_room_lo[k] = 1e30f; s_room_hi[k] = -1e30f; }
     fm_mesh *const all[5] = { &s_room, &s_den, &s_den_glow, &s_den_screen, &s_den_posters };
     for (int i = 0; i < 5; i++) mesh_free(all[i]);
     fm_vbuf b;
     fm_vbuf_init(&b);
     if (s_room_style == 1) fm_model_room_den(&b); else fm_model_room(&b);
+    room_bounds_add(&b);
     if (b.count) mesh_upload(&s_room, b.v, b.count);
     fm_vbuf_free(&b);
     if (s_room_style == 1) {
@@ -1086,10 +1330,12 @@ static void room_build(void) {
         for (int i = 0; i < 4; i++) {
             fm_vbuf_init(&b);
             build[i](&b);
+            room_bounds_add(&b);
             if (b.count) mesh_upload(dst[i], b.v, b.count);
             fm_vbuf_free(&b);
         }
     }
+    bake_build();
 }
 
 /* The artwork from the user's photos, loaded when first wanted (at start,
@@ -1134,6 +1380,59 @@ static int gl_setup(void) {
     GLint ok = 0;
     p_glGetProgramiv(s_prog, GL_LINK_STATUS, &ok);
     if (!ok) return 0;
+    {   /* the tracked hand's shader; without it the hand falls back to the main one */
+        GLuint hv = compile(GL_VERTEX_SHADER, k_hvs), hf = compile(GL_FRAGMENT_SHADER, k_hfs);
+        if (hv && hf) {
+            s_hprog = p_glCreateProgram();
+            p_glAttachShader(s_hprog, hv); p_glAttachShader(s_hprog, hf);
+            p_glBindAttribLocation(s_hprog, 0, "a_pos");
+            p_glBindAttribLocation(s_hprog, 1, "a_nrm");
+            p_glLinkProgram(s_hprog);
+            p_glDeleteShader(hv); p_glDeleteShader(hf);
+            GLint hok = 0;
+            p_glGetProgramiv(s_hprog, GL_LINK_STATUS, &hok);
+            if (!hok) s_hprog = 0;
+            else {
+                uh_mvp = p_glGetUniformLocation(s_hprog, "u_mvp"); uh_model = p_glGetUniformLocation(s_hprog, "u_model");
+                uh_col = p_glGetUniformLocation(s_hprog, "u_col"); uh_eye = p_glGetUniformLocation(s_hprog, "u_eye");
+                uh_lin = p_glGetUniformLocation(s_hprog, "u_lin");
+            }
+        }
+        printf("[fm_vr] hand shader %s\n", s_hprog ? "ready" : "not available (using the main one)");
+        const char *hl = getenv("FM573_VR_HAND_LIGHT");
+        GLuint sv = compile(GL_VERTEX_SHADER, k_skvs), sf = 0;
+        if (!(hl && *hl == '0')) { sf = compile(GL_FRAGMENT_SHADER, k_skfs); s_sk_lit = sf != 0; }
+        if (!sf) sf = compile(GL_FRAGMENT_SHADER, k_hfs);
+        if (sv && sf) {
+            s_skprog = p_glCreateProgram();
+            p_glAttachShader(s_skprog, sv); p_glAttachShader(s_skprog, sf);
+            p_glBindAttribLocation(s_skprog, 0, "a_pos");
+            p_glBindAttribLocation(s_skprog, 1, "a_nrm");
+            p_glBindAttribLocation(s_skprog, 2, "a_bi");
+            p_glBindAttribLocation(s_skprog, 3, "a_bw");
+            p_glLinkProgram(s_skprog);
+            p_glDeleteShader(sv); p_glDeleteShader(sf);
+            GLint sok = 0;
+            p_glGetProgramiv(s_skprog, GL_LINK_STATUS, &sok);
+            if (!sok) s_skprog = 0;
+            else {
+                us_vp = p_glGetUniformLocation(s_skprog, "u_vp"); us_j = p_glGetUniformLocation(s_skprog, "u_j");
+                us_col = p_glGetUniformLocation(s_skprog, "u_col"); us_eye = p_glGetUniformLocation(s_skprog, "u_eye");
+                us_lin = p_glGetUniformLocation(s_skprog, "u_lin");
+                us_fill = p_glGetUniformLocation(s_skprog, "u_fill");
+                us_hn = p_glGetUniformLocation(s_skprog, "u_hn"); us_hl = p_glGetUniformLocation(s_skprog, "u_hl");
+                us_hc = p_glGetUniformLocation(s_skprog, "u_hc");
+                us_bake_m = p_glGetUniformLocation(s_skprog, "u_bake_m"); us_bake_r = p_glGetUniformLocation(s_skprog, "u_bake_r");
+                us_bake_k = p_glGetUniformLocation(s_skprog, "u_bake_k"); us_bk = p_glGetUniformLocation(s_skprog, "u_bk");
+                us_bake_c = p_glGetUniformLocation(s_skprog, "u_bake_c");
+                p_glUseProgram(s_skprog);
+                if (us_bk >= 0) p_glUniform1i(us_bk, 1);
+                p_glUseProgram(s_prog);
+            }
+        }
+        if (!s_skprog) s_sk_lit = 0;
+        printf("[fm_vr] skinned hand shader %s%s\n", s_skprog ? "ready" : "not available", s_sk_lit ? " (lit by the room and the lamps)" : "");
+    }
     u_mvp = p_glGetUniformLocation(s_prog, "u_mvp");
     u_model = p_glGetUniformLocation(s_prog, "u_model");
     u_color = p_glGetUniformLocation(s_prog, "u_color");
@@ -1150,11 +1449,23 @@ static int gl_setup(void) {
     u_spec = p_glGetUniformLocation(s_prog, "u_spec");
     u_time = p_glGetUniformLocation(s_prog, "u_time");
     u_mq = p_glGetUniformLocation(s_prog, "u_mq");
+    u_bake_m = p_glGetUniformLocation(s_prog, "u_bake_m");
+    u_bake_r = p_glGetUniformLocation(s_prog, "u_bake_r");
+    u_bake_k = p_glGetUniformLocation(s_prog, "u_bake_k");
+    u_bake_c = p_glGetUniformLocation(s_prog, "u_bake_c");
+    u_bk = p_glGetUniformLocation(s_prog, "u_bk");
+    u_fade = p_glGetUniformLocation(s_prog, "u_fade");
+    /* The light volume's sampler on unit 1 (always: two sampler types on
+     * unit 0 would make every draw fail). */
+    p_glUseProgram(s_prog);
+    p_glUniform1i(u_bk, 1);
+    p_glUniform1f(u_bake_k, 0.0f);
     u_crt = p_glGetUniformLocation(s_prog, "u_crt");
     u_dots = p_glGetUniformLocation(s_prog, "u_dots");
     mesh_upload_from(&s_cube, k_cube, sizeof k_cube / (8 * sizeof(float)), 8, 0);
     mesh_upload_from(&s_card, k_cube, 6, 8, 0);   /* the cube's front face alone: a flat card */
     mesh_prism(&s_cyl, 24);
+    mesh_sphere(&s_sphere);
     mesh_prism(&s_prism, 3);
     mesh_load(&s_pad_shell, NULL, "vr_pad_shell.fmm");
     mesh_load(&s_pad_led, NULL, "vr_pad_led.fmm");
@@ -1221,9 +1532,21 @@ static int gl_setup(void) {
     }
     { const char *h = getenv("FM573_VR_GLOVES"); s_gloves_red = h && (*h == 'r' || *h == 'R'); }
     hands_load();
+    /* Hand tracking: one more option, the player's own hands drawn from
+     * their tracked joints (put the controllers down). */
+    memset(&s_hj, 0, sizeof s_hj); s_hj.struct_size = sizeof s_hj;
+    if (psx_mod_openxr_hand_joints(&s_hj) && s_hj.supported && s_hand_n < HAND_MAX) {
+        s_hand_real = s_hand_n++;
+        snprintf(s_hand_title[s_hand_real], sizeof s_hand_title[0], "Your hands (hand tracking)");
+        s_hand_front[s_hand_real] = 0.065f;
+        printf("[fm_vr] hand %d: %s\n", s_hand_real, s_hand_title[s_hand_real]);
+    }
     if (s_hand >= s_hand_n) s_hand = 0;
     if (s_gloves_red) s_hand = 1;
     s_hand = (int)env_float("FM573_VR_HAND", (float)s_hand, 0.0f, (float)(s_hand_n - 1));
+    { const char *h = getenv("FM573_VR_REAL_HANDS"); if (h && *h == '1' && s_hand_real >= 0) s_hand = s_hand_real; }
+    { const char *h = getenv("FM573_VR_HAND_LEAD"); if (h && *h) s_hand_lead = (float)atof(h); }
+    { const char *h = getenv("FM573_VR_HAND_COAST"); if (h && *h) s_hand_coast = (float)atof(h); }
     { const char *h = getenv("FM573_VR_PERF"); if (h && *h) s_perf_on = *h != '0'; }
     { const char *h = getenv("FM573_VR_BENCH"); s_bench_on = h && *h && *h != '0'; }
     s_screen_mode = (int)env_float("FM573_VR_SCREEN", (float)s_screen_mode, 0.0f, (float)(SCREEN_MODES - 1));
@@ -1333,6 +1656,63 @@ static mat4 cabinet_frame(const PSXModOpenXRSceneEye *e) {
 
 
 
+/* Which lamps can light a sphere (XR space): a one-sided lamp is cut off
+ * in the shader past 1.75 x its reach; an all-round one fades as
+ * 1 / (1 + (d / reach)^2), under 2% past 7 x its reach. Bit i = lamp i. */
+static int s_nlights;           /* (defined with the lamps below) */
+static float s_lpos[MAX_LIGHTS * 4], s_lcol[MAX_LIGHTS * 3], s_ldir[MAX_LIGHTS * 4];
+static uint64_t s_lamps_sent;   /* the set the shader has now */
+static int s_lamp_cull = -1;    /* FM573_VR_LAMP_CULL=0 turns it off (A/B) */
+/* Fewer, cheaper lamps (the Quest's default; FM573_VR_LAMPS_LITE=0/1): the
+ * picture's four zone lamps become one, the marquee's four one, a lit pad's
+ * two one; and an all-round lamp's light fades to nothing between 3 and 4.5
+ * times its reach (it was under 10% there), so it is left out beyond that. */
+static int s_lamps_lite = -1;
+static float s_cull_all = 7.0f;  /* an all-round lamp is left out past this many times its reach */
+static int lamps_lite(void) {
+    if (s_lamps_lite < 0) {
+        const char *v = getenv("FM573_VR_LAMPS_LITE");
+#if defined(__ANDROID__)
+        s_lamps_lite = !(v && *v == '0');
+#else
+        s_lamps_lite = v && *v == '1';
+#endif
+        s_cull_all = s_lamps_lite ? 4.5f : 7.0f;
+    }
+    return s_lamps_lite;
+}
+static double s_perf_lamp_tris; /* sum of lamps x triangles, for "lamps per triangle" */
+static uint64_t lamps_for_sphere(const float c[3], float r) {
+    uint64_t mask = 0;
+    for (int i = 0; i < s_nlights; i++) {
+        const float *p = &s_lpos[i * 4];
+        const float reach = p[3] * (s_ldir[i * 4 + 3] > 0.0f ? 1.75f : s_cull_all) + r;
+        const float dx = p[0] - c[0], dy = p[1] - c[1], dz = p[2] - c[2];
+        if (dx * dx + dy * dy + dz * dz <= reach * reach) mask |= 1ull << i;
+    }
+    return mask;
+}
+static void lamps_send(uint64_t mask) {
+    if (mask == s_lamps_sent) return;
+    float pos[MAX_LIGHTS * 4], col[MAX_LIGHTS * 3], dir[MAX_LIGHTS * 4];
+    int n = 0;
+    for (int i = 0; i < s_nlights; i++)
+        if (mask & (1ull << i)) {
+            memcpy(&pos[n * 4], &s_lpos[i * 4], 4 * sizeof(float));
+            memcpy(&col[n * 3], &s_lcol[i * 3], 3 * sizeof(float));
+            memcpy(&dir[n * 4], &s_ldir[i * 4], 4 * sizeof(float));
+            n++;
+        }
+    p_glUniform1i(u_nl, n);
+    if (n) {
+        p_glUniform4fv(u_lpos, n, pos);
+        p_glUniform3fv(u_lcol, n, col);
+        p_glUniform4fv(u_ldir, n, dir);
+    }
+    s_lamps_sent = mask;
+}
+static int popcount64(uint64_t x) { int n = 0; while (x) { x &= x - 1; n++; } return n; }
+
 static void draw_mesh_a(const fm_mesh *mesh, mat4 model, float r, float g, float b, float a, int mode) {
     if (!mesh->count) return;
     mat4 mvp = m_mul(s_vp, model);
@@ -1341,7 +1721,36 @@ static void draw_mesh_a(const fm_mesh *mesh, mat4 model, float r, float g, float
     p_glUniformMatrix4fv(u_model, 1, GL_FALSE, model.m);
     p_glUniform4f(u_color, r, g, b, a);
     p_glUniform1i(u_mode, mode);
-    glDrawArrays(GL_TRIANGLES, 0, mesh->count);
+    if (s_lamp_cull < 0) { const char *v = getenv("FM573_VR_LAMP_CULL"); s_lamp_cull = !(v && *v == '0'); }
+    /* Modes 1, 2, 3, 7 and 11-14 are not lit by the lamps. */
+    const int lit = !(mode == 1 || mode == 2 || mode == 3 || mode == 7 || (mode >= 11 && mode <= 14));
+    if (!s_lamp_cull || !lit || mesh->nch <= 0) {
+        if (lit && s_lamp_cull) lamps_send(s_nlights >= 64 ? ~0ull : ((1ull << s_nlights) - 1));
+        glDrawArrays(GL_TRIANGLES, 0, mesh->count);
+        if (s_perf_count) {
+            s_perf_tris += (uint32_t)mesh->count / 3u;
+            if (lit) s_perf_lamp_tris += (double)s_nlights * (double)(mesh->count / 3);
+        }
+        return;
+    }
+    /* The model's largest scale, for the spheres' radii. */
+    float sc = 0;
+    for (int k = 0; k < 3; k++) {
+        const float l = model.m[k * 4] * model.m[k * 4] + model.m[k * 4 + 1] * model.m[k * 4 + 1] + model.m[k * 4 + 2] * model.m[k * 4 + 2];
+        if (l > sc) sc = l;
+    }
+    sc = sqrtf(sc);
+    for (int i = 0; i < mesh->nch; i++) {
+        const fm_chunk *c = &mesh->ch[i];
+        const float *m = model.m;
+        const float w[3] = { m[0] * c->c[0] + m[4] * c->c[1] + m[8] * c->c[2] + m[12],
+                             m[1] * c->c[0] + m[5] * c->c[1] + m[9] * c->c[2] + m[13],
+                             m[2] * c->c[0] + m[6] * c->c[1] + m[10] * c->c[2] + m[14] };
+        const uint64_t mask = lamps_for_sphere(w, c->r * sc);
+        lamps_send(mask);
+        glDrawArrays(GL_TRIANGLES, c->first, c->count);
+        if (s_perf_count) s_perf_lamp_tris += (double)popcount64(mask) * (double)(c->count / 3);
+    }
     if (s_perf_count) s_perf_tris += (uint32_t)mesh->count / 3u;
 }
 
@@ -1410,7 +1819,8 @@ static void draw_room(void) {
         p_glUniform2f(u_spec, 0.0f, 1.0f);
         draw_mesh(&s_room, s_cab, 1, 1, 1, 0);
         p_glUniform1f(u_glow, s_blacklight);           /* the arcade carpet, wall to wall, glowing under the blacklight */
-        draw_mesh(&s_room_floor, s_cab, 1, 1, 1, 4);
+        if (s_plain_floor) draw_mesh(&s_room_floor, s_cab, 0.030f, 0.027f, 0.060f, 0);
+        else draw_mesh(&s_room_floor, s_cab, 1, 1, 1, 4);
         p_glUniform2f(u_spec, 0.06f, 12.0f);
         draw_mesh(&s_room_walls, s_cab, 1, 1, 1, 9);
         if (s_blacklight > 0.0f) {                     /* one blacklight tube along the top of the back wall */
@@ -1587,6 +1997,14 @@ static void marquee_lights(void) {
     mat4 mq;
     fm_model_marquee_frame(mq.m);
     mq = m_mul(s_cab, mq);
+    if (lamps_lite()) {
+        float c[3] = { 0, 0, 0 };
+        for (int z = 0; z < MQ_ZONES; z++) for (int k = 0; k < 3; k++) c[k] += s_mq_light[z][k] / (float)MQ_ZONES;
+        if (c[0] + c[1] + c[2] < 0.004f) return;
+        light_add(&mq, 0, 0, MARQUEE_LED_Z + 0.025f, MQ_REACH * 1.5f, c[0] * 1.8f, c[1] * 1.8f, c[2] * 1.8f);
+        light_one_sided(&mq, 0.020f);
+        return;
+    }
     for (int z = 0; z < MQ_ZONES; z++) {
         const float *c = s_mq_light[z];
         if (c[0] + c[1] + c[2] < 0.004f) continue;
@@ -1596,18 +2014,253 @@ static void marquee_lights(void) {
     }
 }
 
+/* FM573_VR_SWEEP=1: after 20 s, the baked room light off / on every 15 s (an A/B
+ * that looks the same in the headset), logged as "SWEEP stage 5 / 6".
+ * FM573_VR_SWEEP=2 (Quest performance work): after 20 s, step through
+ * cheaper versions of the scene every 15 s and log each change, so one run
+ * shows where the GPU time goes. 0 full, 1 lamps capped at 4, 2 no lamps
+ * (no per-pixel lighting loop), 3 70% of the eye image (fill-rate check),
+ * 4 clear only (what the rest of the frame costs). */
+static int s_bake_ab_off;   /* (with the baked room light below) */
+static int s_sweep = -1, s_sweep_stage = 0;
+/* Dynamic resolution (2026-11-24, session 2): the Quest profile showed the
+ * scene just over budget in fights (61 fps; 70% eye image = 71 fps). When
+ * frames are missed the eye image shrinks 5% a side, down to s_dyn_min; after
+ * 3 s with none missed it grows back 2.5%. FM573_VR_DYNRES=0: off (always full
+ * size); FM573_VR_DYNRES_MIN (default 0.70). Default on (Quest), off on the PC. */
+#if defined(__ANDROID__)
+static int s_dyn_on = 1;
+#else
+static int s_dyn_on = 0;
+#endif
+static float s_dyn = 1.0f, s_dyn_min = 0.70f, s_dyn_calm = 0.0f, s_dyn_logged = 1.0f;
+static uint32_t s_dyn_down_n, s_dyn_up_n;
+static void dynres_update(float ivl_s) {
+    static float s_period = 0.0f, s_since_down = 1e9f, s_since_up = 1e9f, s_calm_need = 3.0f;
+    static int s_env_done;
+    if (!s_env_done) {
+        s_env_done = 1;
+        const char *h = getenv("FM573_VR_DYNRES"); if (h && *h) s_dyn_on = *h != '0';
+        h = getenv("FM573_VR_DYNRES_MIN");
+        if (h && *h) { s_dyn_min = (float)atof(h); if (s_dyn_min < 0.5f) s_dyn_min = 0.5f; if (s_dyn_min > 1.0f) s_dyn_min = 1.0f; }
+        log_line("DYNRES %s (smallest %.0f%%)", s_dyn_on ? "on" : "off", (double)(s_dyn_min * 100.0f));
+    }
+    if (!s_dyn_on || s_sweep_stage == 18 || s_sweep_stage == 3) return;
+    /* The display period: the shortest recent interval, slowly forgotten. */
+    if (s_period <= 0.0f || ivl_s < s_period) s_period = ivl_s;
+    else s_period += (ivl_s - s_period) * 0.002f;
+    s_since_down += ivl_s; s_since_up += ivl_s;
+    if (ivl_s > s_period * 1.45f) {                  /* a missed frame */
+        s_dyn_calm = 0.0f;
+        /* Missed soon after growing: that size was too big; wait longer before trying again. */
+        if (s_since_up < 1.5f) { s_calm_need *= 2.0f; if (s_calm_need > 24.0f) s_calm_need = 24.0f; s_since_up = 1e9f; }
+        if (s_since_down > 0.25f && s_dyn > s_dyn_min + 1e-3f) {
+            s_dyn -= 0.05f; if (s_dyn < s_dyn_min) s_dyn = s_dyn_min;
+            s_since_down = 0.0f; s_dyn_down_n++;
+            psx_mod_openxr_render_scale(s_dyn);
+        }
+    } else {
+        s_dyn_calm += ivl_s;
+        if (s_dyn_calm > s_calm_need && s_dyn < 0.999f) {
+            s_dyn += 0.025f; if (s_dyn > 1.0f) s_dyn = 1.0f;
+            s_dyn_calm = 0.0f; s_dyn_up_n++; s_since_up = 0.0f;
+            if (s_calm_need > 3.0f) s_calm_need -= 1.0f;
+            psx_mod_openxr_render_scale(s_dyn);
+        }
+    }
+    if (fabsf(s_dyn - s_dyn_logged) > 0.049f || (s_dyn >= 0.999f && s_dyn_logged < 0.999f)) {
+        log_line("DYNRES eye image %.0f%% (down %u, up %u so far)", (double)(s_dyn * 100.0f), (unsigned)s_dyn_down_n, (unsigned)s_dyn_up_n);
+        s_dyn_logged = s_dyn;
+    }
+}
+static int sweep_stage(void) {
+    if (s_sweep < 0) { const char *v = getenv("FM573_VR_SWEEP"); s_sweep = (v && *v >= '1' && *v <= '3') ? *v - '0' : 0; }
+    if (!s_sweep) return 0;
+    static Uint64 t0 = 0;
+    const Uint64 now = SDL_GetTicks();
+    if (!t0) t0 = now;
+    const double t = (double)(now - t0) / 1000.0;
+    /* FM573_VR_SWEEP=3, the profiler: from the start, 5 s per stage, round and
+     * round; each stage leaves one part of the scene out (10 = everything). */
+    if (s_sweep == 3) {
+        static const char *const k_part[10] = { "everything", "no hands", "no pads", "no cabinet body", "no picture / panel / marquee",
+                                                "no room", "no lamps, no baked light", "no pop-outs", "70% eye image", "clear only" };
+        const int st3 = 10 + (int)(t / 5.0) % 10;
+        if (st3 != s_sweep_stage) {
+            s_sweep_stage = st3;
+            log_line("SWEEP stage %d: %s", st3, k_part[st3 - 10]);
+        }
+        return s_sweep_stage;
+    }
+    int st = s_sweep == 1 ? (t < 20.0 ? 6 : 5 + ((int)((t - 20.0) / 15.0) + 1) % 2)
+                          : (t < 20.0 ? 0 : (int)((t - 20.0) / 15.0) % 5);
+    if (st != s_sweep_stage || t0 == now) {
+        static const char *const k_name[7] = { "full scene", "lamps capped at 4", "no lamps (no lighting loop)", "70% eye image", "clear only",
+                                               "carpet pattern OFF (plain floor)", "carpet pattern ON" };
+        if (st >= 5) s_plain_floor = st == 5;
+        s_sweep_stage = st;
+        log_line("SWEEP stage %d: %s", st, k_name[st]);
+        fprintf(stdout, "[fm_vr] SWEEP stage %d: %s (t %.1f s)\n", st, k_name[st], t);
+    }
+    return s_sweep_stage;
+}
+
+/* ------------------------------------------------- baked room light
+ * The room's fixed lamps (the den's ceiling pots; the arcade's eight lamps)
+ * never move against the room and the cabinet: only the ROOM LIGHT slider
+ * scales them. On the Quest their light is worked out once - the shader's
+ * own formula (diffuse) at the centre of every 10 cm cell of the room, for a
+ * surface facing each of the six axis directions - into six 3D textures; the
+ * shader then reads three of them instead of looping over those lamps.
+ * Exact for walls, floor and ceiling at the cells; lights the gloves too.
+ * Lost: those lamps' specular glints. FM573_VR_BAKE=0/1 (default: Quest on,
+ * PC off). The main lamp, the TV and all the small lamps stay live. */
+static GLuint s_bake_tex;
+static float s_bake_clamp[2];
+static int s_bake_want = -1, s_bake_ok;   /* s_bake_ab_off: the -Sweep A/B turns it off for a while */
+static float s_bake_lo[3], s_bake_size[3];
+typedef struct { float p[3], reach, c[3], d[4]; } bake_lamp;
+static int bake_lamps(bake_lamp *out) {
+    int n = 0;
+    if (s_room_style == 0)
+        for (int i = 0; i < 8; i++) {
+            const room_lamp *l = &k_room_lamps[i];
+            bake_lamp *b = &out[n++];
+            b->p[0] = l->x; b->p[1] = l->y; b->p[2] = l->z; b->reach = l->reach;
+            b->c[0] = l->r; b->c[1] = l->g; b->c[2] = l->b;
+            b->d[0] = b->d[1] = b->d[2] = b->d[3] = 0;
+        }
+    else {
+        static const float pot[3] = { DEN_POT_COL };
+        for (int i = 0; i < DEN_POTS; i++) {
+            bake_lamp *b = &out[n++];
+            b->p[0] = k_den_pots[i][0]; b->p[1] = ROOM_H - 0.04f; b->p[2] = k_den_pots[i][1]; b->reach = DEN_POT_REACH;
+            memcpy(b->c, pot, sizeof pot);
+            b->d[0] = 0; b->d[1] = -1; b->d[2] = 0; b->d[3] = 0.10f;   /* shining down (the cabinet frame's -y) */
+        }
+        bake_lamp *b = &out[n++];   /* the den's main lamp (its diffuse light; its glints are lost) */
+        b->p[0] = DEN_LAMP_X; b->p[1] = DEN_LAMP_Y; b->p[2] = DEN_LAMP_Z; b->reach = 1.60f;
+        b->c[0] = 1.00f; b->c[1] = 0.68f; b->c[2] = 0.38f;
+        b->d[0] = b->d[1] = b->d[2] = b->d[3] = 0;
+    }
+    return n;
+}
+static float bake_smooth(float a, float b, float x) { float t = (x - a) / (b - a); t = t < 0 ? 0 : t > 1 ? 1 : t; return t * t * (3 - 2 * t); }
+static void bake_build(void) {
+    if (s_bake_want < 0) {
+        const char *v = getenv("FM573_VR_BAKE");
+#if defined(__ANDROID__)
+        s_bake_want = !(v && *v == '0');
+#else
+        s_bake_want = v && *v == '1';
+#endif
+    }
+    s_bake_ok = 0;
+    if (!s_bake_want || !p_glTexImage3D || s_room_lo[0] > s_room_hi[0]) return;
+    const Uint64 t0 = SDL_GetTicks();
+    bake_lamp lamp[16];
+    const int nl = bake_lamps(lamp);
+    float lo[3], ext[3], emax = 0;
+    for (int k = 0; k < 3; k++) {
+        lo[k] = s_room_lo[k] - 0.15f; ext[k] = s_room_hi[k] - s_room_lo[k] + 0.30f;
+        if (ext[k] > emax) emax = ext[k];
+    }
+    const float cell = emax / 64.0f > 0.10f ? emax / 64.0f : 0.10f;
+    int n[3];
+    for (int k = 0; k < 3; k++) {
+        n[k] = (int)ceilf(ext[k] / cell);
+        if (n[k] < 2) n[k] = 2;
+        if (n[k] > 64) n[k] = 64;
+        s_bake_size[k] = (float)n[k] * cell; s_bake_lo[k] = lo[k];
+    }
+    GLint max3d = 0;
+    glGetIntegerv(0x8073 /* GL_MAX_3D_TEXTURE_SIZE */, &max3d);
+    if (6 * n[1] > max3d) return;
+    const size_t cells = (size_t)n[0] * n[1] * n[2];
+    float *px = (float *)malloc(cells * 6 * 3 * sizeof(float));
+    if (!px) return;
+    static const float k_dir[6][3] = { { 1, 0, 0 }, { -1, 0, 0 }, { 0, 1, 0 }, { 0, -1, 0 }, { 0, 0, 1 }, { 0, 0, -1 } };
+    if (!s_bake_tex) glGenTextures(1, &s_bake_tex);
+    while (glGetError() != GL_NO_ERROR) {}
+    for (int f = 0; f < 6; f++) {
+        const float *N = k_dir[f];
+        for (int z = 0; z < n[2]; z++)
+            for (int y = 0; y < n[1]; y++)
+                for (int x = 0; x < n[0]; x++) {
+                    const size_t at = ((size_t)z * (size_t)(6 * n[1]) + (size_t)(f * n[1] + y)) * (size_t)n[0] + (size_t)x;
+                    const float P[3] = { lo[0] + ((float)x + 0.5f) * cell, lo[1] + ((float)y + 0.5f) * cell, lo[2] + ((float)z + 0.5f) * cell };
+                    float l[3] = { 0, 0, 0 };
+                    for (int i = 0; i < nl; i++) {   /* the shader's lamp formula, diffuse part */
+                        const bake_lamp *b = &lamp[i];
+                        const float d[3] = { b->p[0] - P[0], b->p[1] - P[1], b->p[2] - P[2] };
+                        const float r2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+                        const float nl_ = ((N[0] * d[0] + N[1] * d[1] + N[2] * d[2]) / sqrtf(r2 + 1e-6f) + 0.3f) / 1.3f;
+                        if (nl_ <= 0) continue;
+                        float side = 1.0f;
+                        if (b->d[3] > 0) {
+                            if (r2 > 3.0625f * b->reach * b->reach) continue;
+                            side = 0.5f - (d[0] * b->d[0] + d[1] * b->d[1] + d[2] * b->d[2]) / b->d[3];
+                            side = side < 0 ? 0 : side > 1 ? 1 : side;
+                            side *= 1.0f - bake_smooth(1.35f * b->reach, 1.75f * b->reach, sqrtf(r2));
+                        }
+                        const float att = side / (1.0f + r2 / (b->reach * b->reach)) * nl_;
+                        l[0] += b->c[0] * att; l[1] += b->c[1] * att; l[2] += b->c[2] * att;
+                    }
+                    px[at * 3] = l[0]; px[at * 3 + 1] = l[1]; px[at * 3 + 2] = l[2];
+                }
+    }
+    /* One texture, the six volumes stacked along y (the shader keeps each
+     * lookup half a cell inside its own volume); a packed float format. */
+    glBindTexture(0x806F /* GL_TEXTURE_3D */, s_bake_tex);
+    glTexParameteri(0x806F, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(0x806F, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(0x806F, GL_TEXTURE_WRAP_S, 0x812F /* CLAMP_TO_EDGE */);
+    glTexParameteri(0x806F, GL_TEXTURE_WRAP_T, 0x812F);
+    glTexParameteri(0x806F, 0x8072 /* WRAP_R */, 0x812F);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+    p_glTexImage3D(0x806F, 0, 0x8C3A /* GL_R11F_G11F_B10F */, n[0], 6 * n[1], n[2], 0, GL_RGB, GL_FLOAT, px);
+    glBindTexture(0x806F, 0);
+    s_bake_clamp[0] = 0.5f / (float)n[1]; s_bake_clamp[1] = 1.0f - 0.5f / (float)n[1];
+    free(px);
+    s_bake_ok = glGetError() == GL_NO_ERROR;
+    fprintf(stdout, "[fm_vr] baked room light %s: %d lamps into %dx%dx%d cells of %.0f cm in %u ms\n",
+            s_bake_ok ? "ready" : "FAILED", nl, n[0], n[1], n[2], (double)(cell * 100.0f), (unsigned)(SDL_GetTicks() - t0));
+    log_line("BAKE %s: %d lamps, %dx%dx%d cells of %.0f cm", s_bake_ok ? "ready" : "failed", nl, n[0], n[1], n[2], (double)(cell * 100.0f));
+}
+
+/* Each eye: where the room's light volume sits (XR space -> its texture
+ * coordinates; XR normals -> the cabinet frame), and its textures. */
+static mat4 m_inv_rigid(mat4 a);
+static void bake_bind(void) {
+    if (!s_bake_ok || s_bake_ab_off) { p_glUniform1f(u_bake_k, 0.0f); return; }
+    const mat4 inv = m_inv_rigid(s_cab);   /* XR space -> cabinet frame */
+    const mat4 tc = m_mul(m_scale(1.0f / s_bake_size[0], 1.0f / s_bake_size[1], 1.0f / s_bake_size[2]),
+                          m_translate(-s_bake_lo[0], -s_bake_lo[1], -s_bake_lo[2]));
+    const mat4 bm = m_mul(tc, inv);
+    p_glUniformMatrix4fv(u_bake_m, 1, GL_FALSE, bm.m);
+    const float r3[9] = { inv.m[0], inv.m[1], inv.m[2], inv.m[4], inv.m[5], inv.m[6], inv.m[8], inv.m[9], inv.m[10] };
+    p_glUniformMatrix3fv(u_bake_r, 1, GL_FALSE, r3);
+    p_glUniform1f(u_bake_k, s_light);
+    p_glUniform2f(u_bake_c, s_bake_clamp[0], s_bake_clamp[1]);
+    p_glActiveTexture(GL_TEXTURE1);
+    glBindTexture(0x806F, s_bake_tex);
+    p_glActiveTexture(GL_TEXTURE0);
+}
+
 /* All the lamps for this frame, in XR space, handed to the shader. */
 static void lights_update(uint8_t lamps) {
     s_nlights = 0;
     if (s_room_style == 0)
         for (int i = 0; i < 8; i++) {
             const room_lamp *l = &k_room_lamps[i];
+            if (s_bake_ok && !s_bake_ab_off) break;   /* in the baked room light */
             light_add(&s_cab, l->x, l->y, l->z, l->reach, l->r * s_light, l->g * s_light, l->b * s_light);
         }
     if (s_room_style == 1) {
-        light_add(&s_cab, DEN_LAMP_X, DEN_LAMP_Y, DEN_LAMP_Z, 1.60f, 1.00f * s_light, 0.68f * s_light, 0.38f * s_light);
+        if (!(s_bake_ok && !s_bake_ab_off))   /* otherwise in the baked room light */
+            light_add(&s_cab, DEN_LAMP_X, DEN_LAMP_Y, DEN_LAMP_Z, 1.60f, 1.00f * s_light, 0.68f * s_light, 0.38f * s_light);
         static const float pot[3] = { DEN_POT_COL };
-        for (int i = 0; i < DEN_POTS; i++) {
+        for (int i = 0; i < DEN_POTS && !(s_bake_ok && !s_bake_ab_off); i++) {
             light_add(&s_cab, k_den_pots[i][0], ROOM_H - 0.04f, k_den_pots[i][1], DEN_POT_REACH,
                       pot[0] * s_light, pot[1] * s_light, pot[2] * s_light);
             float *d = &s_ldir[(s_nlights - 1) * 4];      /* shining down: the cabinet frame's -y */
@@ -1629,6 +2282,14 @@ static void lights_update(uint8_t lamps) {
         /* A bigger picture throws its light further. */
         const float size = w / 0.64f < 1.0f ? 1.0f : w / 0.64f > 3.0f ? 3.0f : w / 0.64f;
         const float reach = (s_glow > 1 ? 0.55f : 0.45f) * powf(size, 0.9f);
+        if (lamps_lite()) {   /* one lamp in the picture's average colour */
+            float c[3] = { 0, 0, 0 };
+            for (int i = 0; i < SCR_ZX * SCR_ZY; i++) for (int k = 0; k < 3; k++) c[k] += s_scr_light[i][k] / (float)(SCR_ZX * SCR_ZY);
+            if (c[0] + c[1] + c[2] >= 0.004f) {
+                light_add(&s_deck, 0, k_screen[s_screen_mode].y, -k_screen[s_screen_mode].depth + 0.03f, reach * 1.25f, c[0] * 1.6f, c[1] * 1.6f, c[2] * 1.6f);
+                light_one_sided(&s_deck, 0.05f);
+            }
+        } else
         for (int zy = 0; zy < SCR_ZY; zy++)
             for (int zx = 0; zx < SCR_ZX; zx++) {
                 const float *c = s_scr_light[zy * SCR_ZX + zx];
@@ -1648,6 +2309,10 @@ static void lights_update(uint8_t lamps) {
             /* Brightness: up to 1 the lamp just gets stronger; past 1 it turns
              * white-hot and its light reaches a little further out of the pocket. */
             float over = s_lamp > 1.0f ? s_lamp - 1.0f : 0.0f, k = s_lamp * (1.0f + 0.4f * over);
+            if (lamps_lite()) {
+                light_add(&f, PAD_LAMP_X, 0, PAD_LAMP_Z + 0.004f, 0.046f + 0.012f * over, 3.4f * k, 0.26f * k, 0.13f * k);
+                light_one_sided(&f, 0.006f);
+            } else
             for (int i = -1; i <= 1; i += 2) {
                 /* Just above the LED board, shining out of the face only: the
                  * back of the pad and the wall behind it stay dark. */
@@ -1676,6 +2341,9 @@ static void lights_update(uint8_t lamps) {
     if (lamps & SYS573_LAMP_SELECT)
         for (int i = -1; i <= 1; i += 2)
             light_add(&s_cab, (float)i * BUTTON_DX, BUTTON_Y + 0.06f, -BUTTON_DEPTH, 0.09f, 0.8f, 0.55f, 0.08f);
+    if (s_sweep_stage == 1 && s_nlights > 4) s_nlights = 4;
+    if (s_sweep_stage == 2 || s_sweep_stage == 16) s_nlights = 0;
+    s_lamps_sent = s_nlights >= 64 ? ~0ull : ((1ull << s_nlights) - 1);
     p_glUniform1i(u_nl, s_nlights);
     if (s_nlights) {
         p_glUniform4fv(u_lpos, s_nlights, s_lpos);
@@ -1695,6 +2363,198 @@ static void lights_update(uint8_t lamps) {
  * the thumb, so it can be made to sit on the hand with any controller. The
  * punch point and the mitt ball go with it: you hit with what you see.
  * kind: PSX_MOD_XR_GRIP_POSE or PSX_MOD_XR_AIM_POSE (what gave the position). */
+/* The glove frame of a tracked hand (hand tracking): the palm joint has -z
+ * toward the fingers and +y out of the back of the hand, so the thumb side
+ * (the glove frame's +y) is its -x on the right hand and +x on the left. */
+static int palm_frame(int hnd, mat4 *out) {
+    if (!s_hj.supported || !s_hj.active[hnd] || !s_hj.valid[hnd][0]) return 0;
+    const float *p = s_hj.position_m[hnd][0];
+    *out = m_mul(m_translate(p[0], p[1], p[2]), m_mul(m_quat(s_hj.orientation_xyzw[hnd][0]), m_rot_z(hnd ? 1.5708f : -1.5708f)));
+    return 1;
+}
+
+/* The player's own hand from its tracked joints: a ball at every joint, a
+ * round bone between neighbours, a slab for the palm. */
+static void hand_piece(const fm_mesh *mesh, mat4 model, float r, float g, float b) {
+    if (!s_hprog) { draw_mesh(mesh, model, r, g, b, 0); return; }
+    if (!mesh->count) return;
+    mat4 mvp = m_mul(s_vp, model);
+    p_glBindVertexArray(mesh->vao);
+    p_glUniformMatrix4fv(uh_mvp, 1, GL_FALSE, mvp.m);
+    p_glUniformMatrix4fv(uh_model, 1, GL_FALSE, model.m);
+    glDrawArrays(GL_TRIANGLES, 0, mesh->count);
+    if (s_perf_count) s_perf_tris += (uint32_t)mesh->count / 3u;
+}
+/* Upload Meta's mesh for one hand (again when the runtime fetched a new one). */
+static int meta_hand_upload(int hnd, const PSXModOpenXRHandMesh *hm) {
+    fm_skin_mesh *m = &s_meta_hand[hnd];
+    if (m->gen == hm->generation && m->vao) return 1;
+    const size_t vc = hm->vertex_count;
+    float *v = (float *)malloc(vc * 14 * sizeof(float));
+    uint16_t *ix = (uint16_t *)malloc((size_t)hm->index_count * sizeof(uint16_t));
+    if (!v || !ix) { free(v); free(ix); return 0; }
+    for (size_t i = 0; i < vc; i++) {
+        float *o = v + i * 14;
+        memcpy(o, hm->position + i * 3, 3 * sizeof(float));
+        memcpy(o + 3, hm->normal + i * 3, 3 * sizeof(float));
+        for (int k = 0; k < 4; k++) { o[6 + k] = (float)hm->blend_index[i * 4 + k]; o[10 + k] = hm->blend_weight[i * 4 + k]; }
+    }
+    for (uint32_t i = 0; i < hm->index_count; i++) {
+        const int16_t x = hm->index[i];
+        ix[i] = (uint16_t)(x < 0 || (size_t)x >= vc ? 0 : x);
+    }
+    if (!m->vao) { p_glGenVertexArrays(1, &m->vao); p_glGenBuffers(1, &m->vbo); p_glGenBuffers(1, &m->ebo); }
+    p_glBindVertexArray(m->vao);
+    p_glBindBuffer(GL_ARRAY_BUFFER, m->vbo);
+    p_glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(vc * 14 * sizeof(float)), v, GL_STATIC_DRAW);
+    p_glBindBuffer(0x8893 /* GL_ELEMENT_ARRAY_BUFFER */, m->ebo);
+    p_glBufferData(0x8893, (GLsizeiptr)(hm->index_count * sizeof(uint16_t)), ix, GL_STATIC_DRAW);
+    const GLsizei stride = 14 * sizeof(float);
+    for (GLuint a = 0; a < 4; a++) p_glEnableVertexAttribArray(a);
+    p_glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, stride, (void *)0);
+    p_glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, stride, (void *)(3 * sizeof(float)));
+    p_glVertexAttribPointer(2, 4, GL_FLOAT, GL_FALSE, stride, (void *)(6 * sizeof(float)));
+    p_glVertexAttribPointer(3, 4, GL_FLOAT, GL_FALSE, stride, (void *)(10 * sizeof(float)));
+    p_glBindVertexArray(0);
+    free(v); free(ix);
+    m->count = (GLsizei)hm->index_count;
+    m->gen = hm->generation;
+    printf("[fm_vr] Meta hand mesh %s uploaded: %u vertices, %u triangles\n", hnd ? "right" : "left",
+           (unsigned)vc, (unsigned)(hm->index_count / 3));
+    log_line("HAND MESH %s: Meta's hand mesh, %u vertices, %u triangles", hnd ? "right" : "left",
+             (unsigned)vc, (unsigned)(hm->index_count / 3));
+    return 1;
+}
+
+/* The player's own hand as Meta's hand mesh. Returns 0 when there is none
+ * (the jointed hand is drawn instead). */
+/* The lit hand's light: the room's bake (as bake_bind) and the live lamps
+ * that reach the palm most. Needs s_skprog in use. */
+static mat4 m_inv_rigid(mat4 a);
+static void hand_lights_bind(const float palm[3]) {
+    float hl[HAND_LAMPS * 4], hc[HAND_LAMPS * 3], score[HAND_LAMPS];
+    int n = 0;
+    for (int i = 0; i < s_nlights; i++) {
+        const float *lp = &s_lpos[i * 4], *lc = &s_lcol[i * 3];
+        const float dx = lp[0] - palm[0], dy = lp[1] - palm[1], dz = lp[2] - palm[2], r2 = dx * dx + dy * dy + dz * dz;
+        const float reach = lp[3] > 1e-3f ? lp[3] : 1e-3f;
+        if (s_ldir[i * 4 + 3] > 0.0f && r2 > 3.0625f * reach * reach) continue;   /* one-sided, out of reach */
+        const float sc = (lc[0] + lc[1] + lc[2]) / (1.0f + r2 / (reach * reach));
+        int at = n < HAND_LAMPS ? n++ : -1;
+        if (at < 0) {   /* replace the weakest if this one is stronger */
+            int w = 0;
+            for (int k = 1; k < HAND_LAMPS; k++) if (score[k] < score[w]) w = k;
+            if (sc <= score[w]) continue;
+            at = w;
+        }
+        score[at] = sc;
+        memcpy(&hl[at * 4], lp, 4 * sizeof(float));
+        memcpy(&hc[at * 3], lc, 3 * sizeof(float));
+    }
+    p_glUniform1i(us_hn, n);
+    if (n) { p_glUniform4fv(us_hl, n, hl); p_glUniform3fv(us_hc, n, hc); }
+    p_glUniform1f(us_fill, 0.30f);
+    if (!s_bake_ok || s_bake_ab_off || s_sweep_stage == 16) { p_glUniform1f(us_bake_k, 0.0f); return; }
+    const mat4 inv = m_inv_rigid(s_cab);
+    const mat4 tc = m_mul(m_scale(1.0f / s_bake_size[0], 1.0f / s_bake_size[1], 1.0f / s_bake_size[2]),
+                          m_translate(-s_bake_lo[0], -s_bake_lo[1], -s_bake_lo[2]));
+    const mat4 bm = m_mul(tc, inv);
+    p_glUniformMatrix4fv(us_bake_m, 1, GL_FALSE, bm.m);
+    const float r3[9] = { inv.m[0], inv.m[1], inv.m[2], inv.m[4], inv.m[5], inv.m[6], inv.m[8], inv.m[9], inv.m[10] };
+    p_glUniformMatrix3fv(us_bake_r, 1, GL_FALSE, r3);
+    p_glUniform1f(us_bake_k, s_light);
+    p_glUniform2f(us_bake_c, s_bake_clamp[0], s_bake_clamp[1]);
+    p_glActiveTexture(GL_TEXTURE1);
+    glBindTexture(0x806F, s_bake_tex);
+    p_glActiveTexture(GL_TEXTURE0);
+}
+
+static int draw_meta_hand(int hnd) {
+    if (!s_skprog || !s_hj.valid[hnd][0]) return 0;
+    PSXModOpenXRHandMesh hm; memset(&hm, 0, sizeof hm); hm.struct_size = sizeof hm;
+    if (!psx_mod_openxr_hand_mesh((uint32_t)hnd, &hm) || hm.joint_count == 0 || hm.joint_count > PSX_MOD_XR_HAND_JOINTS) return 0;
+    if (!meta_hand_upload(hnd, &hm)) return 0;
+    const float sc = s_hj.scale[hnd] > 0.5f && s_hj.scale[hnd] < 2.0f ? s_hj.scale[hnd] : 1.0f;
+    float jm[PSX_MOD_XR_HAND_JOINTS * 16];
+    mat4 palm_skin = m_identity();
+    for (uint32_t j = 0; j < PSX_MOD_XR_HAND_JOINTS; j++) {
+        mat4 skin;
+        const uint32_t src = (j < hm.joint_count && s_hj.valid[hnd][j]) ? j : 0u;   /* a lost joint follows the palm */
+        if (j < hm.joint_count) {
+            const float *p = s_hj.position_m[hnd][src];
+            const mat4 pose = m_mul(m_translate(p[0], p[1], p[2]), m_quat(s_hj.orientation_xyzw[hnd][src]));
+            const float *bp = hm.bind_position + src * 3;
+            const mat4 bind = m_mul(m_translate(bp[0], bp[1], bp[2]), m_quat(hm.bind_orientation_xyzw + src * 4));
+            skin = m_mul(pose, m_mul(m_scale(sc, sc, sc), m_inv_rigid(bind)));
+            if (j == 0) palm_skin = skin;
+        } else skin = palm_skin;
+        memcpy(jm + j * 16, skin.m, sizeof skin.m);
+    }
+    p_glUseProgram(s_skprog);
+    p_glUniformMatrix4fv(us_vp, 1, GL_FALSE, s_vp.m);
+    p_glUniformMatrix4fv(us_j, PSX_MOD_XR_HAND_JOINTS, GL_FALSE, jm);
+    p_glUniform3f(us_eye, s_eye_now[0], s_eye_now[1], s_eye_now[2]);
+    p_glUniform1i(us_lin, s_linear_now);
+    if (s_sk_lit) {
+        p_glUniform3f(us_col, 0.85f, 0.66f, 0.55f);   /* Quick & Crash's skin colour, now lit */
+        hand_lights_bind(s_hj.position_m[hnd][0]);
+    } else {
+        p_glUniform3f(us_col, 0.85f * 0.85f, 0.66f * 0.85f, 0.55f * 0.85f);
+    }
+    p_glBindVertexArray(s_meta_hand[hnd].vao);
+    glDrawElements(GL_TRIANGLES, s_meta_hand[hnd].count, 0x1403 /* GL_UNSIGNED_SHORT */, (void *)0);
+    p_glBindVertexArray(0);
+    p_glUseProgram(s_prog);
+    if (s_perf_count) s_perf_tris += (uint32_t)s_meta_hand[hnd].count / 3u;
+    return 1;
+}
+
+static void draw_real_hand_pieces(int hnd);
+static void draw_real_hand(int hnd) {
+    if (draw_meta_hand(hnd)) return;
+    if (s_hprog) {
+        p_glUseProgram(s_hprog);
+        p_glUniform3f(uh_col, 0.78f * 0.8f, 0.82f * 0.8f, 0.92f * 0.8f);
+        p_glUniform3f(uh_eye, s_eye_now[0], s_eye_now[1], s_eye_now[2]);
+        p_glUniform1i(uh_lin, s_linear_now);
+    }
+    draw_real_hand_pieces(hnd);
+    if (s_hprog) p_glUseProgram(s_prog);
+}
+static void draw_real_hand_pieces(int hnd) {
+    static const int k_chain[5][6] = { { 1, 2, 3, 4, 5, -1 }, { 1, 6, 7, 8, 9, 10 }, { 1, 11, 12, 13, 14, 15 },
+                                       { 1, 16, 17, 18, 19, 20 }, { 1, 21, 22, 23, 24, 25 } };
+    const float cr = 0.78f, cg = 0.82f, cb = 0.92f;
+    for (int c = 0; c < 5; c++)
+        for (int i = 0; i < 6; i++) {
+            const int j = k_chain[c][i];
+            if (j < 0 || !s_hj.valid[hnd][j]) break;
+            const float *p = s_hj.position_m[hnd][j];
+            float r = s_hj.radius_m[hnd][j];
+            r = r < 0.005f ? 0.005f : r > 0.022f ? 0.022f : r;
+            if (i > 0 || c == 0) hand_piece(&s_sphere, m_mul(m_translate(p[0], p[1], p[2]), m_scale(r, r, r)), cr, cg, cb);
+            if (i == 0) continue;
+            const float *a = s_hj.position_m[hnd][k_chain[c][i - 1]];
+            float d[3] = { p[0] - a[0], p[1] - a[1], p[2] - a[2] };
+            const float len = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+            if (len < 1e-4f) continue;
+            const float z[3] = { d[0] / len, d[1] / len, d[2] / len };
+            const float up[3] = { fabsf(z[1]) < 0.9f ? 0.0f : 1.0f, fabsf(z[1]) < 0.9f ? 1.0f : 0.0f, 0.0f };
+            float x[3] = { up[1] * z[2] - up[2] * z[1], up[2] * z[0] - up[0] * z[2], up[0] * z[1] - up[1] * z[0] };
+            const float xl = sqrtf(x[0] * x[0] + x[1] * x[1] + x[2] * x[2]);
+            x[0] /= xl; x[1] /= xl; x[2] /= xl;
+            const float y[3] = { z[1] * x[2] - z[2] * x[1], z[2] * x[0] - z[0] * x[2], z[0] * x[1] - z[1] * x[0] };
+            mat4 m = m_identity();   /* the cylinder's +z along the bone */
+            for (int k = 0; k < 3; k++) { m.m[k] = x[k] * r; m.m[4 + k] = y[k] * r; m.m[8 + k] = d[k]; m.m[12 + k] = a[k]; }
+            hand_piece(&s_cyl, m, cr, cg, cb);
+        }
+    if (s_hj.valid[hnd][0]) {
+        const float *p = s_hj.position_m[hnd][0];
+        const mat4 palm = m_mul(m_translate(p[0], p[1], p[2]), m_quat(s_hj.orientation_xyzw[hnd][0]));
+        hand_piece(&s_cube, m_mul(palm, m_mul(m_translate(0, -0.002f, 0.004f), m_scale(0.072f, 0.022f, 0.078f))), cr, cg, cb);
+    }
+}
+
 static int glove_frame(const PSXModOpenXRHands *h, int hnd, mat4 *out, int *kind, int *active) {
     const PSXModTrackedPose *g = &h->pose[hnd][PSX_MOD_XR_GRIP_POSE], *a = &h->pose[hnd][PSX_MOD_XR_AIM_POSE];
     int g_ok = g->active && (g->flags & 3u) == 3u, a_ok = a->active && (a->flags & 3u) == 3u;
@@ -1969,6 +2829,7 @@ static void sliders_update(const mat4 glove[2], const int glove_ok[2]) {
  * wide glove never presses two. A pressed button stays pressed until the
  * glove lifts clear, sinks, lights, and gives a firm click. */
 static uint32_t s_hand_pads[2], s_hand_buttons[2];
+static int s_btn_armed[2][3] = { { 1, 1, 1 }, { 1, 1, 1 } };   /* a button may be pressed again (hits_update) */
 static const float k_button_x[3] = { -BUTTON_DX, 0.0f, BUTTON_DX };
 static const uint32_t k_button_bit[3] = { SYS573_BTN_SELECT_L, SYS573_BTN_START, SYS573_BTN_SELECT_R };
 
@@ -1993,17 +2854,51 @@ static void hits_update(const mat4 glove[2], const int glove_ok[2]) {
             }
             m_point(&glove[hnd], 0, 0, GLOVE_BALL_Z, ball);
             m_point_into(&s_cab, ball, c);                      /* the ball in the cabinet frame */
+            /* What can press: the mitt as a ball, and on a bare tracked hand
+             * also its five fingertips as small balls (user, 2026-11-24: "they
+             * can't be pressed with fingers"). */
+            float pp[6][3], pr[6], preach[6];
+            int np = 0;
+            memcpy(pp[np], c, sizeof c); pr[np] = GLOVE_BALL_R; preach[np] = BUTTON_PRESS_R; np++;
+            if (s_hj.supported && s_hj.active[hnd] && !s_hand_coasting[hnd]) {
+                static const int k_tips[5] = { 5, 10, 15, 20, 25 };
+                for (int k = 0; k < 5; k++) {
+                    const int j = k_tips[k];
+                    if (!s_hj.valid[hnd][j]) continue;
+                    m_point_into(&s_cab, s_hj.position_m[hnd][j], pp[np]);
+                    pr[np] = s_hj.radius_m[hnd][j] > 0.006f && s_hj.radius_m[hnd][j] < 0.02f ? s_hj.radius_m[hnd][j] : 0.009f;
+                    preach[np] = 0.032f;                       /* a fingertip anywhere on the cap */
+                    np++;
+                }
+            }
             int best = -1;
             float best_d = 1e9f;
+            /* No double presses (user, 2026-11-24): a hand pushed right through
+             * a button used to release it when the ball's centre went below the
+             * button, then press it again on the way back up. Now a held button
+             * stays held below too, until every probe has lifted 2 cm clear above
+             * it or moved off sideways; and a button only re-arms once every
+             * probe has been 3 cm clear above it or off to the side. */
             for (int i = 0; i < 3; i++) {
-                int held = (s_hand_buttons[hnd] & k_button_bit[i]) != 0;
-                float dx = c[0] - k_button_x[i], dz = c[2] + BUTTON_DEPTH, d = sqrtf(dx * dx + dz * dz);
-                if (d >= (held ? GLOVE_BALL_R - 0.004f : BUTTON_PRESS_R) || c[1] < BUTTON_Y) continue;
-                /* Height of the ball's skin over the button's axis. */
-                float skin = c[1] - sqrtf(GLOVE_BALL_R * GLOVE_BALL_R - d * d);
-                float top = BUTTON_Y + BUTTON_H + (held ? 0.020f : 0.003f);
-                if (skin < top && d < best_d) { best = i; best_d = d; }
+                const int held = (s_hand_buttons[hnd] & k_button_bit[i]) != 0;
+                const float top0 = BUTTON_Y + BUTTON_H;
+                int clear = 1, hold_ok = 0, press_ok = 0;
+                float dmin = 1e9f;
+                for (int q = 0; q < np; q++) {
+                    const float r = pr[q];
+                    const float dx = pp[q][0] - k_button_x[i], dz = pp[q][2] + BUTTON_DEPTH, d = sqrtf(dx * dx + dz * dz);
+                    const float under = d < r ? sqrtf(r * r - d * d) : 0.0f;
+                    const float skin = pp[q][1] - under;           /* the probe's lowest point over the button's axis */
+                    if (!(d > r + 0.03f || skin > top0 + 0.030f)) clear = 0;
+                    if (d < r + 0.02f && skin < top0 + 0.020f) { hold_ok = 1; if (d < dmin) dmin = d; }
+                    if (d < preach[q] && pp[q][1] >= BUTTON_Y && skin < top0 + 0.003f) { press_ok = 1; if (d < dmin) dmin = d; }
+                }
+                if (clear) s_btn_armed[hnd][i] = 1;
+                if (held ? hold_ok : (press_ok && s_btn_armed[hnd][i])) {
+                    if (dmin < best_d) { best = i; best_d = dmin; }
+                }
             }
+            if (best >= 0 && !(s_hand_buttons[hnd] & k_button_bit[best])) s_btn_armed[hnd][best] = 0;
             if (best >= 0) on_buttons = k_button_bit[best];
         }
         uint32_t fresh = on_pads & ~s_hand_pads[hnd];
@@ -2254,6 +3149,8 @@ static double s_perf_win_ms, s_perf_cpu_ms, s_perf_gpu_ms, s_perf_worst;
 static int s_perf_win_frames, s_perf_late, s_perf_gpu_frames;
 static uint64_t s_perf_cpu_ticks;          /* this frame's scene CPU time so far, both eyes */
 static uint32_t s_perf_tris_shown;
+static double s_perf_lpt_shown;
+static uint64_t s_perf_light_ticks;   /* time in screen_light_update (its read-back can wait for the GPU) */
 static uint32_t s_game_frames_seen;
 static GLuint s_perf_q[8];
 static int s_perf_q_state[8];              /* 0 free, 1 waiting for its result */
@@ -2429,8 +3326,9 @@ static void perf_frame(double interval_ms) {
             }
         }
     }
+    s_perf_lpt_shown = s_perf_tris ? s_perf_lamp_tris / (double)s_perf_tris : 0.0;
     s_perf_tris_shown = s_perf_tris;
-    s_perf_tris = 0;
+    s_perf_tris = 0; s_perf_lamp_tris = 0;
     perf_gpu_collect();
     if (s_perf_win_ms < 500.0 || !s_perf_win_frames) return;
     char line[64];
@@ -2487,15 +3385,16 @@ static void perf_frame(double interval_ms) {
     {
         float emu_worst = s_emu_worst_ms;
         s_emu_worst_ms = 0.0f;
-        log_line("PERF xr %.1f fps %.2f ms late %d worst %.1f ms cpu %.2f gpu %.2f ms game %.1f fps emu_gap %.1f ms emu_stalls %u tris %u lamps %d hand %d ab %s",
+        log_line("PERF xr %.1f fps %.2f ms late %d worst %.1f ms cpu %.2f gpu %.2f ms game %.1f fps emu_gap %.1f ms emu_stalls %u tris %u lamps %d lpt %.1f scr %.2f ms sw %d hand %d ab %s res %.2f",
                  1000.0 / avg, avg, s_perf_late, s_perf_worst, s_perf_cpu_ms / s_perf_win_frames, gpu,
                  (double)(gf - s_game_frames_seen) / secs, (double)emu_worst, (unsigned)s_emu_stalls,
-                 (unsigned)s_perf_tris_shown, s_nlights, s_bench_hand >= 0 ? s_bench_hand : s_hand,
-                 s_ab_mode < 0 ? "-" : s_ab_mode ? "old" : "fix");
+                 (unsigned)s_perf_tris_shown, s_nlights, s_perf_lpt_shown,
+                 (double)s_perf_light_ticks * 1000.0 / (double)SDL_GetPerformanceFrequency() / (s_perf_win_frames > 0 ? s_perf_win_frames : 1), s_sweep_stage, s_bench_hand >= 0 ? s_bench_hand : s_hand,
+                 s_ab_mode < 0 ? "-" : s_ab_mode ? "old" : "fix", (double)(s_dyn_on ? s_dyn : 1.0f));
         fflush(stdout); fflush(stderr);   /* so the console capture (play_vr_test.bat) keeps up */
     }
     s_game_frames_seen = gf;
-    s_perf_win_ms = s_perf_cpu_ms = s_perf_gpu_ms = s_perf_worst = 0.0;
+    s_perf_win_ms = s_perf_cpu_ms = s_perf_gpu_ms = s_perf_worst = 0.0; s_perf_light_ticks = 0;
     s_perf_win_frames = s_perf_late = s_perf_gpu_frames = 0;
 }
 
@@ -3160,7 +4059,7 @@ enum {
     MI_HAPTICS, MI_SFX, MI_SUCCESS,
     MI_RECENTRE, MI_STAND, MI_EYE, MI_FLOOR, MI_HEADSET_FLOOR, MI_PLATE_R, MI_PLATE_A, MI_UNFOLD,
     MI_PERF, MI_AUTOPLAY, MI_AUTO_LO, MI_AUTO_HI, MI_SKIP, MI_VSYNC, MI_MARK,
-    MI_FREE_PLAY
+    MI_FREE_PLAY, MI_COIN, MI_SERVICE
 };
 #define MENU_ROWS 11
 static const char *const k_mp_title[MP_N] = {
@@ -3176,7 +4075,7 @@ static const signed char k_mp_items[MP_N][MENU_ROWS] = {
     { MI_LAMP, MI_PAD_SEE, MI_PAD_FLEX, MI_PAD_SNAP, MI_PAD_SPEED, MI_END },
     { MI_HAPTICS, MI_SFX, MI_SUCCESS, MI_END },
     { MI_RECENTRE, MI_STAND, MI_EYE, MI_FLOOR, MI_HEADSET_FLOOR, MI_PLATE_R, MI_PLATE_A, MI_UNFOLD, MI_END },
-    { MI_FREE_PLAY, MI_SKIP, MI_END },
+    { MI_FREE_PLAY, MI_COIN, MI_SERVICE, MI_RECENTRE, MI_SKIP, MI_END },   /* coin, Test and recentre here too: bare hands have no buttons */
     { MI_PERF, MI_AUTOPLAY, MI_AUTO_LO, MI_AUTO_HI, MI_MARK, MI_END },   /* the A/B mirror-vsync line went for the release (2026-11-22); PSX_OPENXR_MIRROR_VSYNC stays */
 };
 #define MENU_TW 512
@@ -3257,6 +4156,8 @@ static const char *menu_name(int id) {
     case MI_AUTO_HI: return "AUTOPLAY SLOWEST";
     case MI_SKIP: return "START SKIPS WARNINGS";
     case MI_FREE_PLAY: return "FREE PLAY";
+    case MI_COIN: return "INSERT COIN";
+    case MI_SERVICE: return "TEST BUTTON";
     case MI_VSYNC: return "DESKTOP MIRROR VSYNC";
     case MI_MARK: return "DROP A LOG MARK";
     default: return "";
@@ -3294,7 +4195,7 @@ static void menu_value(int id, char *v, size_t n) {
     case MI_MQ_LIGHT: snprintf(v, n, "%d%%", (int)(s_mq_gain * 100.0f + 0.5f)); break;
     case MI_DOT: snprintf(v, n, "%d", s_dot_flags); break;
     case MI_HAND: snprintf(v, n, "%s", s_hand_title[s_hand]); break;
-    case MI_GLOVE_FIT: case MI_RECENTRE: snprintf(v, n, "PRESS A"); break;
+    case MI_GLOVE_FIT: case MI_RECENTRE: case MI_COIN: case MI_SERVICE: snprintf(v, n, "PRESS A"); break;
     case MI_CORDS: snprintf(v, n, "%s", onoff(s_cord_on > 0.5f)); break;
     case MI_CORD_LEN: snprintf(v, n, "%.1f M", (double)s_cord_len); break;
     case MI_LAMP: snprintf(v, n, "%d%%", (int)(slider_pos(1) * 100.0f + 0.5f)); break;
@@ -3417,6 +4318,8 @@ static void menu_press(int id) {
         log_line("FIT started (pause menu)");
         return;
     case MI_RECENTRE: s_recentre_request++; log_line("RECENTRE (pause menu)"); return;
+    case MI_COIN: menu_close(); s_coin_request++; log_line("COIN (pause menu)"); return;
+    case MI_SERVICE: menu_close(); s_test_request++; log_line("TEST (pause menu)"); return;
     case MI_UNFOLD: s_plates_folded = 0; settings_save(); log_line("PLATES all unfolded (pause menu)"); return;
     case MI_MARK:
         s_mark_n++;
@@ -3442,13 +4345,18 @@ static void menu_render(void) {
         perf_text(20, y, menu_name(id), 2, c, c, (uint8_t)(c > 250 ? 255 : c + 20));
         char val[64], shown[72];
         menu_value(id, val, sizeof val);
-        int arrows = sel && val[0] && strcmp(val, ">") && strcmp(val, "PRESS A") && !strstr(val, "SO FAR") && !strstr(val, "FOLDED");
+        if (s_menu_bare && !strcmp(val, "PRESS A")) snprintf(val, sizeof val, "TOUCH");
+        int arrows = (sel || s_menu_bare) && val[0] && strcmp(val, ">") && strcmp(val, "PRESS A") && strcmp(val, "TOUCH") &&
+                     !strstr(val, "SO FAR") && !strstr(val, "FOLDED");
         snprintf(shown, sizeof shown, arrows ? "< %s >" : "%s", val);
         int len = (int)strlen(shown);
         perf_text(MENU_TW - 20 - len * 12, y, shown, 2, sel ? 255 : 150, sel ? 220 : 190, sel ? 120 : 230);
     }
     perf_rect(0, MENU_TH - 40, MENU_TW, MENU_TH, 22, 22, 32);
-    perf_text(18, MENU_TH - 28, s_menu_page == MP_MAIN ? "A SELECT  B OR MENU RESUME" : "A SELECT  B BACK  MENU RESUME", 2, 170, 175, 200);
+    if (s_menu_bare)
+        perf_text(18, MENU_TH - 28, s_menu_page == MP_MAIN ? "TOUCH A LINE  TOUCH HERE: RESUME" : "TOUCH < > TO CHANGE  TOP BAR: BACK", 2, 170, 175, 200);
+    else
+        perf_text(18, MENU_TH - 28, s_menu_page == MP_MAIN ? "A SELECT  B OR MENU RESUME" : "A SELECT  B BACK  MENU RESUME", 2, 170, 175, 200);
     s_txt_px = s_perf_px; s_txt_w = PERF_W; s_txt_h = PERF_H;
     if (!s_menu_tex) {
         glGenTextures(1, &s_menu_tex);
@@ -3491,6 +4399,104 @@ static int menu_repeat(int axis, int dir, float dt) {
     return 0;
 }
 
+/* Bare hands: the menu is a touch panel. An index fingertip pressed onto the
+ * panel (within 1.2 cm of its face) acts once, then must lift 2.5 cm clear:
+ * the title bar goes back (on the main page: resume), the bottom bar
+ * resumes, a line's name selects and presses it, and on a line with a value
+ * the left half of the value steps it down and the right half up. */
+static void menu_touch_update(void) {
+    static int s_down[2], s_hover_row = -1;
+    /* Hold to repeat (user, 2026-11-24): a finger kept on a value's left or
+     * right half steps it again after 0.4 s, then every 0.15 s, every 0.07 s
+     * after 1.5 s held. */
+    static int s_rep_id[2] = { -1, -1 }, s_rep_dir[2];
+    static uint32_t s_rep_t0[2], s_rep_next[2];
+    s_menu_bare = s_hj.supported && (s_hj.active[0] || s_hj.active[1]);
+    /* Hover (2026-11-24, user: "interacting with the menu is difficult"): the
+     * nearest fingertip within 8 cm in front of the panel shows a cursor on it
+     * (shrinking and turning green as it gets close), the line under it lights
+     * up, and moving onto a new line ticks quietly. Bare hands cannot vibrate,
+     * so a press clicks and a lift ticks. */
+    s_cursor_on = 0;
+    int hover_row = -1;
+    float best = 1e9f;
+    for (int hnd = 0; hnd < 2 && s_menu_open; hnd++) {
+        if (!s_hj.supported || !s_hj.active[hnd] || !s_hj.valid[hnd][10]) continue;
+        float c[3];
+        m_point_into(&s_menu_at, s_hj.position_m[hnd][10], c);
+        const float half = MENU_W * 0.5f;
+        if (fabsf(c[0]) > half || fabsf(c[1]) > half || c[2] > 0.08f || c[2] < -0.06f || c[2] >= best) continue;
+        best = c[2];
+        s_cursor_on = 1; s_cursor_x = c[0]; s_cursor_y = c[1]; s_cursor_z = c[2]; s_cursor_down = s_down[hnd];
+        const int py = (int)((0.5f - c[1] / MENU_W) * MENU_TH);
+        const signed char *items = k_mp_items[s_menu_page];
+        int n = 0;
+        while (n < MENU_ROWS && items[n] != MI_END) n++;
+        const int row = (py - 56) / 36;
+        hover_row = (py >= 56 && row < n) ? row : -1;
+    }
+    if (hover_row != s_hover_row) {
+        if (hover_row >= 0 && hover_row != s_menu_sel[s_menu_page]) {
+            s_menu_sel[s_menu_page] = hover_row;
+            s_menu_dirty = 1;
+            fm_sfx_play(FM_SFX_TICK, 0.22f, 0.0f);
+        }
+        s_hover_row = hover_row;
+    }
+    for (int hnd = 0; hnd < 2; hnd++) {
+        if (!s_menu_open || !s_hj.supported || !s_hj.active[hnd] || !s_hj.valid[hnd][10]) { s_down[hnd] = 0; continue; }
+        float c[3];
+        m_point_into(&s_menu_at, s_hj.position_m[hnd][10], c);
+        const float half = MENU_W * 0.5f;
+        int inside = fabsf(c[0]) < half + 0.01f && fabsf(c[1]) < half + 0.01f;
+        if (s_down[hnd]) {
+            if (!inside || c[2] > 0.025f || c[2] < -0.10f) { s_down[hnd] = 0; s_rep_id[hnd] = -1; fm_sfx_play(FM_SFX_TICK, 0.30f, 0.0f); continue; }
+            const uint32_t now = SDL_GetTicks();
+            if (s_rep_id[hnd] >= 0 && s_menu_open && (int32_t)(now - s_rep_next[hnd]) >= 0) {
+                if (menu_adjust(s_rep_id[hnd], s_rep_dir[hnd])) {
+                    s_menu_dirty = 1;
+                    fm_sfx_play(FM_SFX_TICK, 0.45f, s_rep_dir[hnd] > 0 ? 0.4f : -0.4f);
+                }
+                s_rep_next[hnd] = now + ((now - s_rep_t0[hnd]) > 1500u ? 70u : 150u);
+            }
+            continue;
+        }
+        if (!inside || c[2] > 0.012f || c[2] < -0.06f) continue;
+        s_down[hnd] = 1; s_rep_id[hnd] = -1;
+        fm_sfx_play(FM_SFX_CLICK, 0.85f, 0.0f);   /* contact, before whatever the press does */
+        if (s_down[1 - hnd]) continue;   /* one finger at a time */
+        const int px = (int)((c[0] / MENU_W + 0.5f) * MENU_TW), py = (int)((0.5f - c[1] / MENU_W) * MENU_TH);
+        buzz((uint32_t)hnd, 0.6f, 30u);
+        s_menu_dirty = 1;
+        if (py < 50) {                                   /* title bar: back */
+            if (s_menu_page == MP_MAIN) menu_close();
+            else { s_menu_page = MP_MAIN; fm_sfx_play(FM_SFX_CLICK, 0.5f, 0.0f); }
+            continue;
+        }
+        if (py > MENU_TH - 44) { menu_close(); continue; }   /* bottom bar: resume */
+        const signed char *items = k_mp_items[s_menu_page];
+        int n = 0;
+        while (n < MENU_ROWS && items[n] != MI_END) n++;
+        const int row = (py - 56) / 36;
+        if (py < 56 || row >= n) continue;
+        s_menu_sel[s_menu_page] = row;
+        const int id = items[row];
+        char val[64];
+        menu_value(id, val, sizeof val);
+        const int steps = val[0] && strcmp(val, ">") && strcmp(val, "PRESS A") && !strstr(val, "SO FAR") && !strstr(val, "FOLDED");
+        if (steps && px > MENU_TW / 2) {
+            int dir = px < MENU_TW * 3 / 4 ? -1 : 1;
+            if (menu_adjust(id, dir)) fm_sfx_play(FM_SFX_TICK, 0.5f, dir > 0 ? 0.4f : -0.4f);
+            s_rep_id[hnd] = id; s_rep_dir[hnd] = dir;
+            s_rep_t0[hnd] = SDL_GetTicks(); s_rep_next[hnd] = s_rep_t0[hnd] + 400u;
+            log_line("MENU touch: %s %s", menu_name(id), dir > 0 ? "up" : "down");
+        } else {
+            log_line("MENU touch: %s", menu_name(id));
+            menu_press(id);
+        }
+    }
+}
+
 /* Once per frame (eye 0). */
 static void menu_update(const PSXModOpenXRSceneEye *e, float dt) {
     static int s_menu_btn_was = 1, s_a_was = 1, s_b_was = 1, s_env_done;
@@ -3507,7 +4513,9 @@ static void menu_update(const PSXModOpenXRSceneEye *e, float dt) {
     s_menu_btn_was = menu_btn;
     const int a = in->focused && ((in->buttons[1] & PSX_MOD_XR_PRIMARY) || (in->buttons[0] & PSX_MOD_XR_PRIMARY));
     const int b = in->focused && (in->buttons[1] & PSX_MOD_XR_SECONDARY);
-    if (!s_menu_open) { s_a_was = a; s_b_was = b; menu_repeat(0, 0, dt); menu_repeat(1, 0, dt); return; }
+    if (!s_menu_open) { s_a_was = a; s_b_was = b; menu_repeat(0, 0, dt); menu_repeat(1, 0, dt); menu_touch_update(); return; }
+    menu_touch_update();
+    if (!s_menu_open) { s_a_was = a; s_b_was = b; return; }
     float sx = 0.0f, sy = 0.0f;
     for (int h = 0; h < 2; h++) {
         if (!in->focused || !in->active[h]) continue;
@@ -3549,6 +4557,13 @@ static void menu_draw(void) {
     p_glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, s_menu_tex);
     draw_box_in(s_menu_at, 0, 0, 0, MENU_W, MENU_W, 0.001f, 1.0f, 1.0f, 1.0f, 1);
+    if (s_cursor_on) {   /* fingertip cursor: 3.2 cm wide at 8 cm away, 1 cm on contact; white to green */
+        float z = s_cursor_z < 0.0f ? 0.0f : s_cursor_z > 0.08f ? 0.08f : s_cursor_z;
+        float k = z / 0.08f, sz = 0.010f + 0.022f * k;
+        float r = s_cursor_down ? 0.2f : 0.35f + 0.65f * k, g = 1.0f, b = s_cursor_down ? 0.3f : 0.35f + 0.65f * k;
+        draw_box_in(s_menu_at, s_cursor_x, s_cursor_y, 0.0015f, sz, sz, 0.0008f, r * 0.15f, g * 0.15f, b * 0.15f, 2);  /* dark rim */
+        draw_box_in(s_menu_at, s_cursor_x, s_cursor_y, 0.0020f, sz * 0.7f, sz * 0.7f, 0.0008f, r, g, b, 2);
+    }
 }
 
 /* The emulation thread's side of the pause: hold while the menu is open
@@ -3917,8 +4932,34 @@ static void draw_pads_see_through(uint8_t lamps) {
 static int scene_draw_inner(const PSXModOpenXRSceneEye *e);
 /* The scene, timed for the performance monitor: CPU time for both eyes,
  * and GPU time from a timer query (while the monitor is shown). */
-static int scene_draw(const PSXModOpenXRSceneEye *e, void *user) {
+static int scene_draw(const PSXModOpenXRSceneEye *e_in, void *user) {
     (void)user;
+    /* Hand tracking: the Quest turns hand gestures (pinches, the palm menu)
+     * into controller buttons; they opened the pause menu and the glove-fit
+     * mode (golden gloves) by themselves. While a hand is tracked, no
+     * buttons, triggers or sticks. */
+    PSXModOpenXRSceneEye ev = *e_in;
+    const PSXModOpenXRSceneEye *e = &ev;
+    {
+        PSXModOpenXRHandJoints hj; memset(&hj, 0, sizeof hj); hj.struct_size = sizeof hj;
+        if (psx_mod_openxr_hand_joints(&hj) && hj.supported) {
+            /* Per hand: with hands and controllers at once, the other hand
+             * may hold a controller whose buttons stay live. */
+            for (int h = 0; h < 2; h++) {
+                if (!hj.active[h]) continue;
+                ev.input.buttons[h] = 0;
+                ev.input.trigger[h] = ev.input.squeeze[h] = 0.0f;
+                ev.input.stick[h][0] = ev.input.stick[h][1] = 0.0f;
+            }
+            if (hj.active[0] && hj.active[1] && s_fit) { s_fit = 0; s_fit_hold = 0; }
+            /* Meta's menu gesture (left palm toward you, pinch): the menu button. */
+            static int s_pinch_menu_was;
+            const int pm = hj.active[0] && (hj.aim_status[0] & PSX_MOD_XR_AIM_MENU_PRESSED) != 0;
+            if (pm) ev.input.buttons[0] |= PSX_MOD_XR_MENU;
+            if (pm && !s_pinch_menu_was && e_in->eye == 0) log_line("MENU gesture (left palm pinch)");
+            if (e_in->eye == 0) s_pinch_menu_was = pm;
+        }
+    }
     uint64_t t0 = SDL_GetPerformanceCounter();
     int q = ((s_perf_on || s_log) && s_ready == 1) ? perf_gpu_begin() : -1;
     s_perf_count = e->eye == 0;
@@ -3946,6 +4987,61 @@ static int scene_draw_inner(const PSXModOpenXRSceneEye *e) {
     if (hands.struct_size == sizeof hands && hands.focused)
         for (int hnd = 0; hnd < 2; hnd++)
             glove_ok[hnd] = glove_frame(&hands, hnd, &glove[hnd], &pose_kind[hnd], &pose_active[hnd]);
+    /* Hand tracking: a hand with no tracked controller but tracked joints
+     * (the controllers are put down) is placed from its palm instead. */
+    s_hj.struct_size = sizeof s_hj;
+    if (!psx_mod_openxr_hand_joints(&s_hj)) s_hj.supported = 0;
+    for (int hnd = 0; hnd < 2; hnd++) {
+        static int s_palm_was[2];
+        /* The tracked hand wins over the controller pose: with the controllers
+         * put down the Quest still reports grip and aim poses, made up from the
+         * hand, so "no tracked controller" never happens (seen 2026-11-24). */
+        mat4 pf;
+        int palm = palm_frame(hnd, &pf);
+        /* Fast punches (bare hands): the punch ball leads the tracked palm by
+         * s_hand_lead seconds along its velocity (the hand is seen a little
+         * late), and if tracking drops out mid-punch the ball coasts on along
+         * the last velocity for up to s_hand_coast seconds. Only the ball:
+         * the hand is still drawn where the headset sees it. */
+        static mat4 s_palm_last[2];
+        static uint64_t s_palm_last_t[2];
+        static float s_palm_v[2][3];
+        s_hand_coasting[hnd] = 0;
+        if (palm) {
+            float v[3] = { 0, 0, 0 };
+            const int vv = s_hj.velocity_valid[hnd];
+            if (vv) memcpy(v, s_hj.palm_velocity_mps[hnd], sizeof v);
+            if (e->eye == 0) { s_palm_last[hnd] = pf; s_palm_last_t[hnd] = e->predicted_time; memcpy(s_palm_v[hnd], v, sizeof v); }
+            const float sp = sqrtf(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+            if (vv && sp > 1.2f && s_hand_lead > 0.0f) {
+                const float k = s_hand_lead * (sp > 6.0f ? 6.0f / sp : 1.0f);
+                pf.m[12] += v[0] * k; pf.m[13] += v[1] * k; pf.m[14] += v[2] * k;
+            }
+        } else if (s_palm_last_t[hnd] && e->predicted_time > s_palm_last_t[hnd] && s_hand_coast > 0.0f) {
+            const float age = (float)((double)(e->predicted_time - s_palm_last_t[hnd]) * 1e-9);
+            const float *v = s_palm_v[hnd];
+            const float sp = sqrtf(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+            if (age < s_hand_coast && sp > 1.2f) {
+                const float k = (age + s_hand_lead) * (sp > 6.0f ? 6.0f / sp : 1.0f);
+                pf = s_palm_last[hnd];
+                pf.m[12] += v[0] * k; pf.m[13] += v[1] * k; pf.m[14] += v[2] * k;
+                palm = 2;
+                s_hand_coasting[hnd] = 1;
+            } else {
+                s_palm_last_t[hnd] = 0;
+            }
+        }
+        {   static int s_coast_was[2];
+            if (e->eye == 0 && s_hand_coasting[hnd] && !s_coast_was[hnd])
+                log_line("%s hand: tracking lost mid-punch, coasting", hnd ? "right" : "left");
+            if (e->eye == 0) s_coast_was[hnd] = s_hand_coasting[hnd];
+        }
+        if (palm) { glove[hnd] = pf; glove_ok[hnd] = 1; pose_kind[hnd] = FM_POSE_PALM; pose_active[hnd] = 1; }
+        if (e->eye == 0 && (palm == 1) != s_palm_was[hnd]) {
+            log_line("%s hand: hand tracking %s", hnd ? "right" : "left", palm == 1 ? "ON" : "off");
+            s_palm_was[hnd] = palm == 1;
+        }
+    }
     /* Holding the world (both grips) moves the floor, so that comes before the
      * cabinet frame; while it is held the gloves do not punch or press. */
     static int s_holding;
@@ -3963,6 +5059,7 @@ static int scene_draw_inner(const PSXModOpenXRSceneEye *e) {
             double ivl = (double)(e->predicted_time - s_last_time) * 1e-9;
             perf_frame(ivl * 1000.0);
             dt = (float)ivl;
+            dynres_update((float)ivl);
             dt = dt < 0.004f ? 0.004f : dt > 0.050f ? 0.050f : dt;
         }
         s_last_time = e->predicted_time;
@@ -4027,35 +5124,57 @@ static int scene_draw_inner(const PSXModOpenXRSceneEye *e) {
         }
     }
 
+    if (e->eye == 0) (void)sweep_stage();
+    /* The screen's light first: it draws into its own small target and reads
+     * it back, and doing that after the eye image's clear made a tiled GPU
+     * (the Quest) write the eye image out and load it again mid-frame. */
+    p_glUseProgram(s_prog);
+    if (e->eye == 0) {
+        const uint64_t l0 = SDL_GetPerformanceCounter();
+        screen_light_update(e, s_mq_dt);
+        s_perf_light_ticks += SDL_GetPerformanceCounter() - l0;
+    }
     glClearColor(0.004f, 0.004f, 0.006f, 1);
     glClearDepth(1.0);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    if (s_sweep_stage == 4 || s_sweep_stage == 19) return 1;
+    if (s_sweep_stage == 16) p_glUniform1f(u_bake_k, 0.0f);
+    if (s_sweep_stage == 3 || s_sweep_stage == 18) glViewport(0, 0, (GLsizei)(e->width * 7 / 10), (GLsizei)(e->height * 7 / 10));
     glEnable(GL_DEPTH_TEST); glDepthFunc(GL_LEQUAL);
     glDisable(GL_BLEND); glDisable(GL_CULL_FACE);
     p_glUseProgram(s_prog);
+    s_linear_now = e->linear_target ? 1 : 0;
+    for (int k = 0; k < 3; k++) s_eye_now[k] = (float)e->eye_position_m[k];
     p_glUniform1i(u_linear, e->linear_target ? 1 : 0);
     p_glUniform1i(u_tex, 0);
     p_glUniform3f(u_eye, (float)e->eye_position_m[0], (float)e->eye_position_m[1], (float)e->eye_position_m[2]);
     p_glUniform4f(u_front, 0, 0, 0, 0);
+    bake_bind();
+    if (lamps_lite()) p_glUniform2f(u_fade, 9.0f, 20.25f); else p_glUniform2f(u_fade, 1e8f, 1e9f);
 
-    if (e->eye == 0) screen_light_update(e, s_mq_dt);
     lights_update(lamps);
-    p_glUniform2f(u_spec, 0.0f, 1.0f);
-    draw_room();
+    /* Near things first, the room last (below, after the gloves): the
+     * cabinet fills much of the view from where the player stands, and the
+     * room's pixels behind it are then rejected by the depth test instead of
+     * being lit and painted over. */
     p_glUniform2f(u_spec, SPEC_PAINT);
-    if (s_cab_on) draw_mesh(&s_cabinet, s_cab, 1, 1, 1, 0);
-    draw_cabinet_live(e, lamps);
+    if (s_cab_on && s_sweep_stage != 13) draw_mesh(&s_cabinet, s_cab, 1, 1, 1, 0);
+    if (s_sweep_stage != 14) draw_cabinet_live(e, lamps);
     p_glUniform2f(u_spec, SPEC_PAD);
-    draw_pads(lamps);
-    pop_draw();
+    if (s_sweep_stage != 12) draw_pads(lamps);
+    if (s_sweep_stage != 17) pop_draw();
     p_glUniform2f(u_spec, SPEC_CORD);
     cords_draw(glove_ok);
     p_glUniform2f(u_spec, SPEC_GLOVE);
 
     for (int hnd = 0; hnd < 2; hnd++) {
-        if (!glove_ok[hnd]) continue;
+        if (!glove_ok[hnd] || s_sweep_stage == 11) continue;
         int hi = s_bench_hand >= 0 ? s_bench_hand : s_hand;
         if (hi >= s_hand_n) continue;                      /* benchmark: no hands */
+        if (hi == s_hand_real) {                           /* "Your hands": the tracked hand, or red gloves on a controller */
+            if (pose_kind[hnd] == FM_POSE_PALM && !s_fit) { if (!s_hand_coasting[hnd]) draw_real_hand(hnd); continue; }
+            hi = 1;
+        }
         const fm_mesh *hm = hi >= 2 ? &s_hand_mesh[hi][hnd] : &s_glove[hnd];
         if (s_fit) {
             if (hi >= 2) draw_mesh(hm, glove[hnd], 1.0f, 0.70f, 0.30f, 0);   /* its own colours, tinted amber */
@@ -4068,7 +5187,7 @@ static int scene_draw_inner(const PSXModOpenXRSceneEye *e) {
             }
             continue;
         }
-        if (pose_kind[hnd] == PSX_MOD_XR_GRIP_POSE) {
+        if (pose_kind[hnd] != PSX_MOD_XR_AIM_POSE) {
             /* The hand chosen on the hand panel: black gloves as the
              * machine's own, red gloves, or one carrying its own colours. */
             if (hi == 1) draw_mesh(hm, glove[hnd], 0.80f, 0.07f, 0.06f, 0);
@@ -4077,6 +5196,9 @@ static int scene_draw_inner(const PSXModOpenXRSceneEye *e) {
         }
         else draw_mesh(hm, glove[hnd], 0.15f, 0.35f, 0.90f, 0);
     }
+    p_glUniform2f(u_spec, 0.0f, 1.0f);
+    if (s_sweep_stage != 15) draw_room();
+    p_glUniform2f(u_spec, SPEC_GLOVE);
     /* Controller status lights on the front of the lower body, left and right:
      * red = the XR session is not focused (no controller data at all),
      * orange = focused, the controller's pose action is not even active
@@ -4096,8 +5218,8 @@ static int scene_draw_inner(const PSXModOpenXRSceneEye *e) {
         if (e->input.buttons[hnd] || e->input.trigger[hnd] > 0.5f)
             draw_box_in(s_cab, x, 0.668f, z, 0.014f, 0.014f, 0.006f, 0.2f, 0.4f, 1.0f, 2);
     }
-    pop_draw_layers();   /* the game's layers in front of the picture: after the gloves, before the glass */
-    draw_pads_see_through(lamps);
+    if (s_sweep_stage != 17) pop_draw_layers();   /* the game's layers in front of the picture: after the gloves, before the glass */
+    if (s_sweep_stage != 12) draw_pads_see_through(lamps);
     menu_draw();   /* the pause menu, in front of the player */
     /* The monitor glass, last: a faint veil over what is behind it. */
     glEnable(GL_BLEND);
@@ -4186,6 +5308,13 @@ static void buttons_update(const PSXModOpenXRInput *in, uint64_t frame) {
     } else {
         s_stick_held[0] = s_stick_held[1] = 0;
         s_coin_was_down = 0;
+    }
+    {   /* coin and Test from the pause menu (bare hands) */
+        static uint32_t s_coin_seen, s_test_seen;
+        static uint64_t s_test_until;
+        if (s_coin_seen != s_coin_request) { s_coin_seen = s_coin_request; s_coin_until = frame + COIN_PULSE_FRAMES; }
+        if (s_test_seen != s_test_request) { s_test_seen = s_test_request; s_test_until = frame + 12u; }
+        if (frame < s_test_until) b |= SYS573_BTN_TEST;
     }
     if (frame < s_coin_until) b |= SYS573_BTN_COIN;
     s_vr_buttons = b;

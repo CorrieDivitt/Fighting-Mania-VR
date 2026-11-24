@@ -1,4 +1,4 @@
-# Android arm64 (Meta Quest) toolchain used for the benchmark build, 2026-11-23.
+# Android arm64 (Meta Quest) toolchain used for the native build, 2026-11-23.
 # FM_NDK_KIT: a folder with the NDK sysroot (standalone/sysroot), the clang
 # runtime libraries (lib/clang/18/lib/linux), sources/android/cpufeatures, and
 # standalone/bin/aarch64-linux-android-{clang,clang++,gcc,g++} wrappers around
@@ -33,3 +33,5 @@ set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
 set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
 set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)
 set(ANDROID_NDK ${FM_NDK_KIT})
+# The NDK keeps the system libraries per API level (find_library for android, log).
+set(CMAKE_SYSTEM_LIBRARY_PATH /usr/lib/aarch64-linux-android/29 /usr/lib/aarch64-linux-android)
