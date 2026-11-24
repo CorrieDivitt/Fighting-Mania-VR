@@ -56,6 +56,9 @@ ren error.log error_old.log
 | `play_flat.bat` | Starts the game in a normal window |
 | `setup_test.bat` | First-launch setup test (t704): `FightingManiaVR-setup.exe` checks the MAME files in `tools\gamefiles` and writes the game data into `work\setup_test`, then boots the game in a flat window from that folder only |
 | `build\port\FightingManiaVR-setup.exe <MAME folder> <output folder>` | The setup tool by hand (from `repo`, pack on PATH); `--verify <folder>` re-checks a finished setup |
+| `play_launcher_test.bat` | The release flow: setup's folder picker first if `work\setup_gui_test` has no game data (pick your MAME folder or any file in it), then the launcher with the game data in place of a disc; mod "Marquee Image" = your own sign picture; then Play |
+| `build\port\FightingManiaVR-setup.exe` (no arguments) | Folder picker; writes the game data into `%FM573_DATA%` (else `user\data` beside the exe) |
+| `set FM573_VR_TOPPER_IMAGE=C:\path\picture.jpg` | Your own marquee (POP topper) picture for one run (PNG, JPEG or WebP; cropped to 2.8 : 1) |
 | `set FM573_FREE_PLAY=0` | Coins instead of free play for one run (normally the pause menu: GAME > FREE PLAY, on by default) |
 | `play_release_test.bat` | VR in the release folder layout: game data from `work\setup_test`, models from `work\assets_test` (what the release ships, no photo art), settings / RTC (scores) / logs in `work\user_test` (starts empty, so the first run shows the new-player defaults) |
 | `set FM573_ASSETS=` / `FM573_USER=` / `FM573_LOG_DIR=` | Where the shipped models, the player's own files and the play logs live (each defaults to the data folder) |

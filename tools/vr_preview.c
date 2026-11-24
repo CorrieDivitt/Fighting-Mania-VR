@@ -44,6 +44,7 @@ uint32_t psx_mod_display_height(void) { return 240; }
 int psx_mod_hold(int (*keep)(void *), void *user) { (void)keep; (void)user; return 0; }
 void sys573_set_pad_speed(sys573 *s, double units) { (void)s; (void)units; }
 int fm_board_skip_warnings(int set) { static int on = 1; if (set >= 0) on = set; return on; }
+int fm_image_load_fit(const char *path, float aspect, int max_w, unsigned char **out, int *w, int *h) { (void)path; (void)aspect; (void)max_w; *out = 0; *w = *h = 0; return 0; }
 int fm_board_free_play(int set) { static int on = 1; if (set >= 0) on = set; return on; }
 /* Sprite layers: FM573_PREVIEW_SPRITES=file gives the game's sprites
  * (int32 count; per sprite int32 layer, w, h, float x0, y0, x1, y1 on the

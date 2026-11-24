@@ -1,0 +1,32 @@
+format_version = 5
+id = "fm.marquee"
+version = "1.0.0"
+name = "Marquee Image"
+author = "Fighting Mania VR"
+description = "Shows a picture of your choice on the lit POP sign on top of the VR cabinet. Nothing is shipped: pick your own image (for example a photo of a real cabinet's marquee). The picture is cropped to the sign's shape, about 2.8 : 1 (for example 1024 x 368)."
+resolver = "declarative"
+save_compatibility = "shared"
+
+[[target]]
+game_id = "GQ918-EAA"
+
+[[feature]]
+id = "marquee"
+name = "Marquee image"
+description = "Pick a PNG, JPEG or WebP file for the sign on top of the cabinet. With no image picked the sign is not shown."
+group = "Cabinet"
+default_enabled = true
+
+[[resource]]
+feature = "marquee"
+id = "image"
+label = "Marquee image"
+description = "A picture for the lit sign on top of the cabinet, about 2.8 : 1 (it is cropped to fit)."
+format = "file"
+file_patterns = "*.png,*.jpg,*.jpeg,*.webp"
+file_description = "Image files"
+required = false
+
+[[plugin]]
+feature = "marquee"
+id = "fm.marquee"

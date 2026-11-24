@@ -16,13 +16,16 @@
  * This is the same result as MAME's install, byte for byte (t103), without
  * running MAME.
  *
- * Usage: fm-setup <folder with the MAME files> <output folder>
+ * Usage: fm-setup  (no arguments: a folder picker; output in $FM573_DATA, else user\\data)
+ *        fm-setup <folder, or a file in it, with the MAME files> <output folder>
  *        fm-setup --verify <output folder>   (check an existing setup)
  * Exit code 0 = ready, 1 = a file is missing or wrong, 2 = usage.
  */
 #include "iso_reader.h"
 #include "psx_sha256.h"
 #include "miniz.h"
+#include "fm_dump_ids.h"
+#include "tinyfiledialogs.h"
 
 #include <cctype>
 #include <cstdint>
@@ -35,24 +38,17 @@
 
 namespace fs = std::filesystem;
 
-/* ---- pinned identities (all checked against MAME's ksys573.cpp, 2026-11-22) ---- */
+/* ---- pinned identities (fm_dump_ids.h, checked against MAME's ksys573.cpp) ---- */
 struct Want { const char *name; size_t size; uint32_t crc; const char *sha256; };
-static const Want k_cart_u1 = { "gq918eaa.u1", 548, 0x4bf384d9u,
-    "6a1273bbc2e71aab2efb9aafa23e0009ea78df397eecd39c49c1dcf8553de549" };
-static const Want k_cart_u6 = { "gq918eaa.u6", 8, 0xce84419eu,
-    "2980fd1dcd6433ac65355886bd009221f60d43960b25863a1cd4232b9cca8f8b" };
-static const Want k_bios = { "700b01.22g", 524288, 0x6cf852afu,
-    "cc8a6628a324ac57e4773b92614bf64eff9fef5109a4a038e3a63872955c3256" };
-static const Want k_h8 = { "h8b01.bin", 64, 0x508b057du,
-    "efe5b8c89a3aff8f9defdb6b51da22b0a25796de26bfb57003b42234c0a5e3ce" };
-static const Want k_main = { "MAIN_EA.DAT", 16u << 20, 0,
-    "93eebd33bee69a3fda6a0ca41e9a9ff2d2268df9c64d3d3231d1fb01b01ca146" };
-static const Want k_sound = { "SOUND_EA.DAT", 32u << 20, 0,
-    "6c8e7278fd6cbd0b3e2bb0a3da3d0eb8f631c1000a59cb0248d280126db4f8d4" };
-static const Want k_exe = { "GQ918_EAA_main.exe", 1488896, 0,
-    "e1c9916e6da806108e7f75580c8fea9a88490bc04018137c0e3c997119b7210d" };
+static const Want k_cart_u1 = { "gq918eaa.u1", FM_ID_CART_U1_SIZE, FM_ID_CART_U1_CRC, FM_ID_CART_U1_SHA256 };
+static const Want k_cart_u6 = { "gq918eaa.u6", FM_ID_CART_U6_SIZE, FM_ID_CART_U6_CRC, FM_ID_CART_U6_SHA256 };
+static const Want k_bios = { "700b01.22g", FM_ID_BIOS_SIZE, FM_ID_BIOS_CRC, FM_ID_BIOS_SHA256 };
+static const Want k_h8 = { "h8b01.bin", FM_ID_H8_SIZE, FM_ID_H8_CRC, FM_ID_H8_SHA256 };
+static const Want k_main = { "MAIN_EA.DAT", FM_ID_MAIN_SIZE, 0, FM_ID_MAIN_SHA256 };
+static const Want k_sound = { "SOUND_EA.DAT", FM_ID_SOUND_SIZE, 0, FM_ID_SOUND_SHA256 };
+static const Want k_exe = { "GQ918_EAA_main.exe", FM_ID_EXE_SIZE, 0, FM_ID_EXE_SHA256 };
 /* MAME: DISK_IMAGE_READONLY( "918xxb02", 0, BAD_DUMP SHA1(8ced8952...) ) */
-static const char *k_chd_sha1 = "8ced8952fff3e70ce0621a491f0973af5a6ccd82";
+static const char *k_chd_sha1 = FM_ID_CHD_SHA1;
 
 /* The files written, and their SHA-256 (m48t58.bin is not checked: the game writes it). */
 struct OutFile { const char *name; const Want *want; };
@@ -100,7 +96,8 @@ static bool write_all(const fs::path &p, const Bytes &b) {
 }
 
 static int s_problems = 0;
-static void fail(const std::string &what) { printf("  PROBLEM: %s\n", what.c_str()); s_problems++; }
+static std::string s_report;   /* the problems, for the message box when started without arguments */
+static void fail(const std::string &what) { printf("  PROBLEM: %s\n", what.c_str()); s_problems++; s_report += "- " + what + "\n"; }
 
 static bool check(const Want &w, const Bytes &b, const char *from) {
     if (b.size() != w.size) {
@@ -206,19 +203,9 @@ static int verify(const fs::path &out) {
     return s_problems ? 1 : 0;
 }
 
-int main(int argc, char **argv) {
-    printf("Fighting Mania VR setup\n");
-    if (argc == 3 && !strcmp(argv[1], "--verify")) {
-        int r = verify(fs::u8path(argv[2]));
-        printf(r ? "\nSetup is not complete (%d problem(s)).\n" : "\nAll files present and correct.\n", s_problems);
-        return r;
-    }
-    if (argc != 3) {
-        printf("Usage: fm-setup <folder with fghtmn.zip, sys573.zip and 918xxb02.chd> <output folder>\n"
-               "       fm-setup --verify <output folder>\n");
-        return 2;
-    }
-    fs::path src = fs::u8path(argv[1]), out = fs::u8path(argv[2]);
+static int run_setup(fs::path src, fs::path out) {
+    std::error_code ec0;
+    if (fs::is_regular_file(src, ec0)) src = src.parent_path();   /* a file in the folder: search that folder */
     printf("Looking for your MAME files in %s\n", src.string().c_str());
     fs::path zgame = find_file(src, "fghtmn.zip"), zbios = find_file(src, "sys573.zip"),
              chd = find_file(src, "918xxb02.chd");
@@ -284,5 +271,47 @@ int main(int argc, char **argv) {
     if (s_problems) return 1;
     int r = verify(out);
     printf(r ? "\nSetup failed.\n" : "\nSetup complete. You can play.\n");
+    return r;
+}
+
+/* Started with no arguments (double-click, or the launcher script): ask for
+ * the folder with a picker, write into $FM573_DATA (else user\data beside the
+ * program), and show the result in a box. One argument = the output folder. */
+int main(int argc, char **argv) {
+    printf("Fighting Mania VR setup\n");
+    if (argc == 3 && !strcmp(argv[1], "--verify")) {
+        int r = verify(fs::u8path(argv[2]));
+        printf(r ? "\nSetup is not complete (%d problem(s)).\n" : "\nAll files present and correct.\n", s_problems);
+        return r;
+    }
+    if (argc == 3) return run_setup(fs::u8path(argv[1]), fs::u8path(argv[2]));
+    if (argc > 3 || (argc == 2 && argv[1][0] == '-')) {
+        printf("Usage: fm-setup                     (pick the folder in a window)\n"
+               "       fm-setup <output folder>     (the same, writing there)\n"
+               "       fm-setup <folder or file with fghtmn.zip, sys573.zip and 918xxb02.chd> <output folder>\n"
+               "       fm-setup --verify <output folder>\n");
+        return 2;
+    }
+    fs::path out;
+    if (argc == 2) out = fs::u8path(argv[1]);
+    else if (const char *d = getenv("FM573_DATA"); d && *d) out = fs::u8path(d);
+    else {
+        std::error_code ec;
+        out = fs::absolute(fs::u8path(argv[0]), ec).parent_path() / "user" / "data";
+    }
+    const char *picked = tinyfd_selectFolderDialog(
+        "Fighting Mania VR: choose the folder with your MAME files (fghtmn.zip, sys573.zip, fghtmn\\918xxb02.chd)", NULL);
+    if (!picked || !*picked) { printf("No folder chosen.\n"); return 2; }
+    int r = run_setup(fs::u8path(picked), out);
+    if (r == 0)
+        tinyfd_messageBox("Fighting Mania VR setup",
+            "Your game files were found and checked. Setup is complete: you can play.", "ok", "info", 1);
+    else {
+        std::string msg = "Setup could not finish. Nothing usable was written.\n\n" + s_report +
+            "\nPick the folder that holds fghtmn.zip and sys573.zip (MAME's roms folder); "
+            "918xxb02.chd can be in a fghtmn folder inside it.";
+        for (char &c : msg) if (c == '"' || c == '\'') c = ' ';   /* tinyfd rejects quotes on some systems */
+        tinyfd_messageBox("Fighting Mania VR setup", msg.c_str(), "ok", "error", 1);
+    }
     return r;
 }

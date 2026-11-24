@@ -21,6 +21,9 @@ int fm_vr_pad_pushes(float limit[SYS573_PAD_COUNT], float velocity[SYS573_PAD_CO
 uint32_t fm_vr_buttons(void);
 /* fm_board.c: Start skips the warning screens (set >= 0 to change, < 0 to ask). */
 int fm_board_skip_warnings(int set);
+/* The marquee (POP topper) image: a PNG, JPEG or WebP path, or "" for none
+ * (the photo art vr_art_topper.fmt, if there, is shown instead). Any thread. */
+void fm_vr_marquee_image(const char *path);
 /* fm_board.c: free play, on by default (set >= 0 to change, < 0 to ask). */
 int fm_board_free_play(int set);
 

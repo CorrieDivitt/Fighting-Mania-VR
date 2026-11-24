@@ -30,6 +30,7 @@ set(FM_RUNTIME573_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/fm_vr.c
     ${CMAKE_CURRENT_SOURCE_DIR}/fm_vr_model.c
     ${CMAKE_CURRENT_SOURCE_DIR}/fm_sfx.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/fm_image.cpp
 )
 set_source_files_properties(${FM_RUNTIME573_SOURCES} PROPERTIES
     INCLUDE_DIRECTORIES "${FM_ROOT}/runtime573/include;${PSXRECOMP_ROOT}/runtime/include"
@@ -56,7 +57,7 @@ psxrecomp_add_runtime_target(fm-runtime
     DEBUG_PORT 4370
     WINDOW_TITLE "Fighting Mania VR"
     EXE_NAME "FightingManiaVR"
-    PRELOADED_MODS_DIR NONE
+    PRELOADED_MODS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/mods/preloaded"   # fm.marquee: the launcher's marquee image picker
     EXTRAS_SOURCES ${FM_RUNTIME573_SOURCES}
     ${FM_GAME_ARGS}
 )
@@ -69,11 +70,16 @@ add_executable(fm-setup
     ${PSXRECOMP_ROOT}/runtime/src/iso_reader.cpp
     ${PSXRECOMP_ROOT}/runtime/src/cue_sheet.cpp
     ${PSXRECOMP_ROOT}/runtime/src/psx_sha256.c
+    ${RECOMP_UI_ROOT}/src/third_party/tinyfiledialogs.c   # the folder picker (zlib licence)
 )
 target_include_directories(fm-setup PRIVATE
+    ${RECOMP_UI_ROOT}/src/third_party
     ${PSXRECOMP_ROOT}/runtime/include
     ${PSXRECOMP_ROOT}/runtime/src
     ${PSXRECOMP_ROOT}/recompiler/include
     $<TARGET_PROPERTY:miniz,SOURCE_DIR>)
 target_link_libraries(fm-setup PRIVATE chdr-static miniz)
+if(WIN32)
+    target_link_libraries(fm-setup PRIVATE comdlg32 ole32 shell32 user32)
+endif()
 set_target_properties(fm-setup PROPERTIES OUTPUT_NAME "FightingManiaVR-setup")

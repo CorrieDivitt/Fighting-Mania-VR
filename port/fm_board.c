@@ -65,6 +65,8 @@
 #include "psx_cycles.h"
 #include "crash_trace.h"
 #include "mod_plugins.h"
+#include "psx_sha256.h"
+#include "fm_dump_ids.h"
 #include "host_osd.h"
 #include "psx_sdl.h"
 
@@ -72,6 +74,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#if defined(__ANDROID__)
+#include <unistd.h>
+#endif
 
 #ifndef FM573_DATA_DIR
 #define FM573_DATA_DIR "data573"
@@ -387,6 +392,53 @@ static void fast_boot(uint64_t frame) {
     }
 }
 
+/* FM573_BENCH=1: the Quest benchmark (2026-11-23). The game runs flat-out
+ * (fast-forward) for FM573_BENCH_FF_S seconds (default 60), then at normal
+ * speed for as long again, and logs every 2 s how many game frames went by
+ * and the rate, through SDL_Log (logcat on Android: tag SDL/APP) and stdout.
+ * Fast-forward shows how much faster than real time the device can run the
+ * game, as the fast boot does on the PC (330-820 fps there). */
+static int s_bench = -1;
+static uint64_t s_bench_t0, s_bench_t_last, s_bench_f_last, s_bench_ff_ms;
+static int s_bench_phase;   /* 0 fast-forward, 1 normal speed, 2 done */
+
+static void bench_poll(uint64_t frame) {
+    if (s_bench < 0) {
+        const char *e = getenv("FM573_BENCH");
+        s_bench = e && *e && *e != '0';
+        if (!s_bench) return;
+        const char *s = getenv("FM573_BENCH_FF_S");
+        s_bench_ff_ms = (uint64_t)((s && *s) ? atoi(s) : 60) * 1000u;
+        s_fast_boot = 0;
+        psx_mod_set_fast_forward(1);
+        s_bench_t0 = s_bench_t_last = (uint64_t)SDL_GetTicks();
+        s_bench_f_last = frame;
+        SDL_Log("[fm573] BENCH start: fast-forward for %llu s, then normal speed", (unsigned long long)(s_bench_ff_ms / 1000u));
+        return;
+    }
+    if (!s_bench || s_bench_phase == 2) return;
+    uint64_t now = (uint64_t)SDL_GetTicks();
+    if (now - s_bench_t_last < 2000u) return;
+    double secs = (double)(now - s_bench_t_last) / 1000.0;
+    double fps = (double)(frame - s_bench_f_last) / secs;
+    SDL_Log("[fm573] BENCH %s t=%.0f s frame=%llu: %.1f game fps (%.2fx real time)",
+            s_bench_phase == 0 ? "FF  " : "NORM", (double)(now - s_bench_t0) / 1000.0,
+            (unsigned long long)frame, fps, fps / 59.94);
+    printf("[fm573] BENCH %s t=%.0f frame=%llu fps=%.1f\n", s_bench_phase == 0 ? "ff" : "normal",
+           (double)(now - s_bench_t0) / 1000.0, (unsigned long long)frame, fps);
+    fflush(stdout);
+    s_bench_t_last = now;
+    s_bench_f_last = frame;
+    if (s_bench_phase == 0 && now - s_bench_t0 >= s_bench_ff_ms) {
+        s_bench_phase = 1;
+        psx_mod_set_fast_forward(0);
+        SDL_Log("[fm573] BENCH: normal speed from here");
+    } else if (s_bench_phase == 1 && now - s_bench_t0 >= 2u * s_bench_ff_ms) {
+        s_bench_phase = 2;
+        SDL_Log("[fm573] BENCH done");
+    }
+}
+
 static void fast_boot_cancel(void) {
     if (s_fast_boot == 1) { s_fast_boot = 0; psx_mod_set_fast_forward(0); }
 }
@@ -501,6 +553,7 @@ static void input_poll(sys573 *b) {
         script_load();
     uint64_t frame = now * 60u / 1000000u;
     fast_boot(frame);
+    bench_poll(frame);
     fm_vr_poll(b, frame);
     uint32_t held = input_held(frame) | (fm_vr_pads() << 16) | fm_vr_buttons();
     if (held & (SYS573_BTN_COIN | SYS573_BTN_START | SYS573_BTN_TEST)) fast_boot_cancel();
@@ -617,7 +670,137 @@ static void board_write(void *user, uint32_t phys, uint32_t value, int size) {
     sys573_write(board_get(), phys, value, size);
 }
 
+/* The launcher's disc row (psx_mod_register_board_media): there is no disc;
+ * the board data written by the first-launch setup stands for it. PLAY is lit
+ * when every file is there with its pinned SHA-256 (fm_dump_ids.h), so a
+ * missing or changed file sends the player back to setup. The result is kept
+ * per path for the run (the launcher asks more than once). */
+static int file_sha256_is(const char *dir, const char *name, uint32_t size, const char *want) {
+    char path[1100];
+    snprintf(path, sizeof path, "%s/%s", dir, name);
+    FILE *f = fopen(path, "rb");
+    if (!f) return 0;
+    psx_sha256_ctx h;
+    psx_sha256_init(&h);
+    static uint8_t buf[1 << 16];
+    size_t n, total = 0;
+    while ((n = fread(buf, 1, sizeof buf, f)) > 0) { psx_sha256_update(&h, buf, n); total += n; }
+    fclose(f);
+    if (total != size) return 0;
+    uint8_t d[32];
+    psx_sha256_final(&h, d);
+    char hex[65];
+    for (int i = 0; i < 32; i++) snprintf(hex + i * 2, 3, "%02x", d[i]);
+    return strcmp(hex, want) == 0;
+}
+
+static char s_board_media_path[1024];
+
+static int board_media_check(const char *path, char *label, uint32_t label_size) {
+    static char s_checked[1024];
+    static int s_ok = -1;
+    if (s_ok >= 0 && path && !strcmp(path, s_checked)) goto done;
+    snprintf(s_checked, sizeof s_checked, "%s", path ? path : "");
+    {
+        char dir[1024];
+        snprintf(dir, sizeof dir, "%s", s_checked);
+        char *slash = strrchr(dir, '/'), *bslash = strrchr(dir, '\\');
+        if (bslash > slash) slash = bslash;
+        if (slash) *slash = 0; else snprintf(dir, sizeof dir, ".");
+        s_ok = file_sha256_is(dir, "main_flash.bin", FM_ID_MAIN_SIZE, FM_ID_MAIN_SHA256) &&
+               file_sha256_is(dir, "card1.bin", FM_ID_SOUND_SIZE, FM_ID_SOUND_SHA256) &&
+               file_sha256_is(dir, "cart_eeprom.bin", FM_ID_CART_U1_SIZE, FM_ID_CART_U1_SHA256) &&
+               file_sha256_is(dir, "cart_id.bin", FM_ID_CART_U6_SIZE, FM_ID_CART_U6_SHA256) &&
+               file_sha256_is(dir, "h8_response.bin", FM_ID_H8_SIZE, FM_ID_H8_SHA256);
+        printf("[fm573] board data in %s: %s\n", dir, s_ok ? "all files match" : "missing or changed (run setup)");
+    }
+done:
+    if (label && label_size) snprintf(label, label_size, "%s", s_ok ? "GQ918 EAA" : "RUN SETUP");
+    return s_ok;
+}
+
+/* The fm.marquee mod (port/mods/preloaded/packages/fm.marquee): the launcher's
+ * "Marquee image" file picker. Its path goes to the VR cabinet's POP topper.
+ * FM573_VR_TOPPER_IMAGE, if set, wins. */
+static void marquee_activate(void) {
+    const char *env = getenv("FM573_VR_TOPPER_IMAGE");
+    if (env && *env) return;
+    char path[1024] = "";
+    if (psx_mod_current_resource_path("image", path, sizeof path))
+        fm_vr_marquee_image(path);
+    else
+        printf("[fm573] marquee: no image chosen in the launcher\n");
+}
+
+#if defined(__ANDROID__)
+/* Android: stdout and stderr go through a pipe to a thread that writes each
+ * line to logcat (tag fm573-out) and to $FM573_LOG_DIR/console_last.txt. */
+#include <android/log.h>
+#include <pthread.h>
+static int s_con_pipe[2] = { -1, -1 };
+static FILE *s_con_file;
+
+static void *android_console_thread(void *arg) {
+    (void)arg;
+    char buf[2048];
+    size_t len = 0;
+    for (;;) {
+        ssize_t n = read(s_con_pipe[0], buf + len, sizeof buf - 1 - len);
+        if (n <= 0) break;
+        len += (size_t)n;
+        size_t start = 0;
+        for (size_t i = 0; i < len; i++) {
+            if (buf[i] == '\n' || i - start >= sizeof buf - 2) {
+                buf[i] = 0;
+                __android_log_write(ANDROID_LOG_INFO, "fm573-out", buf + start);
+                if (s_con_file) { fputs(buf + start, s_con_file); fputc('\n', s_con_file); fflush(s_con_file); }
+                start = i + 1;
+            }
+        }
+        memmove(buf, buf + start, len - start);
+        len -= start;
+        if (len >= sizeof buf - 1) len = 0;
+    }
+    return NULL;
+}
+
+static void android_console_start(const char *dir) {
+    if (dir && *dir) {
+        char path[1024];
+        snprintf(path, sizeof path, "%s/console_last.txt", dir);
+        s_con_file = fopen(path, "w");
+        if (!s_con_file) __android_log_print(ANDROID_LOG_WARN, "fm573-out", "cannot write %s", path);
+    }
+    if (pipe(s_con_pipe) != 0) return;
+    setvbuf(stdout, NULL, _IOLBF, 0);
+    setvbuf(stderr, NULL, _IONBF, 0);
+    dup2(s_con_pipe[1], 1);
+    dup2(s_con_pipe[1], 2);
+    pthread_t th;
+    if (pthread_create(&th, NULL, android_console_thread, NULL) == 0) pthread_detach(th);
+    __android_log_write(ANDROID_LOG_INFO, "fm573-out", "console to logcat started");
+}
+#endif
+
 PSX_MOD_CONSTRUCTOR(fm_board_register) {
+#if defined(__ANDROID__)
+    /* Android has no console: the runtime's output goes to
+     * $FM573_LOG_DIR/console_last.txt (the APK sets it before loading us). */
+    {
+        android_console_start(getenv("FM573_LOG_DIR"));
+        /* The working directory is / (read-only); the runtime writes small
+         * files (heartbeat, memory cards, keybinds) beside it. */
+        const char *u = getenv("FM573_USER");
+        if (u && *u && chdir(u) != 0) printf("[fm573] cannot chdir to %s\n", u);
+    }
+#endif
+    (void)psx_mod_register_activation_plugin("fm.marquee", marquee_activate);
+    {
+        const char *dir = getenv("FM573_DATA");
+        if (!dir || !*dir) dir = FM573_DATA_DIR;
+        snprintf(s_board_media_path, sizeof s_board_media_path, "%s/main_flash.bin", dir);
+        psx_mod_register_board_media(s_board_media_path, board_media_check);
+    }
     static const psx_exp1_device dev = { board_read, board_write, NULL };
     psx_exp1_register(&dev);
     psx_mod_register_command("fm573", fm_command);

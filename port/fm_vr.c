@@ -743,20 +743,8 @@ static void mesh_load(fm_mesh *m, fm_mesh *mirrored, const char *name) {
  * bottom row first. Returns 0 if the file is not there. Mipmapped, so the art
  * does not shimmer from a distance. avg (optional): the average colour of the
  * left and right halves. */
-static GLuint tex_load(const char *name, float avg[2][3]) {
-    const char *dir = dir_assets();
-    char path[1024];
-    snprintf(path, sizeof path, "%s/%s", dir, name);
-    FILE *f = fopen(path, "rb");
-    if (!f) return 0;
-    char magic[4];
-    uint32_t wh[2] = { 0, 0 };
+static GLuint tex_upload(const uint8_t *px, const uint32_t wh[2], float avg[2][3], const char *name) {
     GLuint tex = 0;
-    if (fread(magic, 1, 4, f) == 4 && memcmp(magic, "FMT1", 4) == 0 && fread(wh, 4, 2, f) == 2 &&
-        wh[0] > 0 && wh[1] > 0 && wh[0] <= 4096 && wh[1] <= 4096) {
-        size_t n = (size_t)wh[0] * wh[1] * 4;
-        uint8_t *px = (uint8_t *)malloc(n);
-        if (px && fread(px, 1, n, f) == n) {
             glGenTextures(1, &tex);
             glBindTexture(GL_TEXTURE_2D, tex);
             glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
@@ -784,10 +772,50 @@ static GLuint tex_load(const char *name, float avg[2][3]) {
                     for (int k = 0; k < 3; k++) avg[h][k] = cnt[h] ? (float)(sum[h][k] / (double)cnt[h]) : 0.0f;
             }
             printf("[fm_vr] cabinet art: %s (%u x %u)\n", name, wh[0], wh[1]);
-        }
+    return tex;
+}
+
+static GLuint tex_load(const char *name, float avg[2][3]) {
+    const char *dir = dir_assets();
+    char path[1024];
+    snprintf(path, sizeof path, "%s/%s", dir, name);
+    FILE *f = fopen(path, "rb");
+    if (!f) return 0;
+    char magic[4];
+    uint32_t wh[2] = { 0, 0 };
+    GLuint tex = 0;
+    if (fread(magic, 1, 4, f) == 4 && memcmp(magic, "FMT1", 4) == 0 && fread(wh, 4, 2, f) == 2 &&
+        wh[0] > 0 && wh[1] > 0 && wh[0] <= 4096 && wh[1] <= 4096) {
+        size_t n = (size_t)wh[0] * wh[1] * 4;
+        uint8_t *px = (uint8_t *)malloc(n);
+        if (px && fread(px, 1, n, f) == n) tex = tex_upload(px, wh, avg, name);
         free(px);
     }
     fclose(f);
+    return tex;
+}
+
+/* The marquee (POP topper) image the player picked in the launcher (the
+ * fm.marquee mod, read in fm_board.c), or FM573_VR_TOPPER_IMAGE: a PNG, JPEG
+ * or WebP, cropped to the topper's shape. It takes the place of the photo art
+ * (vr_art_topper.fmt). Set from the emulation thread, loaded on the drawing
+ * thread when the generation changes. */
+int fm_image_load_fit(const char *path, float aspect, int max_w, uint8_t **out, int *out_w, int *out_h);
+static char s_marquee_path[1024];
+static volatile int s_marquee_gen, s_marquee_loaded = -1;
+
+void fm_vr_marquee_image(const char *path) {
+    snprintf(s_marquee_path, sizeof s_marquee_path, "%s", path ? path : "");
+    s_marquee_gen++;
+}
+
+static GLuint marquee_load(void) {
+    uint8_t *px = NULL;
+    int w = 0, h = 0;
+    if (!s_marquee_path[0] || !fm_image_load_fit(s_marquee_path, TOPPER_ART_ASPECT, 1024, &px, &w, &h)) return 0;
+    uint32_t wh[2] = { (uint32_t)w, (uint32_t)h };
+    GLuint tex = tex_upload(px, wh, s_topper_col, "marquee image");
+    free(px);
     return tex;
 }
 
@@ -1068,9 +1096,15 @@ static void room_build(void) {
  * or when the pause menu turns the topper or the card on). */
 static void art_ensure(void) {
     static int s_tried_topper, s_tried_card;
+    if (s_marquee_loaded != s_marquee_gen) {   /* a new marquee image was chosen (or cleared) */
+        s_marquee_loaded = s_marquee_gen;
+        if (s_art_topper) { glDeleteTextures(1, &s_art_topper); s_art_topper = 0; }
+        s_tried_topper = 0;
+    }
     if (s_topper_gain > 0.0f && !s_art_topper && !s_tried_topper) {
         s_tried_topper = 1;
-        s_art_topper = tex_load("vr_art_topper.fmt", s_topper_col);
+        s_art_topper = marquee_load();
+        if (!s_art_topper) s_art_topper = tex_load("vr_art_topper.fmt", s_topper_col);
         if (s_art_topper && !s_topper.count) {
             fm_vbuf b;
             fm_vbuf_init(&b);
@@ -1149,6 +1183,7 @@ static int gl_setup(void) {
     }
     settings_load();   /* first: the env variables below override saved settings for one run */
     s_topper_gain = env_float("FM573_VR_TOPPER", s_topper_gain, 0.0f, 2.0f);
+    { const char *m = getenv("FM573_VR_TOPPER_IMAGE"); if (m && *m) fm_vr_marquee_image(m); }
     s_card_on = env_float("FM573_VR_CARD", s_card_on, 0.0f, 1.0f);
     s_cord_on = env_float("FM573_VR_CORDS", s_cord_on, 0.0f, 1.0f);
     s_cord_len = env_float("FM573_VR_CORD_LEN", s_cord_len, 0.8f, 3.0f);
@@ -3801,6 +3836,7 @@ static void draw_cabinet_live(const PSXModOpenXRSceneEye *e, uint8_t lamps) {
      * so drawn unlit at its own brightness) and the instruction card on the
      * yellow panel under the monitor (printed, so lit by the lamps, with a
      * little light of its own so it can be read in the dark recess). */
+    if (s_marquee_loaded != s_marquee_gen) art_ensure();   /* a marquee image picked in the launcher */
     if (s_art_topper) {
         float g = 0.90f * s_topper_gain;
         draw_mesh(&s_topper, s_cab, 1, 1, 1, 0);

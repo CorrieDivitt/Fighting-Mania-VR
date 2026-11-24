@@ -1202,6 +1202,104 @@ User (12:47): the release-layout test saved settings and the RTC fine. They aske
 
 Files: handoff_release_4 (fm_vr.c 2ec9629141eba38e351d24025f8baa3d, fm_vr.h d5824cb58583e20c4f36fa1bc7afe8ce, fm_board.c 1461dc674e1b81d84293c8657c621f7d, tools/vr_preview.c 59bcf8bc8771ae440a7cb456c0496e8b, play_release_test.bat 5645be4d84c9fba3c035c5e7518b0467).
 
+### 2026-11-22 14:38: LOCKED IN as f10521a
+
+User: the labels, free play and the cabinet without art "look good"; lock in. Game repo main f10521a "Release prep: first-launch setup, release folders, free play, MIT licence" (fork unchanged at 03a31d7b). The user pushes: `cd /d F:\FightingMania\repo && git push origin main`.
+
+### 2026-11-22 14:55: marquee image from the launcher
+
+User: let the player give their own marquee image, chosen in the launcher.
+
+- The runtime's launcher already has a native file picker for mod resources (upstream's bezel mod: psxrecomp mods/builtin/packages/psx.presentation.bezel, runtime/src/mod_builtin_bezel.c; docs/MOD_PACKAGES.md "Owner-selected resources"). The chosen path is saved in mods/state.toml, and a trusted plugin reads it with psx_mod_current_resource_path() when the plan activates.
+- New mod **fm.marquee**: port/mods/preloaded/packages/fm.marquee/1.0.0/manifest.toml (format 5, game_id GQ918-EAA, feature "marquee" on by default, resource "image" = file, *.png/*.jpg/*.jpeg/*.webp, plugin fm.marquee). port/CMakeLists.txt now sets PRELOADED_MODS_DIR to port/mods/preloaded (it was NONE).
+- fm_board.c marquee_activate() (psx_mod_register_activation_plugin("fm.marquee")) passes the path to fm_vr_marquee_image(). FM573_VR_TOPPER_IMAGE wins when set.
+- port/fm_image.cpp fm_image_load_fit(): reads the file, decodes it with the runtime's texture_image_decode (stb_image for PNG/JPEG, libwebp), crops the middle to the topper's TOPPER_ART_ASPECT 2.786 : 1, averages it down to at most 1024 wide, rows bottom first.
+- fm_vr.c: tex_load split into tex_upload + tex_load. art_ensure() loads the marquee image first (falling back to vr_art_topper.fmt) and reloads when the path's generation changes; the draw calls it when the generation changed. The topper mesh is made when any topper art exists. tools/vr_preview.c has a stub fm_image_load_fit.
+- Test: play_launcher_test.bat (play_release_test.bat without --no-launcher).
+- Checks: fm_image.cpp g++ -fsyntax-only clean; fm_board.c, fm_vr.c and vr_preview.c gcc clean in the cloud (the old sign-compare warning aside).
+- Files: handoff_release_5 (fm_vr.c 172c21f657dd7ab482dfdb274998f198, fm_vr.h 5c4d22880cd5bd211eccc2c5b93dc37c, fm_board.c 03deb012028d67da9afccaf580fb5441, fm_image.cpp 169b582bbf72187cdcd75c36c5ba4ad0, port/CMakeLists.txt dc2e22052cc5c5dc17019315072a4a6d, fm.marquee manifest.toml 143a135e5c0cc1ffe4102230c4241820, tools/vr_preview.c 469205c8b18b3ebdb712e3b9a5f933e0, play_launcher_test.bat 38cc80ee68adeb3e575196dd107e18da).
+
+### 2026-11-22 15:00: native Quest build, first look (t801)
+
+- Upstream PSXRecomp has no Android build. docs/OPENXR_RENDERING.md: the OpenXR backend is Win32/OpenGL and "does not provide an Android/standalone Quest build". docs/ecosystem-watch.md lists a community experiment (douglasjv/r4, exp/android-runtime-douglas): arm64 SDLActivity, app-private paths, software renderer stubs, AArch64 fiber context switching, API 26 debug only, clones SDL during the build, no device results.
+- Seven runtime/recompiler sources have x86 guards (host_sampler.c, render_thread.c, mdec.c, ...) to check for ARM fallbacks.
+- Our VR scene (fm_vr.c) is desktop GL with GLSL 3.3/4.6. Quest needs GLES 3.x + EGL + Meta's Android OpenXR loader (XR_KHR_opengl_es_enable), and so does the runtime's GL renderer.
+- PC data point from the play logs: during the fast boot the game runs at 330-820 fps (5-14x real time) on the user's PC with the OpenGL renderer. The recompiled game itself is light; a Quest 3 core is very roughly a third to a quarter as fast (an estimate, not a measurement).
+- Proposed order: Q1 a benchmark APK (arm64 runtime + recompiled game, flat, software renderer, data pushed by adb, fps and frame times to logcat) to measure the CPU side on the headset; Q2 GLES renderer + Android OpenXR + the scene's shaders in GLSL ES; Q3 packaging and setup on the headset (t802), passthrough (t803).
+
+### 2026-11-23 20:30: the launcher takes the board data; setup scans a folder you pick
+
+User: the launcher (play_launcher_test.bat) would not accept the game file they gave it; can it scan a folder? Android SDK on their PC (PowerShell; see t801): NDK 27.3.13750724 / 28.2.13676358, platforms android-35 / android-37.0, build-tools 35.0.1 / 36.0.0, CMake 3.22.1 / 3.31.6, adb present but no device listed.
+
+Why the launcher refused: it checks the picked file as a PlayStation disc (identify_disc: ISO header, the boot serial against the game id; can_launch needs verdict ok or warn). A 573 install CD has neither, and the runtime itself already boots board games with no disc (main.cpp: `[game] boot = "board"` skips the disc check at start).
+
+Fork (psxrecomp573, main.cpp + mod_plugins.h, uncommitted):
+- `psx_mod_register_board_media(path, check)`: a board-boot title names the file that stands for its board data and a check of it (PSXModBoardMediaCheck: nonzero = ready; may write a label).
+- With it registered and g_game_boot_from_board: the launcher's initial disc is that file, `gi->disc_selection_locked = 1` (no Browse button), ae_disc_verify returns the title's verdict (ok/bad, iso_ok 1, the label in the serial field), the setup wizard's disc_ok uses the check, no cached mod prepare on that path, and resolved_disc is cleared before the start's disc block, so it is never mounted.
+- Syntax check in the cloud with the build's own defines (from build/port/build.ninja), SDL3 3.4 headers and the tree's toml11: clean. Two of the seven edits sit in #if blocks this build does not compile (PSX_HAS_SETUP_WIZARD, PSX_LAUNCHER_MOD_COMMIT_WORKER_SAFE). The launcher's disc_selection_locked line is in the RECOMP_LAUNCHER_HAS_ARTWORK_GALLERY block, which is compiled.
+
+Game:
+- port/fm_dump_ids.h: the pinned sizes, CRC32s and SHA-256s, shared by setup and the game.
+- fm_board.c: board_media_check() hashes main_flash.bin, card1.bin, cart_eeprom.bin, cart_id.bin and h8_response.bin in the folder of the given path (psx_sha256), caches the result per path, and labels it "GQ918 EAA" or "RUN SETUP". The constructor registers <FM573_DATA or data573>/main_flash.bin.
+- fm_setup.cpp: main() split into run_setup(). With no arguments it opens a folder picker (tinyfd_selectFolderDialog; tinyfiledialogs.c from recomp-ui/src/third_party, zlib licence; Windows libs comdlg32 ole32 shell32 user32), writes into $FM573_DATA (else <exe dir>/user/data) and shows the result in a message box. One argument = the output folder. A file given instead of a folder means its folder. Linux test: given tools/gamefiles/fghtmn.zip, it found everything and wrote identical files.
+- play_launcher_test.bat now follows the release flow: data folder work\setup_gui_test, setup's picker first if it is empty, then the launcher with --bios from that folder; models from work\assets_test, the player's files in work\user_test.
+
+Files: handoff_release_6 (fm_board.c 1ea493fab7e618f786f4b31fca5a8d47, fm_setup.cpp 0e3b5eec3c9ea58ca05d24bbd2be01b6, fm_dump_ids.h 879b7c741a6bc6050ed552ec03c9eeb9, port/CMakeLists.txt 0b9e262450e10e37a742350f7616ba68, psxrecomp main.cpp 1ffe99b62c27c0e1f6ae5b31e7756b00, psxrecomp mod_plugins.h f05d09c0ba111bd9db8e7d71934248a9, play_launcher_test.bat 8865546e240599b95ba69644cc702ee8). The marquee files from handoff_release_5 are still uncommitted too.
+
+### 2026-11-23 21:05: launcher parked; first native Quest build (benchmark APK)
+
+User (20:35): "the launcher is still having issues": park it for later (tracker t1102). The handoff_release_6 changes stay on the PC, uncommitted. The Quest is connected and ready.
+
+Building for the Quest: Google's downloads (dl.google.com, maven.google.com) are blocked from the cloud, so the NDK came from the user's PC. Clang 18 from the cloud plus the NDK 27.3 sysroot, the clang runtime libraries and sources/android/cpufeatures (NDK 27.3 uses clang 18 too). With CMAKE_SYSTEM_NAME Android, CMake wants a "standalone toolchain" with aarch64-linux-android-gcc names: wrapper scripts with -resource-dir, compilers set in the toolchain file (port/android/android-arm64.cmake). SDL 3.4.10, zlib 1.3.1 and libwebp 4fa21912 come from source via FETCHCONTENT_SOURCE_DIR_*; with a source dir, PSX_DEPS_OFFLINE must stay off (it errors). Configure with -DPSX_OPENXR=OFF -DPSX_RECOMP_UI=OFF.
+
+Result: only 2 of the 697 runtime objects needed changes, and all 381 game shards and the 700B01 BIOS compiled unchanged for arm64. Build time on 2 cores: about 5 minutes.
+- psx_fiber.c: bionic has no getcontext/makecontext/swapcontext, so there is a new AArch64 backend (saves x19-x30 and d8-d15, swaps sp; a new fiber's first frame returns into psx_a64_start with x19 = the fiber). Not run yet.
+- main.cpp ovl_look_catalog_snapshot(): the launcher's mod provider only with RECOMP_LAUNCHER.
+- runtime.cmake: on ANDROID the runtime is a SHARED library with OUTPUT_NAME main (SDL's activity loads libmain.so; SDL_main.h renames main) and links GLESv3 EGL android log. android_gl_stubs.c stubs glGetTexImage and glClearDepth, which are desktop only. The GL renderer is not used; --renderer software.
+- Imports: everything resolves in the API 29 libraries except memfd_create (bionic API 30+); the Quest 3 is API 32+, and the APK's minSdk is 32.
+- fm_board.c: FM573_BENCH=1 fast-forwards for FM573_BENCH_FF_S seconds (default 60), then runs at normal speed as long again, logging game fps every 2 s with SDL_Log (logcat tag SDL/APP) and stdout. On Android, stdout/stderr go to $FM573_LOG_DIR/console_last.txt and the working directory is $FM573_USER.
+
+APK (no aapt2 here): port/android/axml.py writes the binary AndroidManifest.xml with literal values only, so there is no resources.arsc; androguard parses it back correctly. Java: SDL's org.libsdl.app + port/android/FightingManiaActivity.java (getLibraries = {"main"}, the folders set by Os.setenv, arguments --bios data/700b01.22g --game game/game.toml --renderer software --no-launcher), javac --release 11 against platform 35's android.jar, d8 --min-api 32. Zip, then apksigner (v3, cloud debug key). Package com.corriedivitt.fightingmaniavr, launcher activity .FightingManiaActivity, debuggable. 14.9 MB; libmain.so 50 MB stripped.
+
+On the PC: work\quest\FightingManiaVR-bench.apk (d6c5b675bb24b220d091f054ecfb0782) and work\quest\quest_bench.ps1 (4c94d3525385ceefce81d27bdebd60b2). The script installs the APK, pushes work\setup_test's data and BIOS, game.toml + the EXE, and psxrecomp\bios\700B01.toml to /sdcard/Android/data/<pkg>/files, starts the app, waits 135 s, and pulls logcat (logcat_all.txt, logcat_bench.txt) and console_quest.txt. The headset must be worn: the Quest pauses an app nobody looks at, and SDL blocks on pause.
+
+Source hand-off quest_src_1 (written into the repo; the PC copies were checked unchanged first): port/fm_board.c d4d805a1547e27e6daee4d683ff94c13, psxrecomp runtime/runtime.cmake eac200f1cc11ff3ff5b1ad1ef83bd542, runtime/src/main.cpp 7d37624e8ffce50b8e2b6c0b50a2a7a5, runtime/src/psx_fiber.c e0e2347e339ae07349218a75d32cbee2, runtime/src/android_gl_stubs.c (new) 346296778f01016e25b90c48f9e2015c, port/android/ (new: FightingManiaActivity.java, axml.py, make_manifest.py, android-arm64.cmake, README.md).
+
+### 2026-11-23 21:15: first Quest run: the APK loads, SDL_main returns at once
+
+User: "it closes straight away". From logcat (the ps1 had saved it as UTF-16; it now writes UTF-8). Quest 3 (eureka), Adreno driver 0837.0.9. libmain.so loads with no missing symbols; SDL onCreate, nativeSetupJNI, surface 1280x800; "Running main function SDL_main from libmain.so", then "Finished main function" 5 ms later. So the runtime returned early from one of its start checks, and console_last.txt was not pulled (not written, or not there).
+
+Changes (quest_bench_2, quest_src_2):
+- fm_board.c (Android): stdout and stderr now go through a pipe to a thread that writes every line to logcat (tag fm573-out) and to $FM573_LOG_DIR/console_last.txt. Repo copy f888f8fd03161e86881257ecabd83cec.
+- APK versionCode 2 (0.2-bench) 810866156e6b7c811a36a14646a9d0a9.
+- quest_bench.ps1 ed96d644849f367c3a0ad2dc1e2e5a7f: logs saved as UTF-8; logcat_game.txt (tags fm573-out and SDL/APP); quest_files.txt (ls -lR of the app's folder); stops waiting once the app has closed.
+
+### 2026-11-23 22:20: Quest run 2: the runtime starts; Permission denied on its files
+
+With stdout in logcat (tag fm573-out): "psxrecomp: main() entered", then "failed to load --game .../files/game/game.toml: ... posix_stat ... Permission denied". console_last.txt could not be written and the chdir to user/ failed. Cause: quest_bench.ps1 had made the folders under /sdcard/Android/data/<pkg>/files with adb shell mkdir before the app made them, so they belong to the shell, and Android's scoped storage keeps the app out.
+
+Fix (quest_bench_3 / quest_src_3):
+- FightingManiaActivity.java uses the app's private storage (getFilesDir() = /data/data/<pkg>/files) and makes data, game, psxrecomp/bios, user, logs and assets there. Repo copy: see the md5 below.
+- APK 0.3-bench (versionCode 3) 561452d43f2ec4aac90dde9605c6d5b0.
+- quest_bench.ps1 329886070d2815640c7c73def3356c5d: uninstalls first, pushes to /data/local/tmp/fmvr, then `adb shell run-as <pkg> cp ...` into files/... (the benchmark APK is debuggable), ls -lR to quest_files.txt, and pulls console_last.txt with `adb exec-out run-as <pkg> cat`.
+- Good news from run 2: the runtime itself starts on the Quest (main entered, the execution profile printed).
+
+### 2026-11-23 22:23: the game runs natively on the Quest 3: benchmark results
+
+User: "it ran that time". APK 0.3-bench, flat window, software renderer at native 1x, private storage. From logcat (work\quest\logcat_game.txt, console_quest.txt):
+- The runtime starts as on the PC: game config loaded (boots from board storage), BIOS 700B01, text image guard armed (local EXE), "bios phase: end=game_entry frame=358" (the same frame as on the PC), so **the new AArch64 fibers work**. Panel 120 Hz, pacing 59.94 Hz; a controller was found (the Touch controllers as an SDL gamepad); SDL low-latency audio on. No stalls, watchdog lines or interpreted blocks.
+- Fast-forward, boot and flash check (frames 0-2800): 135-196 game fps, **2.2-3.3x real time** (the PC fast boot: 330-820 fps).
+- Fast-forward, game proper (attract, frames 2900-7100): 83-102 fps, **1.4-1.7x real time**.
+- Normal speed (60-120 s): a steady **59.9-60.0 fps**, no dips.
+- Reading: on one Quest 3 core the recompiled game plus the CPU software renderer (native resolution) has roughly 40-70 % headroom at 60 fps. The VR build would draw with the GPU (GLES) instead of the CPU renderer, and the VR scene runs on its own thread, so the game thread should keep this headroom or more. Not measured yet: GPU cost of our scene on the XR2 Gen 2 (about 180,000 triangles and the lamp shaders on the PC).
+
+Next (Q2, to agree with the user): GLES 3 port of the runtime's GL renderer (gpu_gl_renderer.c, desktop GL today) and of fm_vr.c's shaders (GLSL ES 3.00), the OpenXR backend on Android (Meta's loader, XR_KHR_opengl_es_enable, EGL), and the Touch controllers through OpenXR. Then t802: real packaging (release key, icon, VR intent category, the player's own dump on the headset).
+
+### 2026-11-23 22:29: LOCKED IN
+
+User: saw the game picture in the Quest's flat window and heard sound during the benchmark; lock it in. Fork psxrecomp573 sys573 4d1aac4f "Android/Quest build; board-boot media hook for the launcher". Game repo main: the commit carrying this entry (submodule bumped). It includes the marquee mod and setup's folder picker, and the board-media launcher changes the user found still had issues (parked, t1102). Not committed: game/game.toml's new `[controller] multitap_analog = true` (not written by the assistant; most likely the launcher saved it during the launcher test). The user pushes, fork first:
+`cd /d F:\FightingMania\repo\psxrecomp && git push origin sys573`, then `cd /d F:\FightingMania\repo && git push origin main`.
+
 ### Next session
 
 State at the end of the 2026-11-22 night session (about 01:30): everything committed. Fork psxrecomp573 `sys573` at `03a31d7b`; game repo `main` at the commit carrying this handoff (submodule bumped to 03a31d7b). **Push from the assistant's VM is blocked (403); the user pushes, fork first:** `cd /d F:\FightingMania\repo\psxrecomp && git push origin sys573`, then `cd /d F:\FightingMania\repo && git push origin main`. Git in the bridge shell needs delete permission (device_request_delete_permission on F:\FightingMania) or it leaves .lock files; run it with `-c core.autocrlf=true -c user.name=Corrie -c user.email=26758304+CorrieDivitt@users.noreply.github.com` and add files by name.
