@@ -1,0 +1,25 @@
+# Punch Mania 2: Hokuto no Ken (GQA09 JAA, Japanese) - the game program the
+# 700B01 BIOS loads from the onboard flash (MAIN.DAT: CRC at 0x20, PS-X EXE at
+# 0x24). Same board as Fighting Mania plus the dual PC card adapter in slot 2.
+# The EXE is your own dump: setup writes GQA09_JAA_main.exe; copy it next to
+# this file (gitignored). Nothing here ships it, and the generated C is
+# gitignored. Seeds: python tools/gen_game_seeds.py game_pm2/GQA09_JAA_main.exe game_pm2/seeds.txt
+[game]
+name = "Punch Mania 2"
+id = "GQA09-JAA"
+exe = "GQA09_JAA_main.exe"
+load_address = "0x80010000"
+entry_pc = "0x80010008"
+text_size = "0x00130800"
+boot = "board"     # the BIOS loads it from the onboard flash; there is no disc
+
+[recompiler]
+seeds = "seeds.txt"
+bios_config = "../psxrecomp/bios/700B01.toml"   # the 573 BIOS this program runs on
+out_stem = "pnchmn2"
+out_dir = "generated"
+strict = true
+
+[runtime]
+debug_port = 4371
+window_title = "Punch Mania 2 VR"

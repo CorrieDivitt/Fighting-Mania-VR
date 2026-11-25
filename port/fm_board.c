@@ -84,6 +84,43 @@
 
 #define PSX_CPU_HZ 33868800u
 
+/* Which game this build runs: port/CMakeLists.txt -DFM_GAME=fm (default) or
+ * pm2 (Punch Mania 2, GQA09 JAA: defines FM_GAME_PM2). The board is the same;
+ * Punch Mania 2 adds the dual PC card adapter in slot 2 (card2.bin, 64 MiB).
+ * FM_HAS_GAME_HOOKS: the warning skip below writes to addresses found in
+ * Fighting Mania's program, so it is off for any other game until its own
+ * addresses are found (t1001 step 4). Free play has its own address per game. */
+#if defined(FM_GAME_PM2)
+#define FM_GAME_LABEL      "GQA09 JAA"
+#define FM_HAS_CARD2       1
+#define FM_HAS_GAME_HOOKS  0
+/* the RTC in the player's folder ($FM573_USER) has its own name, so both games can share that folder */
+#define FM_RTC_USER_NAME   "m48t58_pm2.bin"
+#define FM_FAST_BOOT_DEFAULT 8250u   /* measured 2026-11-24: the Start lamp first blinks at frame 8300 */
+/* Punch Mania 2's FREE PLAY byte (2026-11-24, found by reading the EXE): the
+ * attract credit line at 0x8007054C (lui 0x8037; lb 0x7EEB) is Fighting Mania's
+ * 0x80066E40 instruction for instruction, and the byte has the same four
+ * readers as Fighting Mania's 0x801DAB02: the COIN OPTIONS page 0x80056C90,
+ * the coin and start logic 0x80060F18, the credit line 0x80070550, 0x80070898. */
+#define FM_FREE_PLAY_ADDR  0x80377EEBu
+/* held only once the game proper runs: after the boot (its own top state
+ * word is not known yet, so by time: the boot ends about frame 8,300) */
+#define FM_GAME_FROM_FRAME 8400u
+#define FM_GAME_MAIN_SHA   PM2_ID_MAIN_SHA256
+#define FM_GAME_CARD1_SHA  PM2_ID_CARD1_SHA256
+#define FM_GAME_U1_SHA     PM2_ID_CART_U1_SHA256
+#else
+#define FM_GAME_LABEL      "GQ918 EAA"
+#define FM_HAS_CARD2       0
+#define FM_HAS_GAME_HOOKS  1
+#define FM_RTC_USER_NAME   "m48t58.bin"
+#define FM_FAST_BOOT_DEFAULT 2850u
+#define FM_FREE_PLAY_ADDR  0x801DAB02u
+#define FM_GAME_MAIN_SHA   FM_ID_MAIN_SHA256
+#define FM_GAME_CARD1_SHA  FM_ID_SOUND_SHA256
+#define FM_GAME_U1_SHA     FM_ID_CART_U1_SHA256
+#endif
+
 /* Six swings of the right middle pad in a 30 fps video of a real machine
  * (work/video/speedvideo.mp4, 2026-11-21) open at 100 to 114 degrees per
  * second once moving, about 108 on average: 120 units/s. At that speed the
@@ -94,6 +131,7 @@
 static sys573 *s_board;
 static uint8_t *s_main_flash;
 static uint8_t *s_card1;
+static uint8_t *s_card2;   /* Punch Mania 2 only */
 static uint8_t s_nvram[8192];
 static uint8_t s_cart_eeprom[SYS573_CART_EEPROM_SIZE];
 static uint8_t s_cart_id[8];
@@ -161,11 +199,18 @@ static sys573 *board_get(void) {
         board_fatal("out of memory", dir);
     load_exact(dir, "main_flash.bin", s_main_flash, 16u << 20);
     load_exact(dir, "card1.bin", s_card1, 32u << 20);
+#if FM_HAS_CARD2
+    s_card2 = (uint8_t *)malloc(64u << 20);
+    if (!s_card2)
+        board_fatal("out of memory", dir);
+    load_exact(dir, "card2.bin", s_card2, 64u << 20);
+#endif
+    printf("[fm573] board: %s, data in %s%s\n", FM_GAME_LABEL, dir, FM_HAS_CARD2 ? " (cards 1 and 2)" : "");
     {
         const char *user = getenv("FM573_USER");
         int got = 0;
         if (user && *user) {
-            snprintf(s_nvram_path, sizeof s_nvram_path, "%s/m48t58.bin", user);
+            snprintf(s_nvram_path, sizeof s_nvram_path, "%s/" FM_RTC_USER_NAME, user);
             s_nvram_keep = 1;
             FILE *f = fopen(s_nvram_path, "rb");
             if (f) {
@@ -188,6 +233,10 @@ static sys573 *board_get(void) {
     cfg.main_flash_size = 16u << 20;
     cfg.card1 = s_card1;
     cfg.card1_size = 32u << 20;
+    if (s_card2) {
+        cfg.card2 = s_card2;
+        cfg.card2_size = 64u << 20;
+    }
     cfg.nvram = s_nvram;
     cfg.now_us = board_now_us;
     const char *dip = getenv("FM573_DIP");
@@ -375,14 +424,19 @@ static void lamps_show(sys573 *b, uint64_t frame) {
  * ("CHECKING... %") take about 2,800 frames (47 s). Hold the runtime's
  * fast-forward through them, like holding Tab; guest timing stays exact, so
  * nothing the game sees changes. Ends at FM_FAST_BOOT_FRAMES or on the first
- * coin, start or test input. FM573_FAST_BOOT=0 turns it off. */
-#define FM_FAST_BOOT_FRAMES 2850u
+ * coin, start or test input. FM573_FAST_BOOT=0 turns it off;
+ * FM573_FAST_BOOT_FRAMES sets another length (Punch Mania 2 checks 112 MB of
+ * flash instead of 48: its boot takes about 8,300 frames, 138 s at normal speed). */
+#define FM_FAST_BOOT_FRAMES s_fast_boot_frames
+static uint64_t s_fast_boot_frames = FM_FAST_BOOT_DEFAULT;
 static int s_fast_boot = -1;     /* -1 unset, 1 running, 0 done/off */
 
 static void fast_boot(uint64_t frame) {
     if (s_fast_boot < 0) {
         const char *e = getenv("FM573_FAST_BOOT");
         s_fast_boot = !(e && *e == '0');
+        const char *n = getenv("FM573_FAST_BOOT_FRAMES");
+        if (n && *n) s_fast_boot_frames = strtoull(n, NULL, 10);
         if (s_fast_boot) psx_mod_set_fast_forward(1);
         return;
     }
@@ -476,7 +530,8 @@ static void fast_boot_cancel(void) {
 static int s_skip_on = -1;
 /* The pause menu's switch (fm_vr.c): set >= 0 to turn the skip on or off,
  * negative only to ask. FM573_SKIP_WARNINGS=0 still sets the starting value. */
-/* Free play, on by default (2026-11-22, so a new player needs no coins). The
+/* Free play, on by default (2026-11-22, so a new player needs no coins; both
+ * games: Punch Mania 2's byte and its guard are at the top of this file). The
  * game keeps its FREE PLAY setting (operator menu, COIN OPTIONS) in RAM at
  * 0x801DAB02, in its settings at 0x801DAA70 + 0x92 (found by reading the EXE:
  * the COIN OPTIONS page copies 6 bytes from there, 0x80051D50; the attract
@@ -485,7 +540,7 @@ static int s_skip_on = -1;
  * game proper runs (the settings load from the RTC at boot would otherwise put
  * it back). Off: the game's own operator setting applies. FM573_FREE_PLAY=0
  * turns it off for one run; the pause menu (GAME page) saves the choice. */
-#define FMW_FREE_PLAY     0x801DAB02u
+#define FMW_FREE_PLAY     FM_FREE_PLAY_ADDR   /* per game, see the top */
 static int s_free_play = -1;   /* -1: not read from the environment yet */
 
 int fm_board_free_play(int set) {
@@ -494,8 +549,14 @@ int fm_board_free_play(int set) {
     return s_free_play;
 }
 
-static void free_play_hold(void) {
-    if (!fm_board_free_play(-1) || psx_mod_read_word(FMW_TOP) != 1u) return;
+static void free_play_hold(uint64_t frame) {
+    if (!fm_board_free_play(-1)) return;
+#if defined(FM_GAME_PM2)
+    if (frame < FM_GAME_FROM_FRAME) return;
+#else
+    (void)frame;
+    if (psx_mod_read_word(FMW_TOP) != 1u) return;
+#endif
     if (psx_mod_read_byte(FMW_FREE_PLAY) != 1u) psx_mod_write_byte(FMW_FREE_PLAY, 1u);
 }
 
@@ -516,6 +577,7 @@ static uint32_t skip_warnings(uint32_t held) {
     }
     int pressed = start && !s_start_was;
     s_start_was = start;
+    if (!FM_HAS_GAME_HOOKS) return held;
     if (!pressed || !s_skip_on || psx_mod_read_word(FMW_TOP) != 1u) return held;
     int8_t game = (int8_t)psx_mod_read_byte(FMW_GAME);
     if (game == 0 && psx_mod_read_byte(FMW_SUB) == 0 && psx_mod_read_word(FMW_ATTRACT) == 0) {
@@ -558,7 +620,7 @@ static void input_poll(sys573 *b) {
     uint32_t held = input_held(frame) | (fm_vr_pads() << 16) | fm_vr_buttons();
     if (held & (SYS573_BTN_COIN | SYS573_BTN_START | SYS573_BTN_TEST)) fast_boot_cancel();
     held = skip_warnings(held);
-    free_play_hold();
+    free_play_hold(frame);
     sys573_set_buttons(b, held & 0xFFFFu);
     for (int i = 0; i < SYS573_PAD_COUNT; i++) {
         int key = (held & (FM_IN_PAD0 << i)) != 0;
@@ -707,15 +769,18 @@ static int board_media_check(const char *path, char *label, uint32_t label_size)
         char *slash = strrchr(dir, '/'), *bslash = strrchr(dir, '\\');
         if (bslash > slash) slash = bslash;
         if (slash) *slash = 0; else snprintf(dir, sizeof dir, ".");
-        s_ok = file_sha256_is(dir, "main_flash.bin", FM_ID_MAIN_SIZE, FM_ID_MAIN_SHA256) &&
-               file_sha256_is(dir, "card1.bin", FM_ID_SOUND_SIZE, FM_ID_SOUND_SHA256) &&
-               file_sha256_is(dir, "cart_eeprom.bin", FM_ID_CART_U1_SIZE, FM_ID_CART_U1_SHA256) &&
+        s_ok = file_sha256_is(dir, "main_flash.bin", FM_ID_MAIN_SIZE, FM_GAME_MAIN_SHA) &&
+               file_sha256_is(dir, "card1.bin", FM_ID_SOUND_SIZE, FM_GAME_CARD1_SHA) &&
+#if FM_HAS_CARD2
+               file_sha256_is(dir, "card2.bin", PM2_ID_CARD2_SIZE, PM2_ID_CARD2_SHA256) &&
+#endif
+               file_sha256_is(dir, "cart_eeprom.bin", FM_ID_CART_U1_SIZE, FM_GAME_U1_SHA) &&
                file_sha256_is(dir, "cart_id.bin", FM_ID_CART_U6_SIZE, FM_ID_CART_U6_SHA256) &&
                file_sha256_is(dir, "h8_response.bin", FM_ID_H8_SIZE, FM_ID_H8_SHA256);
         printf("[fm573] board data in %s: %s\n", dir, s_ok ? "all files match" : "missing or changed (run setup)");
     }
 done:
-    if (label && label_size) snprintf(label, label_size, "%s", s_ok ? "GQ918 EAA" : "RUN SETUP");
+    if (label && label_size) snprintf(label, label_size, "%s", s_ok ? FM_GAME_LABEL : "RUN SETUP");
     return s_ok;
 }
 

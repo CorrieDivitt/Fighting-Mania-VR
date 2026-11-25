@@ -4,10 +4,11 @@ from axml import Elem, encode, T_REF, T_STRING, T_DEC, T_HEX, T_BOOL
 # make_manifest.py <out> [--release]: --release = not debuggable (a player build; no run-as).
 RELEASE = "--release" in sys.argv[2:]
 ICON = 0x7f010000   # @mipmap/ic_launcher (arsc.py)
+THEME_NODISPLAY = 0x01030055   # @android:style/Theme.NoDisplay (a framework resource, no arsc entry needed)
 PKG = "com.corriedivitt.fightingmaniavr"
 A = True
 cfg = 0x80 | 0x20 | 0x10 | 0x400 | 0x800 | 0x100 | 0x200 | 0x40 | 0x4 | 0x2000 | 0x40000000
-root = Elem("manifest", [(False, "package", T_STRING, PKG), (A, "versionCode", T_DEC, 25), (A, "versionName", T_STRING, "0.25-vr")], [
+root = Elem("manifest", [(False, "package", T_STRING, PKG), (A, "versionCode", T_DEC, 32), (A, "versionName", T_STRING, "0.32-vr")], [
     Elem("uses-sdk", [(A, "minSdkVersion", T_DEC, 32), (A, "targetSdkVersion", T_DEC, 32)]),
     Elem("uses-feature", [(A, "glEsVersion", T_HEX, 0x00030002), (A, "required", T_BOOL, True)]),
     # Meta Quest VR app (2026-11-23): head tracking, and the Khronos OpenXR loader's
@@ -40,6 +41,11 @@ root = Elem("manifest", [(False, "package", T_STRING, PKG), (A, "versionCode", T
                 Elem("category", [(A, "name", T_STRING, "android.intent.category.LAUNCHER")]),
             ]),
         ]),
+        # The game switch (2026-11-24): a window-less activity in a process of its own that waits for the
+        # game's process to end, then starts the game again (it loads the other game's library).
+        Elem("activity", [(A, "theme", T_REF, THEME_NODISPLAY), (A, "name", T_STRING, PKG + ".RestartActivity"),
+                          (A, "exported", T_BOOL, False), (A, "process", T_STRING, ":restart"),
+                          (A, "excludeFromRecents", T_BOOL, True), (A, "noHistory", T_BOOL, True)]),
     ]),
 ])
 open(sys.argv[1], "wb").write(encode(root))

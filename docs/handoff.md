@@ -1789,3 +1789,385 @@ the mitt ball, plus on a bare tracked hand (not coasting) the five fingertips (j
 own radius (0.6-2 cm, else 0.9 cm), pressing anywhere within 3.2 cm of a button's axis. Same rules as v0.24 over all probes:
 held while any probe is within 2 cm above / radius + 2 cm sideways; re-armed only when every probe is 3 cm clear.
 Option plates and sliders still use the mitt ball only.
+
+### 13:25: LOCKED IN; polish before the player APK
+User: "lock in all changes so far. let's go with the polish before finishing the player APK".
+- Fork psxrecomp sys573 231ffe12 "Native Quest VR: GLES/OpenXR scene, hand tracking, dynamic resolution, exit fix".
+- Game repo main 3e63002 "Native Quest VR build: Meta hands, bare-hand controls, 72 fps, player APK tooling" (submodule
+  bumped). game/game.toml's multitap_analog line left out (still a local change). The user pushes, fork first.
+- (Delete permission was granted for F:\FightingMania this session so git can remove its own .lock files.)
+
+### 13:30: v0.26 polish: fingertips on every plate control; carpet baked into a texture (built, not yet run)
+- hand_reach(hnd, glove, frame, x, y, z, ymin): the nearest of the mitt ball and (bare tracked hand, not coasting) the five
+  fingertips (FINGERTIP_R 0.9 cm), returned as a mitt-ball distance so each control keeps its own press/release distances.
+  Used by the hand panel arrows, the plate fold icons (probes from above the top only), the autoplay button, the picture
+  and POP panels. Sliders: a bare hand's index fingertip can take and drag a knob (used when it is on the track).
+- carpet_bake (Android default; FM573_VR_CARPET_TEX=0 = procedural): once, before eye 0's clear, the main shader's own
+  pattern functions (cut from k_fs, h1 .. scatter) draw the carpet into a 2048 x 2048 RGBA8 mipmapped texture over the floor
+  (uv = floor metres, -2.5..2.5 x -1.9..3.0; ~2.4 mm a texel), rgb = dyes, a = fibre tone; trilinear + 4x anisotropy.
+  Mode 4 reads it on unit 2 (u_carpet, u_carpet_r; z = 0 means procedural). Light and blacklight stay live. The bake
+  disables the dynamic-resolution scissor while it draws and restores the eye's target. Log: "[fm_vr] carpet baked into a
+  2048 x 2048 texture in N ms", play log "CARPET baked into a texture". Memory ~22 MB.
+- v0.26 (versionCode 26) md5 57295585dc01826ec35263e5c2253ff7; fm_vr.c f22d092bd13347c146d661c69c60417f, make_manifest.py
+  473a23feb5d7be5012cf55438b5a4b3b (quest_src_s2g edb640914a3f48e97a440c016517903c).
+- Next if the room is still costly: its own lean shader (the uber-shader's register use), the den furniture/walls.
+
+### 14:20: v0.26 profile (pushed: fork 231ffe12, game 3e63002 - the user ran the PowerShell push lines)
+Carpet baked on the headset in 50 ms ("carpet baked into a 2048 x 2048 texture in 50 ms"). Profile after 20 s (hands; the
+user switched from cabinet off / wall screen to cabinet on / monitor during the run; dynamic resolution on, profiler stages
+3/18 excepted): everything 71.5 fps / scene GPU 6.47 ms at image 0.83 | no hands 6.84 | no pads 5.71 | no cabinet body 6.28 |
+no picture/panel 4.67 | NO ROOM 3.33 | no lamps+bake 4.53 | no pop-outs 5.19 | 70% eye 4.69 | clear 0.19.
+=> room now ~3.1 ms at ~85% image (v0.21: 6.4 ms at full size, ~4.6 ms scaled to 85%): the carpet texture saved ~1.5 ms.
+Remaining big parts: room 3.1, picture/panel 1.8, lamps+bake 1.9. Dynamic resolution average ~0.85.
+
+### 14:28: v0.27 the room's own lean program (built, not yet run)
+User: fingertips on the plates "work well", the carpet "looks fine"; go on with the room shader.
+- k_fs gains #ifndef FM_ROOM guards: the room copy leaves out modes 1, 13, 14, 11, 12 (game picture, sprites, layers, CRT,
+  screen-light zones), 3 (marquee dots), 5 (arcade walls), 6 (cut-out art, the only discard left) and the procedural carpet
+  (it reads the baked texture only). The main program is unchanged: its preprocessed text is identical (whitespace aside) to
+  v0.26's. Room copy 7.3 KB vs 11.1 KB; braces/parens balanced in both (checked with cpp -P; no glslang here).
+- gl_setup builds s_rprog from "#version 330 core\n#define FM_ROOM 1\n" + k_fs body; samplers u_tex 0, u_bk 1, u_carpet 2.
+  FM_LOC_LIST / fm_locs: the uniform-location globals saved as s_loc_main and s_loc_room.
+- room_prog_begin (den + baked carpet only): load the room locations, use s_rprog, send the per-eye values again (linear,
+  eye, front 0, blacklight glow, time, fade, bake_bind, profiler stage 16, carpet_bind), reset the lamp cache and send all
+  lamps; room_prog_end restores the main locations and program and resets the cache. FM573_VR_ROOM_PROG=0 = off.
+  Log "[fm_vr] room program ready / not available / off".
+- v0.27 (versionCode 27) md5 517668de852f0f4d66c285369c86e5aa; fm_vr.c 2a2ec9294db6d3af8442011852509c5c, make_manifest.py
+  542ce59e73feca9bc760ffa0e8f507b3 (quest_src_s2h 0050db90e42bbeab6df3d999faf4ddb6).
+
+### 15:20: v0.27 result; v0.28 headset refresh rate option (built, not yet run)
+v0.27 (user: "It looked good"): "[fm_vr] room program ready", carpet baked in 3 ms. Profile after 20 s: everything 70.9 fps /
+7.20 ms at image 0.74, NO ROOM 6.18 ms => the room now ~1.0 ms (v0.26 3.1, v0.21 6.4). All samples: 71.8 fps, 98% at 70+,
+image avg 0.80 (settings differed from v0.26's run, so the image sizes are not directly comparable).
+User: "add an option to change the refresh rate of the headset so I can try 90 and 120hz".
+v0.28 (versionCode 28, md5 f8ecf71725da53db7fb63e301f699e60):
+- Runtime (Android): XR_FB_display_refresh_rate enabled when offered; after session creation the rates are listed and the
+  current one read ("psxrecomp: OpenXR refresh rates: 72 80 90 120 Hz (now 72)"); a request is applied at the start of
+  events() on the XR thread ("refresh rate N Hz asked (result)"); XR_TYPE_EVENT_DATA_DISPLAY_REFRESH_RATE_CHANGED_FB
+  updates it ("refresh rate A -> B Hz"). API psx_openxr_refresh_rates / _refresh_rate / _request_refresh_rate, mod API
+  psx_mod_openxr_refresh_rates(out, max) / psx_mod_openxr_refresh_rate() / psx_mod_openxr_request_refresh_rate(hz).
+- fm_vr.c: PICTURE > REFRESH RATE steps through the offered rates (sorted), shows "N HZ" (or HEADSET when unknown), saved as
+  "refresh N" in vr_settings.txt and asked again at start; FM573_VR_HZ for one run; play log "REFRESH RATE ...", PERF lines
+  end "hz N". Dynamic resolution relearns the display period when the rate changes. Note: at 90 Hz the frame budget is
+  11.1 ms, at 120 Hz 8.3 ms; dynamic resolution still stops at 70%, so 120 may miss frames; the game itself stays 60 fps.
+- quest_vr.ps1 (27b8f42845b3a27ed4bea3d1bba259ea): -Hz N.
+- Sources (quest_src_s2i 6c9e0ca71793461e46ee6e9f78bd46f6): fm_vr.c e854d0713006408e1de3e4432c833233, make_manifest.py
+  5d04b764f16c65a92759b43527ded0ec, psx_openxr.c df658338920e46980d8e84e918f46063, gpu_gl_renderer.c
+  31c418639c8cf82a99acd49cbbdb4308, psx_openxr.h e5f97c530e192f0dc2dc3686bef7fa84, mod_plugins.h b171f8c73439ed4d340a8d05a0867150.
+
+### 16:12: 90 Hz result; v0.29 (performance levels, lower dynres floor at 90/120, ROOM HEIGHT slider); Punch Mania 2 needs its CHD
+v0.28 at 90 Hz (user: "it can't keep up"): rates offered 72 80 90 120; at 90 Hz 79.9 fps avg, only 48% of samples at 88+,
+image pinned at the 70% floor, scene GPU just 6.3 ms of the 11.1 ms budget, scene CPU ~8 ms (waiting on the GPU), and the GAME
+fell to 53.6 fps (60 at 72 Hz). 120 Hz: 113 fps avg, 42% at 118+, game 49 fps. => the whole GPU (game renderer + scene +
+compositor) is the limit, not our scene alone. The runtime had never asked the Quest for higher clocks.
+v0.29 (versionCode 29, md5 cb7ec244ce92c8a02a8d0a8a7f9f3571):
+- Runtime: XR_EXT_performance_settings: CPU and GPU SUSTAINED_HIGH after session creation (PSX_XR_PERF=boost / default).
+  Log "OpenXR performance level sustained high: CPU r, GPU r".
+- Dynamic resolution's smallest size follows the rate (unless FM573_VR_DYNRES_MIN): 70% at 72/80 Hz, 60% at 90, 55% at 120.
+- ROOM HEIGHT slider (user asked: "a slider to the right of the pad slider that sets the room height"; asked: floor level):
+  a fifth plate on the right (plate 8, beyond PADS; PLATES 9, plate_side()/plate_slot() in fm_vr_model.h, plate_at/
+  plates_layout/plate_centre_x/fm_model_plate use them; plates_folded saved < 512), slider 4 at SLIDER_X5, green knob,
+  label "ROOM / HEIGHT". It sets the floor adjust over -0.60..+0.60 m; the room only moves when the knob is let go (the plates
+  move with the room). Log "ROOM HEIGHT slider: floor +x.xx m". The menu's FLOOR ADJUST and the both-grips move stay.
+- Sources (quest_src_s2j b02ddf7e7727df37ecdc41ca11831cc9): fm_vr.c 5f8a47681eeff21f617ab6b84c6554b0, fm_vr_model.c
+  0ac2c097a0d811339822f2e563fd17ce, fm_vr_model.h 78b0377650950810118821c3bf11dc89, make_manifest.py
+  94d926dd213e2100549087404f2b5460, psx_openxr.c 3530595c1d11ca73c02c9343595f62db.
+PUNCH MANIA 2: the user added tools\gamefiles\pnchmn2.zip (gqa09ja.27m / .31m 2 MB flash pages, gqa09ja.u1 cartridge
+EEPROM, gqa09ja.u6 id). MAME's pnchmn2 also needs the disc CHD a09jaa02 (marked BAD_DUMP), the set is MACHINE_NOT_WORKING
+in MAME, and its machine adds a 64 MB PC card in slot 2 (pnchmn2 = pnchmn + pccard2_64mb). The game program comes from the
+disc (as MAIN_EA.DAT did for Fighting Mania), so nothing can be done without the CHD. A second game is a project of its own:
+dump check in MAME, program extraction, a second static recompilation (~380 shards), runtime573 card-2 support, test,
+then a game switch (separate data + generated code; e.g. two builds or both in one runtime chosen at start).
+
+### 16:22: v0.29 result; v0.30 (FLOOR ADJUST handle, cabinet body on the lean program); Punch Mania 2 disc read
+v0.29 at 90 Hz (user: "felt a little better", thought cabinet off held 90 more): "OpenXR performance level sustained
+high: CPU 0, GPU 0" (accepted). Split by the cabinet setting: CABINET OFF 88.1 fps avg, 84% of samples at 88+, game 59.9 |
+CABINET ON 79.0 fps, 56%. Image ~0.62 either way. So the cabinet body in the big shader was the cost.
+v0.30 (versionCode 30, md5 2f983c396ade0f37d1f322225f29e72d; fm_vr.c 3f3dcb9c6c9e215f5927378895744ff3, make_manifest.py
+aae4491c53e044dd87c07eceaf86bfa4, quest_src_s2k a121e4807a48d4d4cff8168290a6c633):
+- room_prog_begin(for_room): 0 = the cabinet body (mode 0) also draws with the lean FM_ROOM program (needs only s_rprog);
+  1 = the room (den + baked carpet). SPEC_PAINT is sent to it.
+- The ROOM HEIGHT slider is now "FLOOR / ADJUST" and a handle (user: "rename it floor adjust and make it adjust the floor
+  height in real time just like when I use the grips"): take the knob, the floor follows the hand's height in XR space 1:1
+  at once (s_floor_grab_y / s_floor_grab_adj, clamped +-1.5 m), the plates move with it so the knob stays under the hand; a
+  tick every 2 cm; let go and it rests mid-track. Log "FLOOR ADJUST handle: floor +x.xx m".
+PUNCH MANIA 2 (the user added tools\gamefiles\a09jaa02.chd, 103.6 MB, CHD v4): read in the cloud with libchdr (the fork's
+vendored one; ~/chd/dump.c writes 2048-byte sectors): track 1 MODE1 57,694 frames + track 2 AUDIO 2,850 frames; ISO9660 with
+CARD1.DAT 32 MB (lba 21), CARD2.DAT 64 MB (lba 16405), MAIN.DAT 16 MB (lba 49173), PSX.EXE 366,592 (the installer).
+MAIN.DAT starts "GQA09\0 JAA" with the PS-X EXE at 0x24 (same layout as MAIN_EA.DAT): pc 0x80010008, text at 0x80010000,
+0x130800 bytes; EXE (header + text) 1,249,280 bytes, SHA1 002407186f9b2395ad64178271f3d6587f2bdf75. Built in
+"D:\sys573\hokuto2\" with the same Konami/PsyQ libs (ATAPI lib Jun 29 2000); has HOKUTO2 (NORMAL) and (NETWORK) modes.
+Reuse: 700B01 BIOS + its recompiled code, runtime573 (flash banking already decodes device 2 = card slot 2), the fork,
+setup's CHD reader, tools/gen_game_seeds.py (takes any EXE), the whole VR/Quest layer. New: card slot 2 (64 MB) in the
+runtime, a second game.toml + seeds + recompile (~1.25 MB text), PM2's own addresses for fm_board.c's game hooks
+(warning skip, free play byte, attract states: 24 FM-specific addresses today) and the pop-out sprite rules, setup pins
+for PM2's files, and the switch (likely a second libmain-style library chosen at start on the Quest, a second exe on PC).
+MAME lists pnchmn2 as NOT WORKING with a BAD_DUMP disc: why is the first thing to find out.
+
+## SESSION END 2026-11-24 16:35 - state for the next session (Punch Mania 2)
+
+v0.30 RESULT (user: "better but there were still a few frame drops"): 90 Hz CABINET ON 84.5 fps avg, 59% of samples at
+88+ (v0.29: 79.0 / 56%); CABINET OFF 89.9 fps, 100% at 88+. At 72 Hz everything holds (v0.27: 98% at 70+). The FLOOR
+ADJUST handle was used (8 log lines). Exit clean ("audio closed at exit").
+
+This session (Quest refinement, all four goals): see the entries above from "SESSION 2026-11-24 (2)". In short:
+- Steady 72 fps in fights: Meta's hand mesh, dynamic resolution (v0.22), carpet baked into a texture (v0.26), a lean shader
+  program for the room (v0.27) and the cabinet body (v0.30), CPU/GPU sustained-high clocks (v0.29). Refresh-rate option
+  72/80/90/120 (PICTURE > REFRESH RATE, quest_vr.ps1 -Hz). 90 Hz holds with the cabinet off; with it on ~84 fps.
+- Bare hands: Meta's palm-pinch menu gesture, touch menu with cursor/hover/sounds/hold-to-repeat, coin/test/recentre on the
+  GAME page, simultaneous hands + controllers, lit hands, punch lead/coast, fingertips on the cabinet buttons (no double
+  presses) and on every plate control, FLOOR ADJUST handle on a fifth right plate.
+- Exit crash fixed (all of SDL's audio closed in an atexit handler).
+- Player APK built (release key, icon, bundled files, import folder with SHA-256 checks, install_to_quest, README with
+  SideQuest steps) but NOT YET TRIED on the headset (needs a fresh install, which wipes the app's data).
+
+COMMITS: locked in at 13:25 (fork sys573 231ffe12, game main 3e63002; pushed by the user). Everything since (v0.26-v0.30:
+fm_vr.c, fm_vr_model.c/.h, make_manifest.py, psx_openxr.c refresh rate + performance levels, gpu_gl_renderer.c, psx_openxr.h,
+mod_plugins.h) is on the PC UNCOMMITTED; commit only when the user says "lock it in". game/game.toml's multitap_analog line
+must never be committed. Latest APK work\quest\FightingManiaVR.apk = v0.30 (2f983c396ade0f37d1f322225f29e72d).
+
+Cloud build (gone with the container): rebuild as in "09:20: cloud build rebuilt" above (tarballs in work\tmp, PC files over
+them, FM_NDK_KIT in the environment), APK with port/android/build_apk.sh [dev|release] (needs the bundle files staged:
+work\tmp\bundle\game.toml from `git show HEAD:game/game.toml`, psxrecomp\bios\700B01.toml, work\assets_test\*; keys in
+work\quest\keys). Note: device_commit_files often lands an APK late: always re-check the md5 and resend.
+
+NEXT SESSION: PUNCH MANIA 2 (t1001). Known so far (16:22 entry above): a09jaa02.chd read; MAIN.DAT / CARD1.DAT 32 MB /
+CARD2.DAT 64 MB / PSX.EXE; program GQA09 JAA at MAIN.DAT+0x24 (pc 0x80010008, text 0x130800); extracted to
+work\pm2\GQA09_JAA_main.exe (d0663bfbdcc76f5d96846747f6be87e3, SHA1 of header+text 002407186f9b2395ad64178271f3d6587f2bdf75),
+CHD reader work\pm2\chd_dump.c (bb0a6ad72cd2399697d90b84abaca905; libchdr from psxrecomp/third_party). tools\gamefiles\
+pnchmn2.zip has the cartridge (gqa09ja.u1 EEPROM, .u6 id) and two 2 MB flash pages (.27m/.31m). MAME: pnchmn2 = pnchmn +
+pccard2_64mb, NOT WORKING, disc BAD_DUMP. Plan:
+ 1. Why MAME calls it not working (MAME source/notes, the network mode, the dump) - and try it in the user's MAME 0.289.
+ 2. Card slot 2 (64 MB) in runtime573 / the fork's board hook; check the onboard + card page decode for device 2.
+ 3. Second game folder (game_pm2/: game.toml with id GQA09-JAA, entry 0x80010008, text 0x130800; seeds from
+    tools/gen_game_seeds.py on the PM2 EXE), recompile, boot in a flat window on the PC (setup support for PM2's files).
+ 4. Find PM2's own addresses for fm_board.c's game hooks (warning skip, free play, attract states) and the sprite rules,
+    or make those hooks per game; the pads, lamps, motors and marquee should be the same hardware.
+ 5. The switch between the two games (PC: second exe or launcher choice; Quest: second game library in the APK chosen at
+    start, a GAME option in the pause menu that restarts into the other one).
+Smaller open items: 90 Hz with the cabinet on (~84 fps; next lever: game picture 1x above 72 Hz, or more of the scene on the
+lean program); the player APK test; launcher issues (t1102).
+
+## SESSION 2026-11-24 (3): Punch Mania 2 (t1001)
+
+### 16:50: why MAME says "not working" / "bad dump"; card slot 2; PM2 set up as a second game (built on the PC: NOT YET)
+GOAL 1 - MAME's labels (source read: mamedev/mame tag mame0289, src/mame/konami/ksys573.cpp):
+- NOT WORKING: `pnchmn2` has the same flags and comment as every Fighting Mania set, `MACHINE_IMPERFECT_SOUND |
+  MACHINE_NOT_WORKING ... /* artwork/network */`. fghtmn carries it too and installs and plays in the user's 0.289, so it is
+  a driver-wide caution (pad artwork, the network mode), not a fault found in this game.
+- BAD_DUMP disc: 114 of the 173 discs in ksys573.cpp carry it, Fighting Mania's 918xxb02 included. a09jaa02.chd is CHD v4
+  with the old track metadata (CHTR, "TRACK:1 TYPE:MODE1 SUBTYPE:RW_RAW FRAMES:57694" + audio 2850); MAME flags discs
+  ripped that way (mametesters 04953). The user's CHD header SHA1 = MAME's b085fbe76d5ef87578744b45b874b5f79147e586.
+- The user's pnchmn2.zip is the pre-0.260 set: gqa09ja.u1 CRC e1e4108f (MAME 0.200-0.230 list it), 0.260+ want 5923bba3.
+  The two files differ ONLY in the X76F041 configuration registers at offset 28: 00 00 ac 00 -> ff ff 20 09 (found by
+  trying it: the patched file has MAME's CRC and SHA1 97b09977...). .27m/.31m/.u6 match 0.289.
+- Machine: pnchmn2 = pnchmn + `pccard2_64mb`, which is NOT one card: KONAMI_DUAL_PCCARD (bus/pccard/konami_dual.cpp,
+  "Konami Dual PC Card Adapter (PWB0000085455)"), two 32 MB Fujitsu cards (slots 3 and 4) picked by bit 24 of the word
+  offset = one flat 64 MB space in the slot-2 window (banks 0x20-0x2F). The install writes card 1, then cards 3 and 4.
+- MAME test files made: tools\mame\roms\pnchmn2.zip (u1 in the 0.289 form, md5 af611291110fb51c7b89aac95e211dac; the
+  original in tools\gamefiles is untouched) and roms\pnchmn2\a09jaa02.chd. Run: `.\mame.exe pnchmn2 -window -nothrottle`,
+  F3 after the install. RESULT: not yet reported. When nvram\pnchmn2 exists, compare its chips with data573_pm2 (the
+  authoritative check of card1/card2; chip names to be read from that folder).
+- scan573.py on the PM2 EXE: 1758 functions, 448 hardware refs, the SAME device regions as Fighting Mania (no new board).
+
+DISC FILES (corrected): work\pm2\chd_dump.c had a bug: it took any sector starting 00 FF for a raw one, which is wrong on
+a cooked MODE1 disc and corrupted CARD1.DAT (MAIN.DAT and CARD2.DAT were not affected). Fixed (track type from the
+metadata, full 12-byte sync; md5 26dfadaec94fd895e9668ea0739ae688). Right values:
+  MAIN.DAT  16 MB md5 2db019bea3a25ddd7c690bcd29e49d5b (573 CRC at 0x20 = 8e86a4e7, matches the program)
+  CARD1.DAT 32 MB md5 caedb549487b5f4d978d8830a0d69a80   CARD2.DAT 64 MB md5 3280f9621f50b0b11068e45bca038c15
+  PSX.EXE 366,592 md5 98a6304742314b4f8b2e365398334fea (the installer). Both cards start "VAGp" + "\data573\punch2\".
+The fork's ISO reader had the matching bug: ISOReader::ReadSector took cooked MODE1 CHD frames at offset 16. Fixed in
+psxrecomp/runtime/src/iso_reader.cpp (MODE1 / MODE2_FORM1 offset 0, MODE1_RAW 16, MODE2 / FORM_MIX 8, MODE2_RAW 24;
+md5 25b3edc273613a55d4f9429607ee11a4, the file has CRLF line ends). Fighting Mania's disc is MODE2_RAW: unchanged.
+
+GOAL 2 - card slot 2: runtime573 sys573_config gains card2 / card2_size (up to 64 MB, device 2 pages 0-15; card detect
+IN1 bit 27 was already wired). New test test_card2 (all 16 pages, both window ends, card 1 past 32 MB, device 3, size
+refusal): "all runtime573 tests passed" (gcc, Linux). Nothing in the fork needed changing for the card.
+
+GOAL 3 - second game (all written on the PC through the device shell; md5s below):
+- game_pm2/: game.toml (id GQA09-JAA, entry 0x80010008, text 0x130800, out_stem pnchmn2, debug port 4371, title
+  "Punch Mania 2 VR"; 2fd1ac02ab37931532cbda2759d94b7b), seeds.txt (2,400 seeds from tools/gen_game_seeds.py;
+  8b58975e3bd2bbd4aab8d0633ea9373f), .gitignore (generated/), GQA09_JAA_main.exe (the user's, gitignored).
+- data573_pm2/ (gitignored, added to .gitignore): main_flash.bin, card1.bin, card2.bin = the three disc files above;
+  cart_eeprom.bin = gqa09ja.u1 in the 0.260+ form (1f45f32443417ce95ccf53114c702e31), cart_id.bin, h8_response.bin (same
+  as Fighting Mania's), m48t58.bin all zeros (Fighting Mania sets a blank one up itself; PM2 not yet known).
+- port/CMakeLists.txt: -DFM_GAME=fm|pm2 (default fm). pm2 = game_pm2/, data573_pm2/, PunchMania2VR.exe, port 4371,
+  define FM_GAME_PM2. One build folder per game: build\port (fm, untouched cache) and build\port_pm2.
+- port/fm_board.c: FM_GAME_PM2 -> loads card2.bin (64 MB), label "GQA09 JAA", board-data check with PM2's hashes, and
+  FM_HAS_GAME_HOOKS 0: the warning skip and the free-play hold are OFF (they write to Fighting Mania's RAM addresses).
+  New FM573_FAST_BOOT_FRAMES (fast-boot length; PM2's boot check covers 112 MB, length not measured). Log line
+  "[fm573] board: GQA09 JAA, data in ... (cards 1 and 2)". Syntax-checked for both games with stub SDL headers.
+- port/fm_dump_ids.h: PM2_ID_* (u1 new + old SHA-256, MAIN/CARD1/CARD2, CHD SHA1, EXE 1,249,280 bytes
+  be9bb52397abf441b8abbe76183d50c4baf2a9d7ba2940b82da81acef52a362e).
+- port/fm_setup.cpp: `--game pm2` (pnchmn2.zip, sys573.zip, a09jaa02.chd -> main_flash/card1/card2/cart/h8/BIOS +
+  GQA09_JAA_main.exe); accepts the old u1 and writes the current form with a note. Built and run on Linux against the
+  user's files: PM2 "Setup complete", output identical to data573_pm2; Fighting Mania setup still "Setup complete".
+- New in F:\FightingMania: build_pm2.bat (recompile if game_pm2\generated is empty or "regen", configure build\port_pm2
+  with -DPSX_OPENXR=ON -DFM_GAME=pm2, build; logs in work\pm2), play_pm2_flat.bat (console to logs\console_pm2.txt),
+  setup_pm2_test.bat (setup --game pm2 into work\setup_test_pm2).
+- md5: fm_board.c 2361f9abe50151dcdcbe7646038124b8, fm_setup.cpp b44c932e68475474aab3ba34bd05b1a1, fm_dump_ids.h
+  319213272a3571dbc49039d1f4cf91e5, port/CMakeLists.txt 3a74370acc04421a3181607992c210fb, sys573.c
+  30a5fa9036f66c5eb36a4558b4851541, sys573.h b6f4522740dce6ebee9ce3dedf1380d7, test_sys573.c
+  136a89e928592132f3f2755de5e00244.
+NOT YET DONE ON THE PC: build_fm.bat (Fighting Mania must still build and play: fm_board.c, sys573, setup changed),
+build_pm2.bat (first recompile of PM2 with strict = true, first full build), play_pm2_flat.bat (first boot). Unknowns
+for the first boot: whether the 2,400 seeds cover the program (strict recompile / dispatch misses), the cartridge check
+with this EEPROM, the blank RTC, the card flash IDs, and anything the "network" mode touches.
+All of this is UNCOMMITTED (with v0.26-v0.30). The fork now has one more changed file (iso_reader.cpp).
+
+GOAL 4 - plan for the switch (to be agreed with the user; nothing built):
+- PC: two programs, FightingManiaVR.exe and PunchMania2VR.exe, each with its own generated code and data folder (the
+  recompiled code is static, so one process cannot hold both without name clashes: both programs load at 0x80010000).
+  A GAME line in the VR pause menu (and the launcher) writes the choice to the settings file and restarts into the other
+  exe; start scripts pick the saved game. Setup runs once per game (`--game pm2`), each into its own data folder.
+- Quest: one APK with two game libraries (libmain.so = Fighting Mania, libmain_pm2.so = Punch Mania 2); the Java
+  activity reads the saved choice before loading the library; the pause menu's GAME line saves it and restarts the
+  activity. Import folder gets a pm2 sub-folder with its own SHA-256 list. APK grows by about one game library.
+- Shared and unchanged: BIOS + its recompiled code, runtime573, the fork, the whole VR layer (cabinet, pads, hands,
+  menu). Per game: fm_board.c's hooks (PM2 addresses to find: warning skip, free play, attract states), the pop-out
+  sprite rules, marquee/cabinet art choice, RTC file (m48t58.bin per game in the user folder).
+
+### 18:40: first PC builds; PM2 start refused by the marquee mod (fixed, not yet rebuilt); MAME install matches
+- User ran the hand-off: build_fm.bat OK; build_pm2.bat OK (recompile strict: 247 shards, 4,250 dispatch entries;
+  PunchMania2VR.exe linked). User agreed the switch plan (goal 4 as written above).
+- play_pm2_flat.bat did not open a window: "cannot launch with selected mods: package does not target this game/image:
+  fm.marquee" / "start refused (mods)". The preloaded mod's manifest only named GQ918-EAA. Fix: a second
+  `[[target]] game_id = "GQA09-JAA"` in port/mods/preloaded/packages/fm.marquee/1.0.0/manifest.toml
+  (md5 b474360337fb90b456c9eaf0b0ccc8e0). The mod catalog is staged at build time: build_pm2.bat again, then play.
+- MAME 0.289 installed pnchmn2 (nvram\pnchmn2 written). Its chips, interleaved (Nl even / Nu odd; slot3 then slot4),
+  are IDENTICAL to data573_pm2: main_flash 2db019be..., card1 caedb549..., card2 3280f962.... So setup's disc-file route
+  is right for PM2 too. The cartridge EEPROM after MAME's run differs from ours in one byte: offset 30 (CR register)
+  0xAC instead of 0x20, i.e. the installer/game rewrites the configuration register itself. MAME's m48t58 after the
+  install starts "GQA09", 0x20, "JAA" (6,926 non-zero bytes); ours is blank: watch for an RTC complaint at first boot.
+  Whether MAME reached the game after F3: not yet reported by the user.
+
+### 18:55: PUNCH MANIA 2 BOOTS AND RUNS in a flat window on the PC (user: "it ran well")
+console_pm2.txt: "[fm573] board: GQA09 JAA ... (cards 1 and 2)", "bios phase: end=game_entry frame=355", then 11,591 frames
+(3 min 13 s) until the window was closed (exit_origin sdl_window_close). No flash write complaints, no fatal halt, no
+interpreter fallbacks (midblock_count 0), and the blank RTC was accepted (no complaint logged). So the 2,400 seeds, the
+cartridge EEPROM in the 0.260+ form, card slot 2 and the blank m48t58 all hold. Goals 1-3 of this session are done.
+New: F:\FightingMania\play_pm2_vr.bat (PM2 in PC VR; FM573_ASSETS=repo\data573 for the models, settings and RTC in
+data573_pm2; console logs\console_pm2_vr.txt): NOT YET RUN. In VR the FM-only hooks stay off; the pop-out sprite rules
+are Fighting Mania's and may pick the wrong sprites or none in PM2 (POP plate: set GOOD / COMBO to 0 if so).
+NEXT: (a) PM2 in PC VR; (b) the switch, as agreed (PC first: GAME line in the pause menu that saves the choice and
+restarts into the other exe; then the Quest's second game library); (c) PM2's own addresses for warning skip / free
+play / attract states and its sprite rules.
+
+### 19:10: PM2 in PC VR works (user: "ran pretty well... played very nicely"); slow startup fixed (not yet rebuilt)
+play_pm2_vr.bat, play log play_20261124_185647.txt (446 s, 26,073 frames, 120 Hz steady): cabinet, pads, hands, plates,
+FLOOR ADJUST all worked with PM2. User: "the startup was slow and some of the 3d effects we built didn't work as you
+predicted". Startup: the fast boot ended at frame 2,850 (Fighting Mania's length) but PM2's boot runs to about frame
+8,300 (first Start lamp blink at f8300, 119.5 s into the log): 91 s of the boot at normal speed. Fix: fm_board.c
+FM_FAST_BOOT_DEFAULT per game (pm2 8250, fm 2850; FM573_FAST_BOOT_FRAMES still overrides); md5
+0c7f5e5d0186e416074de1bd99319c15. Needs build_pm2.bat. 3D effects: the pop-out GOOD / COMBO rules (set to 2 = move in this run) are
+Fighting Mania's sprite rules; PM2 needs its own (census run: play_vr_census.bat equivalent for PM2 to be made).
+
+### 19:35: the game switch, PC side (written, NOT YET BUILT OR RUN); user chose the switch before PM2's polish
+- port/fm_vr.c (md5 ccb76279ae536d34b6498f925efcf92a): GAME page gains MI_SWITCH_GAME, "PLAY PUNCH MANIA 2" in the
+  Fighting Mania build and "PLAY FIGHTING MANIA" in the PM2 build (FM_GAME_PM2). First press arms it ("SURE? PRESS
+  AGAIN"; any other line or reopening the menu disarms), second press: writes "fm" / "pm2" into $FM573_SWITCH_FILE,
+  creates "<file>.go", saves the settings, closes the menu and pushes SDL_QUIT (the runtime's own window-close path).
+  Without FM573_SWITCH_FILE the line shows no value and only logs "GAME SWITCH: not available". Log "GAME SWITCH: next
+  game ...", console "[fm_vr] game switch: ...". fm_vr.c could not be syntax-checked here (needs GL/SDL headers).
+- port/fm_board.c (md5 c5923bb7009c2bb71ada9a535a1d5616): FM_RTC_USER_NAME: in $FM573_USER the PM2 build keeps its RTC
+  as m48t58_pm2.bin, so both games can share one user folder. FM_FAST_BOOT_DEFAULT (see 19:10).
+- F:\FightingMania\play_vr_games.bat (md5 2c7c4129376727352d3f09acb20afb08): loop: reads work\game_choice.txt
+  (fm default; argument fm / pm2 sets it), starts that game's exe, and starts again while "<file>.go" exists. Fighting
+  Mania runs exactly as play_vr.bat; PM2 runs with FM573_ASSETS and FM573_USER = repo\data573 (shared vr_settings.txt
+  and models; scores in data573\m48t58_pm2.bin, saved because FM573_USER is set).
+- To do on the PC: build_fm.bat, build_pm2.bat, play_vr_games.bat; switch both ways.
+- Then: Quest (second game library libmain_pm2.so, the activity reads the choice file and restarts), release layout
+  (launcher / start script per game, setup --game pm2), then PM2's hooks and sprite rules.
+
+### 20:10: PC switch WORKS (user: "the switching worked, although going out of the room really breaks the illusion");
+### options window no longer clips into things; the Quest side of the switch (v0.31, building in the cloud)
+User: the switch works on the PC; leaving the room on a switch breaks the illusion: to work on AFTER the Quest test.
+User asked: "the options window can clip into things. Please make it pop out in front of something if it was going to clip".
+- MENU PLACEMENT (port/fm_vr.c): the fixed meshes' positions are now also kept on the CPU (fm_coll: cabinet, topper,
+  room + den furniture + posters, walls, each plate; coll_add at upload). menu_open calls menu_clear_dist: the pyramid
+  from the eye through the panel's edges (backing + 1 cm) at MENU_DIST (0.60 m, 8 cm below eye level), every triangle
+  clipped to it (Sutherland-Hodgman, 5 planes incl. f > 2 cm), nearest point kept; plus boxes for the game picture (all
+  screen modes), the floating tube's casing and the pads' sweep (x +-RECESS_HALF, SHELF_H..RECESS_TOP_H, 25 cm in front
+  of the pad plane). Hands and gloves are left out. The panel goes to min(0.60, hit - MENU_GAP 0.045) and is scaled by
+  d / 0.60 (s_menu_w; drawing and touch use it), so it keeps its apparent size. Below MENU_NEAR 0.30 m it stays at 0.30
+  and is drawn without the depth test (s_menu_ontop). Log "MENU placed 0.44 m ahead (something at 0.49 m), N ms".
+  Tested in a Linux harness on the real cabinet + den meshes (40k vertices, cabinet frame): facing the cabinet at the
+  play spot: hit 0.485 -> panel 0.44 m (before: 0.60, inside the marquee); 1 m back: 0.60 (clear); facing the right wall
+  from 0.4 m: 0.34 m; nose 15 cm from a wall: 0.30 m on top. Not yet tried in the headset.
+- QUEST SWITCH (versionCode 31, "0.31-vr"):
+  - Two libraries in one APK: lib/arm64-v8a/libmain.so (Fighting Mania, ~/qb) and libmain_pm2.so (Punch Mania 2,
+    ~/qb_pm2/libmain.so renamed; build_apk.sh adds it when present, plus assets/fm/game_pm2/game.toml).
+  - FightingManiaActivity.java (0511147fa6da471dac526fc348a07739): reads files/user/game_choice.txt; "pm2" starts PM2
+    if libmain_pm2.so is in the APK and its files are in place, else Fighting Mania (logged). getLibraries() = main /
+    main_pm2, --bios data(_pm2)/700b01.22g, --game game(_pm2)/game.toml, FM573_DATA data(_pm2), FM573_SWITCH_FILE =
+    user/game_choice.txt. Import: PM2's nine files (setup --game pm2) in import/pm2/ with their own SHA-256 pins;
+    STATUS.txt covers both games. logs/console_last.txt is renamed console_prev.txt at each start (a switch keeps the
+    first game's console). switchGame() (called from native) starts RestartActivity with this process's pid.
+  - RestartActivity.java (new, d8d80a73bc64fd7d49773d842bb22acd): no window (Theme.NoDisplay), own process ":restart",
+    not in recents; waits until /proc/<pid> is gone (up to 4 s, then kills it), starts FightingManiaActivity with
+    NEW_TASK | CLEAR_TASK, finishes and exits. (The ProcessPhoenix pattern: a new process is needed because both games'
+    recompiled code is static code for the same addresses.)
+  - make_manifest.py (c1557f5dc998cd50a4190b506eab23b8) declares it; axml.py (873cdb11cae65da288d125e712e11315) gains
+    the process / excludeFromRecents / noHistory attribute ids.
+  - fm_vr.c game_switch on Android: after writing the choice, calls the activity's switchGame through JNI
+    (SDL_GetAndroidJNIEnv / SDL_GetAndroidActivity); if that fails it puts the choice back and does not quit; then
+    SDL_QUIT as on the PC (the runtime's exit path: audio closed, RTC saved). fm_vr.c md5 fb29e131322c7f6121bb979143cf230e.
+  - work\quest\quest_vr.ps1 (d2e229b44b805fc0b9556643982371c7; the v0.30 one kept as quest_vr_v030.ps1): also copies
+    repo\data573_pm2 + game_pm2\GQA09_JAA_main.exe + 700b01.22g into files/data_pm2 and files/game_pm2 when they are
+    there; -Game fm|pm2 writes the starting choice; the wait loop allows up to 8 s with no app process (a switch);
+    pulls console_quest_prev.txt and play_quest_prev.txt too.
+- CLOUD BUILD rebuilt this session: ~/q = q_src.tgz + q_game.tgz + work\tmp\q3\q_delta_s3.tgz (cc1eecceabfda095465dca6fb0ab4d92:
+  every source file changed since q_src.tgz, RestartActivity.java, game_pm2/game.toml, game/game.toml from HEAD) +
+  q_game_pm2.tgz (e97e5821495fa43ffd8a8519c02a9172, PM2's generated C). ~/ndk as before, deps cloned again. Configure
+  as at 09:20 with -DFM_GAME=fm -> ~/qb and -DFM_GAME=pm2 -> ~/qb_pm2 (FETCHCONTENT_SOURCE_DIR_PSX_OPENXR_SDK =
+  ~/deps/openxr/psx_openxr_sdk-src). Java: javac --release 11 (SDL 3.4.10's org/libsdl/app + both activities), d8
+  --min-api 32 -> ~/apk/java/dex/classes.dex (106,416 bytes).
+- BUILT: ~/qb/libmain.so 53,525,976 (Fighting Mania), ~/qb_pm2/libmain.so 42,040,200 (PM2), no errors, both export
+  SDL_main; full builds about 10 min each on 2 cores. APK v0.31 (dev key, same as v0.30: installs over it and keeps
+  files/user), 36,681,176 bytes, md5 1972ae9f10bfe5a065be1eb9ca9dd55f, in work\quest\FightingManiaVR.apk (checked on
+  the PC). v0.30 kept as work\quest\FightingManiaVR-v0.30.apk (2f983c396ade0f37d1f322225f29e72d).
+  NOT YET RUN on the headset.
+
+### 20:55: Quest switch WORKS (user: "Switching worked"); v0.32: controllers, coin button, PM2 free play (built, not yet run)
+User on v0.31: "The left quest menu button should open the options menu. The options menu should be navigable with the
+controllers. There needs to be a way to insert coins without going into the menu, make the red button down where the coin
+slot is an insert coin button. Also free play on [Punch Mania 2] isn't working."
+- CONTROLLERS: play_quest.txt showed "left/right hand: hand tracking ON/off" flickering several times a second while
+  the controllers were held, and a tracked hand's buttons, triggers and sticks are scrubbed (scene_draw), so the Menu
+  button and the sticks never arrived. Fixes:
+  - fm_vr.c controllers_vs_hands(): per hand, a controller used in the last CTL_HOLD_MS 3000 (any button, trigger or
+    grip > 0.10, stick > 0.25; not while the hand's aim state shows a pinch, the system gesture or Meta's menu gesture,
+    which the Quest turns into made-up presses) holds that hand: its joints are ignored (hj.active and s_hj.active set
+    to 0), so no scrub, no palm-placed glove, no touch menu for it. Log "left controller in hand: hand tracking ignored
+    for this hand" / "... left alone: hand tracking may take over".
+  - psx_openxr.c (fork; md5 7bc171a26ae2d6561bbc01620029ca8f): XrHandTrackingDataSourceStateEXT chained into
+    xrLocateHandJointsEXT when the data-source extension is on; a hand whose state is active with a source other than
+    UNOBSTRUCTED is not reported as a tracked hand.
+- COIN BUTTON (fm_vr.c): the coin-slot lamp is now a red push button (COIN_BTN_X -0.002, Y 0.581, on the coin door face
+  z -(LOWER_DEPTH + 0.0105), 3.4 cm across, 1 cm proud, a dark ring), pressed along -z by the mitt ball or a fingertip
+  (same probes as Start/Select), sinks 8 mm and lights while held, re-arms 3 cm clear. A press = s_coin_request++ (a
+  6-frame coin pulse, as Y / the menu's INSERT COIN), click + buzz, log "COIN (coin button, left/right hand)". Only with
+  the cabinet shown. Not in the pause menu's placement shapes (it is on the cabinet body, which is).
+- PM2 FREE PLAY (fm_board.c, md5 1c65e6a6de6397ad7fd8c765da2d1684): PM2's byte is 0x80377EEB. Found by reading the EXE:
+  the "FREE PLAY" string 0x800D4B04 is used only by 0x800705B8, in the credit-line routine 0x8007054C (lui 0x8037;
+  lb 0x7EEB), which is Fighting Mania's 0x80066E40 instruction for instruction; the byte has the same four readers as
+  0x801DAB02 in Fighting Mania (COIN OPTIONS copy 0x80056C90, coin/start logic 0x80060F18, credit lines 0x80070550 and
+  0x80070898). FM_FREE_PLAY_ADDR per game; in PM2 the byte is held from frame 8,400 on (after the boot; its top state
+  word is not known yet). The warning skip stays Fighting Mania only.
+- fm_vr.c md5 5394017272af4b9d75980eedce255d5b; make_manifest.py versionCode 32 "0.32-vr" (63ded40bc08a35afe0ad7c9a751c72d8).
+  APK v0.32 md5 e2ac99530dcf5f73bca661d8cc96ef71 (36,685,271 bytes) in work\quest\FightingManiaVR.apk; v0.31 kept as
+  FightingManiaVR-v0.31.apk. The PC builds need build_fm.bat + build_pm2.bat for all of this (and the menu placement).
+NEXT (user): leaving the room on a switch breaks the illusion; then PM2's warning skip and pop-out sprite rules.
+
+### 21:05: v0.32 works (user: "those changes worked, lock them in"); LOCKED IN
+Fork psxrecomp573 sys573 23684a11 "Quest: refresh rate + performance levels, held controllers win over hands, cooked CHD
+reads" (v0.26-v0.32 runtime changes: mod_plugins.h, psx_openxr.h, gpu_gl_renderer.c, psx_openxr.c, iso_reader.cpp). Game
+repo main: the commit carrying this entry (Punch Mania 2 as a second game, card slot 2, setup --game pm2, the game
+switch on PC and Quest, menu placement, controllers vs hands, coin button, PM2 free play, Quest v0.26-v0.32; submodule
+bumped). game/game.toml's multitap_analog line left out (still a local change). The user pushes, fork first.
+GIT FROM THE DEVICE SHELL: the user's Windows git uses core.autocrlf=true, so the working tree has CRLF files while the
+repo stores LF; the Linux git here does not see that setting. A plain `git add` from here stored iso_reader.cpp with CRLF
+(every line changed); fixed by amending with an LF blob (git hash-object -w + update-index --cacheinfo). autocrlf=true
+on the command line does not help once the index holds CRLF. Use a normalising add (tr -d '\r' | hash-object) for every
+text file whose committed version is LF. `git status` from here shows ~2,500 files modified (line endings only): ignore
+it; check `git diff --cached --stat` before committing. Delete permission is needed (git's lock files).

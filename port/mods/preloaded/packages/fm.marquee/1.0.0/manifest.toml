@@ -10,6 +10,9 @@ save_compatibility = "shared"
 [[target]]
 game_id = "GQ918-EAA"
 
+[[target]]
+game_id = "GQA09-JAA"   # Punch Mania 2: same cabinet, same sign
+
 [[feature]]
 id = "marquee"
 name = "Marquee image"

@@ -16,6 +16,14 @@
  * This is the same result as MAME's install, byte for byte (t103), without
  * running MAME.
  *
+ * Punch Mania 2 (--game pm2 anywhere on the command line): pnchmn2.zip
+ * (gqa09ja.u1 / .u6), sys573.zip and a09jaa02.chd; the disc's MAIN.DAT,
+ * CARD1.DAT and CARD2.DAT become main_flash.bin, card1.bin and card2.bin
+ * (64 MiB: the two cards on the dual adapter in slot 2), and the program is
+ * GQA09_JAA_main.exe. A pnchmn2.zip from MAME 0.259 or earlier is accepted:
+ * its gqa09ja.u1 differs only in four configuration-register bytes, which are
+ * written in the current form.
+ *
  * Usage: fm-setup  (no arguments: a folder picker; output in $FM573_DATA, else user\\data)
  *        fm-setup <folder, or a file in it, with the MAME files> <output folder>
  *        fm-setup --verify <output folder>   (check an existing setup)
@@ -40,24 +48,53 @@ namespace fs = std::filesystem;
 
 /* ---- pinned identities (fm_dump_ids.h, checked against MAME's ksys573.cpp) ---- */
 struct Want { const char *name; size_t size; uint32_t crc; const char *sha256; };
-static const Want k_cart_u1 = { "gq918eaa.u1", FM_ID_CART_U1_SIZE, FM_ID_CART_U1_CRC, FM_ID_CART_U1_SHA256 };
-static const Want k_cart_u6 = { "gq918eaa.u6", FM_ID_CART_U6_SIZE, FM_ID_CART_U6_CRC, FM_ID_CART_U6_SHA256 };
 static const Want k_bios = { "700b01.22g", FM_ID_BIOS_SIZE, FM_ID_BIOS_CRC, FM_ID_BIOS_SHA256 };
 static const Want k_h8 = { "h8b01.bin", FM_ID_H8_SIZE, FM_ID_H8_CRC, FM_ID_H8_SHA256 };
-static const Want k_main = { "MAIN_EA.DAT", FM_ID_MAIN_SIZE, 0, FM_ID_MAIN_SHA256 };
-static const Want k_sound = { "SOUND_EA.DAT", FM_ID_SOUND_SIZE, 0, FM_ID_SOUND_SHA256 };
-static const Want k_exe = { "GQ918_EAA_main.exe", FM_ID_EXE_SIZE, 0, FM_ID_EXE_SHA256 };
+
+/* One supported game: its MAME set, its disc, and what is on the disc.
+ * card2.size 0 = no second card. u1_old_sha256: an earlier MAME form of the
+ * cartridge EEPROM file that differs only in the configuration registers. */
+struct Game {
+    const char *title, *zip, *zip_what, *chd, *chd_where, *chd_sha1;
+    Want u1, u6, main, card1, card2, exe;
+    const char *u1_old_sha256;
+};
 /* MAME: DISK_IMAGE_READONLY( "918xxb02", 0, BAD_DUMP SHA1(8ced8952...) ) */
-static const char *k_chd_sha1 = FM_ID_CHD_SHA1;
+static const Game k_fm = {
+    "Fighting Mania VR", "fghtmn.zip", "MAME's Fighting Mania set", "918xxb02.chd", "fghtmn", FM_ID_CHD_SHA1,
+    { "gq918eaa.u1", FM_ID_CART_U1_SIZE, FM_ID_CART_U1_CRC, FM_ID_CART_U1_SHA256 },
+    { "gq918eaa.u6", FM_ID_CART_U6_SIZE, FM_ID_CART_U6_CRC, FM_ID_CART_U6_SHA256 },
+    { "MAIN_EA.DAT", FM_ID_MAIN_SIZE, 0, FM_ID_MAIN_SHA256 },
+    { "SOUND_EA.DAT", FM_ID_SOUND_SIZE, 0, FM_ID_SOUND_SHA256 },
+    { "", 0, 0, "" },
+    { "GQ918_EAA_main.exe", FM_ID_EXE_SIZE, 0, FM_ID_EXE_SHA256 },
+    NULL,
+};
+/* MAME: DISK_IMAGE_READONLY( "a09jaa02", 0, BAD_DUMP SHA1(b085fbe7...) ) */
+static const Game k_pm2 = {
+    "Punch Mania 2 VR", "pnchmn2.zip", "MAME's Punch Mania 2 set", "a09jaa02.chd", "pnchmn2", PM2_ID_CHD_SHA1,
+    { "gqa09ja.u1", PM2_ID_CART_U1_SIZE, PM2_ID_CART_U1_CRC, PM2_ID_CART_U1_SHA256 },
+    { "gqa09ja.u6", FM_ID_CART_U6_SIZE, FM_ID_CART_U6_CRC, FM_ID_CART_U6_SHA256 },
+    { "MAIN.DAT", PM2_ID_MAIN_SIZE, 0, PM2_ID_MAIN_SHA256 },
+    { "CARD1.DAT", PM2_ID_CARD1_SIZE, 0, PM2_ID_CARD1_SHA256 },
+    { "CARD2.DAT", PM2_ID_CARD2_SIZE, 0, PM2_ID_CARD2_SHA256 },
+    { "GQA09_JAA_main.exe", PM2_ID_EXE_SIZE, 0, PM2_ID_EXE_SHA256 },
+    PM2_ID_CART_U1_OLD_SHA256,
+};
+static const Game *g_game = &k_fm;
 
 /* The files written, and their SHA-256 (m48t58.bin is not checked: the game writes it). */
 struct OutFile { const char *name; const Want *want; };
-static const OutFile k_out[] = {
-    { "main_flash.bin", &k_main }, { "card1.bin", &k_sound },
-    { "cart_eeprom.bin", &k_cart_u1 }, { "cart_id.bin", &k_cart_u6 },
-    { "h8_response.bin", &k_h8 }, { "700b01.22g", &k_bios },
-    { "GQ918_EAA_main.exe", &k_exe },
-};
+static std::vector<OutFile> out_files() {
+    std::vector<OutFile> v = {
+        { "main_flash.bin", &g_game->main }, { "card1.bin", &g_game->card1 },
+        { "cart_eeprom.bin", &g_game->u1 }, { "cart_id.bin", &g_game->u6 },
+        { "h8_response.bin", &k_h8 }, { "700b01.22g", &k_bios },
+        { g_game->exe.name, &g_game->exe },
+    };
+    if (g_game->card2.size) v.insert(v.begin() + 2, OutFile{ "card2.bin", &g_game->card2 });
+    return v;
+}
 
 typedef std::vector<uint8_t> Bytes;
 
@@ -193,7 +230,7 @@ static uint32_t crc573(const uint8_t *exe, uint32_t length) {
 
 static int verify(const fs::path &out) {
     printf("Checking %s\n", out.string().c_str());
-    for (const OutFile &o : k_out) {
+    for (const OutFile &o : out_files()) {
         Bytes b;
         if (!read_all(out / o.name, b)) { fail(std::string(o.name) + " is missing"); continue; }
         check(*o.want, b, o.name);
@@ -207,20 +244,29 @@ static int run_setup(fs::path src, fs::path out) {
     std::error_code ec0;
     if (fs::is_regular_file(src, ec0)) src = src.parent_path();   /* a file in the folder: search that folder */
     printf("Looking for your MAME files in %s\n", src.string().c_str());
-    fs::path zgame = find_file(src, "fghtmn.zip"), zbios = find_file(src, "sys573.zip"),
-             chd = find_file(src, "918xxb02.chd");
-    if (zgame.empty()) fail("fghtmn.zip not found (MAME's Fighting Mania set)");
+    const Game &G = *g_game;
+    fs::path zgame = find_file(src, G.zip), zbios = find_file(src, "sys573.zip"),
+             chd = find_file(src, G.chd);
+    if (zgame.empty()) fail(std::string(G.zip) + " not found (" + G.zip_what + ")");
     if (zbios.empty()) fail("sys573.zip not found (MAME's System 573 BIOS set)");
-    if (chd.empty()) fail("918xxb02.chd not found (the install disc, usually in a fghtmn folder)");
+    if (chd.empty()) fail(std::string(G.chd) + " not found (the install disc, usually in a " + G.chd_where + " folder)");
     if (s_problems) { printf("\nNothing was written.\n"); return 1; }
 
     Bytes zg, zb, u1, u6, bios, h8;
     if (!read_all(zgame, zg)) fail("cannot read " + zgame.string());
     if (!read_all(zbios, zb)) fail("cannot read " + zbios.string());
-    if (!zip_get(zg, k_cart_u1.name, u1)) fail("gq918eaa.u1 is not in fghtmn.zip (an older or different set?)");
-    else check(k_cart_u1, u1, "fghtmn.zip");
-    if (!zip_get(zg, k_cart_u6.name, u6)) fail("gq918eaa.u6 is not in fghtmn.zip");
-    else check(k_cart_u6, u6, "fghtmn.zip");
+    if (!zip_get(zg, G.u1.name, u1)) fail(std::string(G.u1.name) + " is not in " + G.zip + " (an older or different set?)");
+    else {
+        if (G.u1_old_sha256 && u1.size() == G.u1.size && sha256(u1) == G.u1_old_sha256) {
+            /* the X76F041's configuration registers (ACR1, ACR2, CR, RR), as MAME has had them since 0.260 */
+            static const uint8_t reg[4] = { 0xFF, 0xFF, 0x20, 0x09 };
+            memcpy(&u1[28], reg, sizeof reg);
+            printf("  note: %s is the older MAME form of this file; its 4 configuration bytes are written in the current form\n", G.u1.name);
+        }
+        check(G.u1, u1, G.zip);
+    }
+    if (!zip_get(zg, G.u6.name, u6)) fail(std::string(G.u6.name) + " is not in " + G.zip);
+    else check(G.u6, u6, G.zip);
     if (!zip_get(zb, k_bios.name, bios)) fail("700b01.22g is not in sys573.zip");
     else check(k_bios, bios, "sys573.zip");
     if (!zip_get(zb, k_h8.name, h8)) fail("h8b01.bin is not in sys573.zip");
@@ -228,15 +274,15 @@ static int run_setup(fs::path src, fs::path out) {
 
     std::string hs = chd_header_sha1(chd);
     if (hs.empty()) fail(chd.filename().string() + " is not a CHD file");
-    else if (hs != k_chd_sha1) printf("  note: the CHD's own SHA-1 (%s) differs from MAME's; checking its files instead\n", hs.c_str());
-    Bytes main_ea, sound_ea;
+    else if (hs != G.chd_sha1) printf("  note: the CHD's own SHA-1 (%s) differs from MAME's; checking its files instead\n", hs.c_str());
+    Bytes main_ea, sound_ea, card2;
     {
         PS1::ISOReader disc;
         if (!disc.Open(chd.string())) fail("cannot open the disc image " + chd.string());
         else {
-            for (int k = 0; k < 2; k++) {
-                const Want &w = k ? k_sound : k_main;
-                Bytes &b = k ? sound_ea : main_ea;
+            for (int k = 0; k < (G.card2.size ? 3 : 2); k++) {
+                const Want &w = k == 2 ? G.card2 : k ? G.card1 : G.main;
+                Bytes &b = k == 2 ? card2 : k ? sound_ea : main_ea;
                 b.assign(w.size, 0);
                 size_t got = disc.ReadFile(w.name, b.data(), b.size());
                 if (got != w.size) { fail(std::string(w.name) + " not found on the disc, or short"); b.clear(); }
@@ -254,7 +300,7 @@ static int run_setup(fs::path src, fs::path out) {
         return 1;
     }
     Bytes exe(main_ea.begin() + 0x24, main_ea.begin() + 0x24 + 0x800 + t_size);
-    if (!check(k_exe, exe, "MAIN_EA.DAT")) return 1;
+    if (!check(G.exe, exe, G.main.name)) return 1;
 
     std::error_code ec;
     fs::create_directories(out, ec);
@@ -262,10 +308,10 @@ static int run_setup(fs::path src, fs::path out) {
     struct { const char *n; const Bytes *b; } w[] = {
         { "main_flash.bin", &main_ea }, { "card1.bin", &sound_ea }, { "cart_eeprom.bin", &u1 },
         { "cart_id.bin", &u6 }, { "h8_response.bin", &h8 }, { "700b01.22g", &bios },
-        { "GQ918_EAA_main.exe", &exe },
+        { G.exe.name, &exe }, { "card2.bin", &card2 },
     };
     for (auto &f : w)
-        if (!write_all(out / f.n, *f.b)) fail(std::string("cannot write ") + (out / f.n).string());
+        if (!f.b->empty() && !write_all(out / f.n, *f.b)) fail(std::string("cannot write ") + (out / f.n).string());
     if (!fs::exists(out / "m48t58.bin", ec) && !write_all(out / "m48t58.bin", Bytes(8192, 0)))
         fail("cannot write m48t58.bin");
     if (s_problems) return 1;
@@ -278,7 +324,18 @@ static int run_setup(fs::path src, fs::path out) {
  * the folder with a picker, write into $FM573_DATA (else user\data beside the
  * program), and show the result in a box. One argument = the output folder. */
 int main(int argc, char **argv) {
-    printf("Fighting Mania VR setup\n");
+    /* --game pm2 | fm, anywhere: which game's files to look for (default fm) */
+    for (int i = 1; i + 1 < argc; i++)
+        if (!strcmp(argv[i], "--game")) {
+            if (!strcmp(argv[i + 1], "pm2")) g_game = &k_pm2;
+            else if (strcmp(argv[i + 1], "fm")) { printf("--game takes fm or pm2\n"); return 2; }
+            for (int k = i; k + 2 < argc; k++) argv[k] = argv[k + 2];
+            argc -= 2;
+            break;
+        }
+    const Game &G = *g_game;
+    const std::string title = std::string(G.title) + " setup";
+    printf("%s\n", title.c_str());
     if (argc == 3 && !strcmp(argv[1], "--verify")) {
         int r = verify(fs::u8path(argv[2]));
         printf(r ? "\nSetup is not complete (%d problem(s)).\n" : "\nAll files present and correct.\n", s_problems);
@@ -288,8 +345,9 @@ int main(int argc, char **argv) {
     if (argc > 3 || (argc == 2 && argv[1][0] == '-')) {
         printf("Usage: fm-setup                     (pick the folder in a window)\n"
                "       fm-setup <output folder>     (the same, writing there)\n"
-               "       fm-setup <folder or file with fghtmn.zip, sys573.zip and 918xxb02.chd> <output folder>\n"
-               "       fm-setup --verify <output folder>\n");
+               "       fm-setup <folder or file with %s, sys573.zip and %s> <output folder>\n"
+               "       fm-setup --verify <output folder>\n"
+               "       add --game pm2 for Punch Mania 2 (pnchmn2.zip, a09jaa02.chd)\n", G.zip, G.chd);
         return 2;
     }
     fs::path out;
@@ -299,19 +357,20 @@ int main(int argc, char **argv) {
         std::error_code ec;
         out = fs::absolute(fs::u8path(argv[0]), ec).parent_path() / "user" / "data";
     }
-    const char *picked = tinyfd_selectFolderDialog(
-        "Fighting Mania VR: choose the folder with your MAME files (fghtmn.zip, sys573.zip, fghtmn\\918xxb02.chd)", NULL);
+    const std::string ask = std::string(G.title) + ": choose the folder with your MAME files (" + G.zip +
+        ", sys573.zip, " + G.chd_where + "\\" + G.chd + ")";
+    const char *picked = tinyfd_selectFolderDialog(ask.c_str(), NULL);
     if (!picked || !*picked) { printf("No folder chosen.\n"); return 2; }
     int r = run_setup(fs::u8path(picked), out);
     if (r == 0)
-        tinyfd_messageBox("Fighting Mania VR setup",
+        tinyfd_messageBox(title.c_str(),
             "Your game files were found and checked. Setup is complete: you can play.", "ok", "info", 1);
     else {
         std::string msg = "Setup could not finish. Nothing usable was written.\n\n" + s_report +
-            "\nPick the folder that holds fghtmn.zip and sys573.zip (MAME's roms folder); "
-            "918xxb02.chd can be in a fghtmn folder inside it.";
+            "\nPick the folder that holds " + G.zip + " and sys573.zip (MAME's roms folder); " +
+            G.chd + " can be in a " + G.chd_where + " folder inside it.";
         for (char &c : msg) if (c == '"' || c == '\'') c = ' ';   /* tinyfd rejects quotes on some systems */
-        tinyfd_messageBox("Fighting Mania VR setup", msg.c_str(), "ok", "error", 1);
+        tinyfd_messageBox(title.c_str(), msg.c_str(), "ok", "error", 1);
     }
     return r;
 }

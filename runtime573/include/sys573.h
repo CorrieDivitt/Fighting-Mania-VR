@@ -1,6 +1,6 @@
 /* sys573.h - Konami System 573 hardware outside the PS1 chipset.
  *
- * Models the devices Fighting Mania (GQ918) uses in the PS1 Expansion 1
+ * Models the devices Fighting Mania (GQ918) and Punch Mania 2 (GQA09) use in the PS1 Expansion 1
  * region, physical 0x1F000000-0x1F7FFFFF. A host runtime (PSXRecomp fork)
  * forwards every access in that range to sys573_read()/sys573_write().
  *
@@ -61,6 +61,11 @@ typedef struct sys573_config {
     uint32_t       main_flash_size;
     const uint8_t *card1;        /* SOUND_xx.DAT, or NULL for no card */
     uint32_t       card1_size;
+    /* PC card slot 2, or NULL for none. Punch Mania 2 (GQA09) has Konami's
+     * dual PC card adapter here (PWB0000085455: two 32 MB cards, slots 3 and
+     * 4), which the game sees as one flat 64 MB space: CARD2.DAT. */
+    const uint8_t *card2;
+    uint32_t       card2_size;
     uint8_t       *nvram;        /* SYS573_NVRAM_SIZE bytes, caller-owned */
     /* Guest time in microseconds; drives the pad motor model and the 1-wire
      * timing of the DS2401. Must be monotonic. */

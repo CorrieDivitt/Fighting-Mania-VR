@@ -28,4 +28,28 @@
 #define FM_ID_EXE_SIZE       1488896u
 #define FM_ID_EXE_SHA256     "e1c9916e6da806108e7f75580c8fea9a88490bc04018137c0e3c997119b7210d"
 
+/* ---- Punch Mania 2: Hokuto no Ken (GQA09 JAA), MAME's pnchmn2, 2026-11-24 ----
+ * Cartridge: gqa09ja.u1 as MAME 0.260 and later have it. Sets from 0.259 and
+ * earlier carry the same EEPROM with other configuration-register bytes
+ * (offset 28: 00 00 ac 00 instead of ff ff 20 09); setup accepts that file
+ * too and writes the current form. The .u6, BIOS and H8 files are the same
+ * as Fighting Mania's. */
+#define PM2_ID_CART_U1_SIZE       548u
+#define PM2_ID_CART_U1_CRC        0x5923bba3u
+#define PM2_ID_CART_U1_SHA256     "d50ce22b5e585a8c7a130589b5f469deed2acd841fe06c2a34646da50bd7a498"
+#define PM2_ID_CART_U1_OLD_SHA256 "ff6c733d3a493bedd0355e2215a0f07f3fa044d8a60ddb5db8b449f156ccb949"
+/* files on the install disc (a09jaa02.chd): MAIN.DAT = onboard flash,
+ * CARD1.DAT = the 32 MB card in slot 1, CARD2.DAT = the two 32 MB cards on
+ * the dual adapter in slot 2 */
+#define PM2_ID_MAIN_SIZE      (16u << 20)
+#define PM2_ID_MAIN_SHA256    "43eaadc180245295214b78e72363dd2b8883bb0201626fa3c7a6b5d18980ac14"
+#define PM2_ID_CARD1_SIZE     (32u << 20)
+#define PM2_ID_CARD1_SHA256   "80e8c28bb2d7372f90a5b34352ff56852555b2e8277f589b2b5f755247ddd531"
+#define PM2_ID_CARD2_SIZE     (64u << 20)
+#define PM2_ID_CARD2_SHA256   "2f2e473779fe0099eb664840b8acad9406b80176a0dfc0a9e9635111df35cf60"
+#define PM2_ID_CHD_SHA1       "b085fbe76d5ef87578744b45b874b5f79147e586"
+/* the game program, from the flash at 0x24 */
+#define PM2_ID_EXE_SIZE       1249280u
+#define PM2_ID_EXE_SHA256     "be9bb52397abf441b8abbe76183d50c4baf2a9d7ba2940b82da81acef52a362e"
+
 #endif

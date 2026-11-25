@@ -54,6 +54,13 @@ ren error.log error_old.log
 | `build_fm.bat` | Rebuilds FightingManiaVR.exe with the cmake-clang-v1 pack; output in `work\r6\build_vr_log.txt`, says OK or FAILED and waits for a key |
 | `play_vr.bat` | Starts the game in VR (start Quest Link, Air Link, SteamVR or Virtual Desktop first) |
 | `play_flat.bat` | Starts the game in a normal window |
+| `build_pm2.bat` | Punch Mania 2: recompiles its program if `game_pm2\generated` is empty (add `regen` to force it), configures `build\port_pm2` with `-DFM_GAME=pm2` and builds `PunchMania2VR.exe`; logs in `work\pm2` |
+| `play_vr_games.bat` (or `play_vr_games.bat pm2` / `fm`) | Both games in VR with the switch: starts the game played last; in the headset, pause menu > GAME > PLAY <the other game>, pressed twice, closes this game and starts the other. Choice in `work\game_choice.txt` |
+| `play_pm2_vr.bat` | Starts Punch Mania 2 in PC VR (models from `repo\data573`, its own settings and RTC in `repo\data573_pm2`); console in `repo\logs\console_pm2_vr.txt` |
+| `play_pm2_flat.bat` | Starts Punch Mania 2 in a normal window from `repo\data573_pm2`; console in `repo\logs\console_pm2.txt` |
+| `setup_pm2_test.bat` | Runs setup for Punch Mania 2 (`--game pm2`: pnchmn2.zip, sys573.zip, a09jaa02.chd) into `work\setup_test_pm2` |
+| `.\mame.exe pnchmn2 -window -nothrottle` (in `tools\mame`, PowerShell) | Punch Mania 2 in MAME: installs from the disc, then F3 to reset |
+| `set FM573_FAST_BOOT_FRAMES=6000` | How many frames the fast boot lasts (default 2850, Fighting Mania's boot) |
 | `setup_test.bat` | First-launch setup test (t704): `FightingManiaVR-setup.exe` checks the MAME files in `tools\gamefiles` and writes the game data into `work\setup_test`, then boots the game in a flat window from that folder only |
 | `build\port\FightingManiaVR-setup.exe <MAME folder> <output folder>` | The setup tool by hand (from `repo`, pack on PATH); `--verify <folder>` re-checks a finished setup |
 | `play_launcher_test.bat` | The release flow: setup's folder picker first if `work\setup_gui_test` has no game data (pick your MAME folder or any file in it), then the launcher with the game data in place of a disc; mod "Marquee Image" = your own sign picture; then Play |

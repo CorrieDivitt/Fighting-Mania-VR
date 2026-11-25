@@ -1,16 +1,17 @@
 #!/bin/sh
-# build_apk.sh [dev|release]: libmain.so + classes.dex + manifest + icon + bundled files -> signed APK.
+# build_apk.sh [dev|release]: libmain.so (+ libmain_pm2.so, Punch Mania 2, if ~/qb_pm2 has it) + classes.dex + manifest + icon + bundled files -> signed APK.
 #   dev:     debuggable (quest_vr.ps1's run-as works), dev key  -> ~/apk/FightingManiaVR.apk
 #   release: not debuggable, release key                       -> ~/apk/FightingManiaVR-release.apk
 set -e
 KIND=${1:-dev}
 A=$HOME/apk; Q=$HOME/q/port/android; U=/mnt/user-data/uploads/FightingMania
-rm -rf $A/pkg && mkdir -p $A/pkg/lib/arm64-v8a $A/pkg/res/mipmap $A/pkg/assets/fm/game $A/pkg/assets/fm/psxrecomp/bios $A/pkg/assets/fm/assets
+rm -rf $A/pkg && mkdir -p $A/pkg/lib/arm64-v8a $A/pkg/res/mipmap $A/pkg/assets/fm/game $A/pkg/assets/fm/game_pm2 $A/pkg/assets/fm/psxrecomp/bios $A/pkg/assets/fm/assets
 if [ "$KIND" = release ]; then python3 $Q/make_manifest.py $A/pkg/AndroidManifest.xml --release; else python3 $Q/make_manifest.py $A/pkg/AndroidManifest.xml; fi
 python3 $Q/arsc.py $A/pkg/resources.arsc
 cp $A/res/ic_launcher.png $A/pkg/res/mipmap/ic_launcher.png
 cp $A/java/dex/classes.dex $A/pkg/
 cp $HOME/qb/libmain.so $A/pkg/lib/arm64-v8a/
+if [ -f $HOME/qb_pm2/libmain.so ]; then cp $HOME/qb_pm2/libmain.so $A/pkg/lib/arm64-v8a/libmain_pm2.so; cp $U/repo/game_pm2/game.toml $A/pkg/assets/fm/game_pm2/; fi
 cp $U/work/tmp/bundle/game.toml $A/pkg/assets/fm/game/
 cp $U/repo/psxrecomp/bios/700B01.toml $A/pkg/assets/fm/psxrecomp/bios/
 cp $U/work/assets_test/* $A/pkg/assets/fm/assets/

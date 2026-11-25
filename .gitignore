@@ -31,6 +31,7 @@ scan_out/
 *.class
 __pycache__/
 data573/
+data573_pm2/
 build/
 
 # Run reports and freeze dumps the runtime writes into the working folder

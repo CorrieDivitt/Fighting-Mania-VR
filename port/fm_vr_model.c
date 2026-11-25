@@ -595,12 +595,12 @@ void fm_model_cabinet(fm_vbuf *b) {
  * the hand panel's window and the autoplay button's ring; the knobs,
  * buttons, dots and labels are drawn by fm_vr.c. */
 void fm_model_plate(fm_vbuf *b, int k) {
-    const float sx = k < 4 ? 1.0f : -1.0f;
-    const int i = k & 3;
+    const float sx = plate_side(k);
+    const int i = plate_slot(k);
     const float x0 = sx * (HW + (float)i * SLIDER_PLATE_W), x1 = sx * (HW + (float)(i + 1) * SLIDER_PLATE_W);
     colour(b, C_DARK);
     dbox(b, x0, x1, SLIDER_Y0 - 0.075f, SLIDER_Y1 + 0.075f, SLIDER_DEPTH, SLIDER_DEPTH + 0.020f);
-    if (k == 0 || k == 3 || k == 4 || k == 5) {   /* a slider's track */
+    if (k == 0 || k == 3 || k == 4 || k == 5 || k == 8) {   /* a slider's track */
         const float tx = sx * (SLIDER_X + (float)i * SLIDER_PLATE_W);
         colour(b, C_STEEL);
         dbox(b, tx - 0.005f, tx + 0.005f, SLIDER_Y0 - 0.012f, SLIDER_Y1 + 0.012f, SLIDER_DEPTH - 0.002f, SLIDER_DEPTH);

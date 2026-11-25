@@ -592,6 +592,8 @@ sys573 *sys573_create(const sys573_config *cfg) {
         return NULL;
     if (cfg->card1 && (cfg->card1_size == 0 || cfg->card1_size > SYS573_CARD_MAX_SIZE))
         return NULL;
+    if (cfg->card2 && (cfg->card2_size == 0 || cfg->card2_size > SYS573_CARD_MAX_SIZE))
+        return NULL;
     sys573 *s = (sys573 *)calloc(1, sizeof *s);
     if (!s) return NULL;
     s->cfg = *cfg;
@@ -603,6 +605,8 @@ sys573 *sys573_create(const sys573_config *cfg) {
     s->flash[0].size = cfg->main_flash_size;
     s->flash[1].data = cfg->card1;
     s->flash[1].size = cfg->card1 ? cfg->card1_size : 0;
+    s->flash[2].data = cfg->card2;
+    s->flash[2].size = cfg->card2 ? cfg->card2_size : 0;
     sys573_reset(s);
     return s;
 }

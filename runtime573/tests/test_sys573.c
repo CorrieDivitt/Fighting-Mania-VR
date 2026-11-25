@@ -79,7 +79,39 @@ static void test_bank_switching(void) {
     bank(s, 2, 0);                                    /* empty slot 2 */
     CHECK(r16(s, 0x1F000000u) == 0xFFFF);
     CHECK(r16(s, 0x1F500000u) == 0x60);
+    CHECK(sys573_read(s, 0x1F400004u, 4) & (1u << 27));     /* slot 2 card detect: 1 = empty */
     sys573_destroy(s);
+}
+
+/* Punch Mania 2: a 64 MB space in slot 2 (two 32 MB cards on the dual
+ * adapter), pages 0-15 of device 2. */
+static void test_card2(void) {
+    uint32_t size = 64u << 20;
+    uint8_t *card2 = (uint8_t *)malloc(size);
+    for (uint32_t i = 0; i < size; i++) card2[i] = (uint8_t)(i * 11 + (i >> 22) * 3 + 5);
+    sys573_config c;
+    memset(&c, 0, sizeof c);
+    c.main_flash = g_main; c.main_flash_size = SYS573_MAIN_FLASH_SIZE;
+    c.card1 = g_card; c.card1_size = 32u << 20;
+    c.card2 = card2; c.card2_size = size;
+    c.nvram = g_nvram; c.now_us = clock_us;
+    sys573 *s = sys573_create(&c);
+    CHECK(s != NULL);
+    CHECK(!(sys573_read(s, 0x1F400004u, 4) & (3u << 26)));  /* both cards present */
+    for (int page = 0; page < 16; page++) {
+        bank(s, 2, page);
+        uint32_t a = (uint32_t)page * SYS573_FLASH_PAGE + 0x3FFFFE;
+        CHECK(r16(s, 0x1F3FFFFEu) == (uint16_t)(card2[a] | card2[a + 1] << 8));
+        CHECK(r16(s, 0x1F000000u) == (uint16_t)(card2[a - 0x3FFFFE] | card2[a - 0x3FFFFD] << 8));
+    }
+    bank(s, 1, 8);                                    /* past card 1's 32 MB */
+    CHECK(r16(s, 0x1F000000u) == 0xFFFF);
+    bank(s, 3, 0);                                    /* no device 3 */
+    CHECK(r16(s, 0x1F000000u) == 0xFFFF);
+    sys573_destroy(s);
+    c.card2_size = (64u << 20) + 2;                   /* too large: refused */
+    CHECK(sys573_create(&c) == NULL);
+    free(card2);
 }
 
 /* flash_read_id (0x801191CC): two 0xFFFF resets, AMD autoselect, read ID. */
@@ -411,6 +443,7 @@ int main(void) {
     for (uint32_t i = 0; i < (32u << 20); i++) g_card[i] = (uint8_t)(i * 13 + (i >> 22) + 1);
 
     test_bank_switching();
+    test_card2();
     test_h8();
     test_flash_id();
     test_inputs();

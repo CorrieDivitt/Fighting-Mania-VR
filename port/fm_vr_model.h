@@ -135,7 +135,11 @@ void fm_vbuf_free(fm_vbuf *b);
 void fm_model_cabinet(fm_vbuf *b);
 /* The POP topper's box, frame and brackets, without the art (fm_vr.c draws
  * that). Drawn only when the topper art is there. */
-#define PLATES 8   /* option plates: 0-3 right side from the cabinet out, 4-7 left */
+#define PLATES 9   /* option plates: 0-3 right side from the cabinet out, 4-7 left, 8 the fifth on the right (room height) */
+/* A plate's side (+1 right, -1 left) and its place counted out from the cabinet (0 nearest). */
+static inline float plate_side(int k) { return (k < 4 || k == 8) ? 1.0f : -1.0f; }
+static inline int plate_slot(int k) { return k == 8 ? 4 : (k & 3); }
+#define SLIDER_X5      (SLIDER_X + 4.0f * SLIDER_PLATE_W)   /* the fifth (room height), plate 8 */
 void fm_model_plate(fm_vbuf *b, int k);
 void fm_model_topper(fm_vbuf *b);
 /* Where the yellow panel under the monitor is: centre height, and the depth
