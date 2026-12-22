@@ -753,3 +753,245 @@ Why first: the route a new player takes, and the only Quest install path not yet
   in VR with the runtime set to SteamVR); 2 then the owner's next launcher/builder wishes (ask); 3 Steam Frame README steps end to end;
   (The psx_openxr.c change is _WIN32-only: Quest and Frame builds need no rebuild for it.)
 - Obsolete test folders the owner may delete: C:\FMtest6_check, C:\FMtest7, C:\FMtest8.
+
+## S9: SteamVR black headset after recenter / grip world move (2026-12-22, ACTIVE)
+- OWNER (C:\FMtest9, Steam Frame on SteamVR, FM, 4 starts 11:40-11:43): "a few seconds after the game loads the screen goes black. It seems to
+  happen after I recenter my headset and use the grips to move the world up and down". Snapshot: work\pc_tests\fmtest9_black_20261222_1143.
+- V (grep): console logs show "OpenXR end_frame failed (XrResult -2)" x5 in 4 runs (the L13 Windows log line).
+| # | Hypothesis | Test | Budget | Result | Verdict |
+|---|------------|------|--------|--------|---------|
+| H1 | a submitted layer goes invalid to SteamVR after recenter/grip move -> xrEndFrame RUNTIME_FAILURE; rivals: not tied to recenter/grip; our reaction to the failure makes it black | investigator: snapshot logs + psx_openxr.c / fm_vr.c | 40 tool calls | one projection layer only, runtime poses (psx_openxr.c:1557-1569), grip floor never reaches it; 7 grip moves in run 4 without failure; no game RECENTRE line | H1 REFUTED (as stated) |
+- OWNER: when black, sound continues and our desktop window keeps showing the game; SteamVR's own mirror not checked. (The game and our
+  window keep running: the stop is in the XR submit path, not the emulation.)
+- V (investigator, logs): in all 4 runs vrserver.txt "vrlink: CreateSwapTextureSet: 16x16" then Destroy ~0.6 s later (11:41:06.2, 11:42:00.6,
+  11:42:52.4, 11:43:33.3); within ~1 s PERF goes from valid gpu ms to "gpu -1.00" for the rest of the run; each end_frame failure window
+  contains that time. Same 16x16 event in another app on this PC at 11:40:04 (~1.6 s before it quit). After -2, check() only prints; loop
+  keeps going ("xr 120 fps"), no reset (not SESSION_LOST). No TDR in the Windows log. Session-state logging is Linux-only (psx_openxr.c:871).
+- U (guess): after the SteamVR-side event our GL work stops reaching the runtime (timer queries never complete; other context current or interop).
+- U: the 16x16 event = the owner's recenter (SteamVR's own; dashboard?). NEXT: owner run, SteamVR recenter only, no grips; say how they recenter.
+- Investigator addendum: Windows headset image is drawn on thread "openxr_scene" with a second shared GL context (gpu_gl_renderer.c:9313-9324),
+  made current once at thread start (:9250), never again; psx_openxr.c does not touch the context around xrEndFrame. gpu -1 = that thread's
+  timer queries never complete (fm_vr.c:3524-3553, 3624). GUESS (U): after SteamVR's event + failed xrEndFrame, the scene thread's context is no
+  longer current (or an image stays locked) -> frames drawn nowhere. NEXT: diagnostic switch (off by default, Windows): wglGetCurrentContext
+  vs the scene context around xrEndFrame, glGetError on failure, session state + REFERENCE_SPACE_CHANGE_PENDING; then a recenter-only run.
+- OWNER (recenter-only run, C:\FMtest9): "It didn't go black this time until I stepped out of my playspace and tried to recenter ... If I step out
+  of my playspace the camera is enabled and then I recenter and it either is black or goes black a second later". Moving around in the first
+  tests too. So: recenter alone (inside the playspace) is fine; trigger = outside the boundary (SteamVR passthrough camera on) + recenter.
+  Grips cleared (V, owner + logs). U: 16x16 swap texture = SteamVR passthrough/boundary overlay. NEXT: same sequence on the XRDIAG build (C:\FMtest10).
+- F48 BUILT (diagnostic, UNCOMMITTED, not for lock-in as is): FM573_XR_DIAG=1 (Windows only; off = no output change). psx_openxr.c +105/-6
+  (diag block; check() -> xd_fail; events() logs session state / ReferenceSpaceChangePending / other events; XD_CTX after wait/begin/acquire/
+  wait image/release/end; 1 s line "XRDIAG 1s: frames submitted end_frame_failures timer_results_last_s ctx_ok"); NOTE: small refactor outside
+  _WIN32 in check() call sites (same behaviour); psx_openxr.h +3, gpu_gl_renderer.c +3 (scene thread start hook), fm_vr.c +6 (timer result note).
+  Fork CLAUDE.md "no printf debugging": overridden for this temporary switch; decide at lock-in whether to keep, trim or drop it.
+  Builder checks (flat, bad runtime): switch off 0 XRDIAG lines; on: scene-thread + failure lines. C:\FMtest10 (launcher.ini from FMtest9):
+  FM 139ee15b423438425510a83fa313cc24, PM2 d1ce123ea5791898461a8850db523a50, launcher a959d13c (unchanged). md5s re-checked by coordinator.
+  OWNER RUN NEXT: FMtest10 with FM573_XR_DIAG=1: step out of the playspace (passthrough on), recenter, until black.
+- OWNER (XRDIAG run, C:\FMtest10, FM 11:55:26): playspace + recenter tried several times, NO black. Then "the combo pop out option was on but
+  it wasn't working. I tried changing it and nothing happened. then I pressed the button to change the depth and it went black".
+  Snapshot work\pc_tests\fmtest10_diag_20261222_1158. XRDIAG: session reached FOCUSED; ReferenceSpaceChangePending (types 2,3, poseValid=0)
+  at 27.0, 45.1, 65.2, 74.2 s (= the recenters, no black then). The boundary+recenter trigger is now U.
+| H2 | the combo pop-out option / its depth change breaks our scene-thread GL/XR path; rival: SteamVR event coincided again | investigator: XRDIAG run vs play log menu events + fm_vr.c | 40 tool calls | failure at XRDIAG 151031 ms (frame 18034) logged before the depth press handling; same SteamVR 16x16 event at that moment; earlier blacks had no menu events | H2 REFUTED (as cause) |
+- V (XRDIAG, console_fm_115526.txt:254-297): xrEndFrame failed (-2) with glGetError 0 and current context 0x50000 (want 0x10002); no mismatch
+  before that xrEndFrame -> the context changed INSIDE xrEndFrame. Afterwards every XR call runs with the wrong context; 1 s lines: frames rise,
+  submitted stuck at 18033, timer results 0, ctx_ok=NO; frames go out with 0 layers (psx_openxr.c:1646, 1663) = the black. vrserver.txt:3206
+  "CreateSwapTextureSet: 16x16" at 11:57:58.333 = the failure time (clock offset 231-237 ms XRDIAG vs play log, from dashboard events).
+- U: 0x50000 is SteamVR's context; copy() fails silently in the wrong context; what SteamVR's 16x16 texture set is (16 such lines in fmtest9).
+- Combo pop-out: started at 2 (move); owner's press -> 0 (off) at play 140.252; drawn only when game sprites match fm_vr.c:3998-3999; no log shows
+  a match. Owner to confirm whether a combo count was on screen. (Separate from the black.)
+- PROPOSED FIX (investigator; rests on U): after xrEndFrame, if wglGetCurrentContext() != scene context, wglMakeCurrent(scene dc, rc) + log once.
+  Shared OpenXR shell change resting on a U -> SKEPTIC checkpoint before building.
+- SKEPTIC (checkpoint before the shared-shell fix): context change INSIDE xrEndFrame holds (V); no SESSION_LOST; scene context made current once;
+  Windows has no fence (psx_openxr.c:1549-1607 Linux-only). DOWNGRADED to U: "0 layers = the black" (copy() failure not logged; owner's view
+  not described); "16x16 = trigger" (same create/destroy in other apps at start/quit = likely a CONSEQUENCE of empty frames; clock offset hand-
+  fitted); H2 "refuted" -> "not shown; timing suspicious" (depth press 1 frame after the failure); glGetError 0 meaningless (foreign context);
+  recenter mapping of ReferenceSpaceChangePending; grips "not needed" rather than ruled out. Untested: Windows has no fence before release
+  (vrcompositor AcquireSync WAIT_TIMEOUT 11:56:11/20/35). Stop chasing the trigger; switch to recovery.
+  FOLLOWED: F49 builder: FM573_XR_CTX_RESTORE=1 (restore scene context after each XR call, log once) + logs (binding hGLRC, main-thread context,
+  copy() failures and 0-layer frames per second, XrResult of the next 120 xrEndFrame after a failure) + induced fault FM573_XR_CTX_FAULT=<s>
+  (make NULL current once on the scene thread) to prove the restore takes effect. Owner question on the run: pure black, SteamVR grid/void, or frozen?
+  Outcomes: restore + submitted climbs = fixed; restore but -2 continues = rebuild swapchains (s_reset_pending); switched every frame = trigger (fence first).
+- F49 BUILT (UNCOMMITTED, on top of F48 XRDIAG): FM573_XR_CTX_RESTORE=1 (xd_ctx after every XR call on the scene thread -> wglMakeCurrent(scene),
+  log "ctx restored after <call> (was %p)"; works without DIAG); FM573_XR_CTX_FAULT=<s> (wglMakeCurrent(NULL,NULL) once before xrEndFrame);
+  DIAG adds: session binding hGLRC/hDC + creating thread (session created on the RENDER thread, i.e. bound to the flat window's context -> lets
+  us identify 0x50000), "1s+" line (copy failures + why, zero-layer frames split), 120 xrEndFrame results after a failure. gpu_gl_renderer.c
+  two shared lines rewritten (same behaviour when DIAG off). Builder: flat run switches off = 0 XRDIAG lines; restore/fault untested (no headset).
+  C:\FMtest11: FM f5cf0037c18683224f70cdfd68858f26, PM2 a78ccaf3f99ad2ea788bb8e4778f5533, launcher a959d13c (unchanged); launcher.ini from FMtest10.
+  OWNER RUN A NEXT (induced fault at 30 s, proves the restore takes effect), then RUN B (natural, until black).
+- F50 RUN A RESULT (owner + investigator, FM, PC SteamVR/Frame 120 Hz, F49 in C:\FMtest11, restore=on, fault=30s; evidence
+  work\pc_tests\fmtest11_runA_20261222_1335). Owner: played normally, no visible glitch. V: the restore path takes effect: at t=30391ms the
+  induced fault cleared the context; "ctx restored after xrEndFrame (was 0)" followed; submitted kept rising +119/120 per s to the end
+  (t=62313ms), ctx_ok=yes, zero-layer 0, copy failures 0, end_frame_failures 0; compositor pid stats 7401 presents 0 dropped; normal exit code 0.
+  V: the session binding = the scene thread's own context (hGLRC 0x10002, session created on thread 26688 = the scene thread), so the
+  foreign 0x50000 seen in S9 is NOT our session context (correction to F49's "created on the render thread" note; what 0x50000 is stays U).
+  NOT shown: recovery from the ORIGINAL fault. With NULL current, SteamVR's xrEndFrame returned success. The -2 + foreign context
+  did not happen in this run, and SteamVR switched no context on its own (restores=1, only the induced one).
+  Side note (U): vrcompositor "WaitForAcquire timed out" ~118/s from 13:35:43, 3 s BEFORE our app connected -> probably not ours.
+  NEXT: owner run B (restore on, no fault, play normally and move around as before, until black or ~10 min).
+- F51 RUN B RESULT (owner + investigator, PC SteamVR/Frame, F49 C:\FMtest11, restore=on, no fault; FM 13:38:54-13:43:23 then PM2 via the
+  pause-menu game switch to 13:44:39; evidence work\pc_tests\fmtest11_runB_20261222). Owner: no blackouts. V: the ORIGINAL fault happened
+  3 times (FM t=107.9s; PM2 t=5.7s and 21.8s): "end_frame failed (-2) ... cur ctx=0x50000 (want 0x10002)", each followed by
+  "ctx restored after xrEndFrame (was 0x50000)"; the next 120 xrEndFrame returned 0; submitted kept rising at full rate, ctx_ok=yes, no
+  zero-layer frames, no copy failures (FM: 269 1s lines, compositor 32100 presents 0 dropped). => the restore RECOVERS the S9 black (V for
+  these 3 cases). Ruled out as triggers in this run: no 16x16 texture set and no reference-space change at the 3 failure times.
+  Still U: what 0x50000 is and why SteamVR switches it (rate ~3 per 6 min). PM2 end: SYNCHRONIZED at 67.3s, zero-layer frames, "XR LOST",
+  vrserver standby 13:44:38 -> looks like the owner took the headset off/standby (ask). Also V (side): the PC pause-menu game switch FM->PM2
+  from the launcher worked (open-list item).
+  DECISION PENDING: make the restore the default on Windows (shared OpenXR shell) -> SKEPTIC checkpoint first.
+- NEW ISSUE P1 (owner, FM run B): after changing "the screen settings" the combo/good markers went back onto the game screen and the pop-out
+  setting had no effect until death + new match. Owner: not release-blocking; doesn't remember it from before. Investigator running.
+- P1 VERDICT (investigator, FM run B play log + code): H "screen change breaks the sprite matching" REFUTED. V: SCREEN only sets
+  s_screen_mode/s_cab_on (fm_vr.c:3759-3763, 4655-4657) and placement (4144-4145); hiding is decided on the emulation thread by page/texel
+  rect/palette rules (gpu.c:8062-8113), with no renderer state; rules are re-sent on every toggle (fm_vr.c:4379, 4676-4678), no "POP rules refused".
+  V: not a regression (rules unchanged since 7e6939c, gpu.c sprite code since fork b64e6a07); S9 run (depth 0, no screen change) already
+  showed "on but not working". GUESS (U): in some matches/stages the game puts the HUD textures elsewhere in VRAM (census 2026-11-21 had
+  no boss stages: GOOD!/COMBO page (384,0), digit palette (448,239)) so all rules miss for that match; the screen change was a coincidence.
+  Side (U): with depth on, a full budget (1024 draws / 1M texels) would also put markers back.
+  Next cheapest test: switch-gated per-match log of the draw at OT rank 1013 (page/rect/palette), or a census run through the failing stage.
+  Fix idea once proven: match GOOD! by palette (480,235). Owner: not release-blocking. Ask which stage/enemy it was.
+- P1 owner (2026-12-22): it happened on a stage they've played many times (not a rare/boss stage) -> the "census missed this stage" part of
+  the guess is WEAKER; "textures land elsewhere in some matches" is still possible (per-match placement, not per-stage). Still U; needs the
+  switch-gated rank-1013 log. Not release-blocking.
+- SKEPTIC (checkpoint before restore-by-default): SUPPORTED for all Windows runtimes with an off switch FM573_XR_CTX_RESTORE=0.
+  V: A1 failure inside xrEndFrame; A2 recovery 3/3 (one lost frame each). A3 "no restore -> lasting black" V only ACROSS builds (5/5 black
+  fmtest9/10, 0/3 with restore); same-build switch-off not shown. A4 (0 layers = what owner sees) still U. WRONG LOG TEXT: the binding line
+  says the flat window's/render thread's context, but it was captured on the scene thread; the promised main-thread context line is missing.
+  New U (do NOT chase): 2 of 5 timed failures fall on a pause-menu press (fmtest10 depth; run B FM 108 s "MENU SCREEN: PROJECTOR"); PM2's
+  2 had none, so not sufficient. Drop 16x16 as a trigger (consequence). Stop investigating 0x50000 and the trigger. Shared lines also compile
+  on Android/Linux (check() sites, 2 gpu_gl_renderer.c lines): bench-compile both before lock-in. Keep XRDIAG behind its switch; drop the
+  120-results dump; keep FM573_XR_CTX_FAULT as the regression test; rename the restore log (no XRDIAG prefix), always on, rate-limited.
+  P1 cross-check: did the pop-out stop at 108 s (context event) or at the earlier screen change? (P1 investigator's toggles were 189-254 s, so
+  probably independent; U.)
+  FOLLOWED: F52 builder (default-on restore + above), then owner PM2 x2 on Frame/SteamVR with DIAG: run 1 RESTORE=0 (expect -2, ctx_ok=NO,
+  black; ask what black looks like), run 2 default (expect restore line, no black). If run 1 doesn't go black after -2: stop and re-examine.
+- F52 BUILT (UNCOMMITTED, no vN bump, no APK): restore default ON on Windows (all runtimes), FM573_XR_CTX_RESTORE=0 = off; start-up line
+  "OpenXR context restore ON/OFF"; restore log "psxrecomp: OpenXR context restored after <call> (was %p)" always on, rate-limited; binding
+  text fixed (measured values only); 120-results dump removed; XRDIAG still behind its switch; CTX_FAULT kept. Fork diff 3 files +206/-10.
+  Compile: Windows FM/PM2 OK; Android -fsyntax-only (NDK 27.3) 0 errors on psx_openxr.c + gpu_gl_renderer.c (not a full build);
+  Linux NOT fully checked (no X11 headers on the PC). Flat checks: ON line by default, OFF line with =0.
+  C:\FMtest12 (staged from build outputs): FM ad4839d5f2537a8bd6ed4b49c0ea3a2f, PM2 cce24ad9bdecdcd68b725d7f24ba238a, launcher a959d13c
+  (unchanged); launcher.ini from FMtest11; user\ fresh. NEXT: owner PM2 run 1 (RESTORE=0) then run 2 (default).
+- P1 owner (2026-12-22, Quest standalone, release v0.39): the combo and miss pop-outs don't take effect when changed MID-MATCH (reproducible,
+  not a one-off); owner is almost certain they used to work mid-match. CONTRADICTS the P1 investigator's "not a regression / screen change
+  coincidence / textures moved" reading -> new candidate H-P1b (U): a toggle mid-match doesn't apply until the next match (state latched at
+  match start, or rules not re-applied), possibly a regression somewhere other than the files the investigator checked.
+  SKEPTIC checkpoint (owner vs reading contradiction) before the next investigator.
+- P1 Quest evidence pulled: work\quest\p1_popout_release039_20261222\logcat_game.txt + logcat_all.txt (release v0.39, run pid 18539,
+  13:50:32-13:54:27). Pop-out toggle lines: GOOD 1/2/0 at 13:51:36-38 (before the safety pages = before a match), GOOD 1,2 + COMBO 1,2 at
+  13:52:22-24, COMBO 2 13:53:59, GOOD 1,2 13:54:00, COMBO 0/1/2 13:54:18-22. The owner's MARK goes to the play log only
+  (fm_vr.c:4845 log_line), which is private storage on the non-debuggable release build -> NOT retrievable; logcat has no MARK.
+  No game-state (match start/end) lines in logcat to place the toggles in a match.
+- SKEPTIC (P1 checkpoint): both "not a regression / textures moved / coincidence" and H-P1b "latched at match start" are UNOBSERVED; the
+  toggle path has no per-match state (V code: rules re-sent fm_vr.c:4379/4676-4678, applied at next vblank gpu.c:7951-7957/4594; menu holds
+  emulation so rules apply on resume). "Not a regression" DOWNGRADED to U (only the rule table + sl_* block checked; no old build run).
+  Correction: in run B DEPTH was ON 62.4-187.9 s, covering the screen changes and the P1 onset.
+  Untested candidates: (a) depth/GENERAL rule fills the capture budget (1024 draws / 1M texels, gpu.c:8089-8090) so late HUD draws stay on
+  the picture; (b) pause-menu vs POP-plate path; (c) frozen picture while the menu is open = "doesn't work" judged too early; (d) misdescription
+  (markers on screen vs no card in room - combo placed at -0.5*screen depth fm_vr.c:4143-4145 - vs not coming back on OFF); (e) HUD drawn
+  differently at some points. Pattern repeat: code-reading verdicts without an observable. Budget for P1: one owner question set + one
+  2-min Quest test (depth off vs on), then at most one switch-gated FM573_POP_DIAG build and one run; else park as known issue.
+  FOLLOWED: owner question set + Quest test.
+- PROGRESS CHECK (6 reports: run A, run B, P1, skeptic restore, F52 builder, skeptic P1): NEW V: the restore recovers SteamVR's -2/foreign
+  context fault (3/3), restore path proven; default-on build F52 staged. RULED OUT: 16x16 and recenter as triggers; screen setting reaching the
+  sprite matcher. DIRECTION: S9 -> finish with F52 PM2 runs 1/2 then lock; P1 -> owner questions, capped budget, not release-blocking.
+- P1 owner answers (2026-12-22, Quest v0.39 release): toggle made with the POP plate (not the pause menu) -> (b)/(c) frozen-menu ruled out.
+  Failing case: 13:52:22 mid-round GOOD 1->2 and COMBO 1->2 (GOOD had been set 0 at 13:51:38 before the match) = OFF->MOVE mid-round.
+  Symptom (d-i): markers stayed ON THE GAME SCREEN as if the option were off (hiding fails). Recovers at the NEXT ROUND (not only new game).
+  13:54 toggles were between matches and worked. Depth layers state on Quest: not logged, ask. Candidate: something per ROUND (U).
+- P1 owner: depth layers were OFF on the Quest during the failing 13:52 round -> candidate (a) capture budget from the depth/GENERAL rule
+  RULED OUT for this case.
+- P1 VERDICT 2 (investigator, code + git): INCONCLUSIVE. No per-round latch: pop_rules_apply (fm_vr.c:3985-4014) builds from s_pop_* only,
+  fixed pages/palettes, no game state; s_applied latch first frame only; no 0x80180A2C gating any more; rules taken every vblank
+  (gpu.c:7888-7965, interrupts.c:513 unconditional); every GP0 path -> gp0_execute_command -> sl_draw (gpu.c:8116-8168); hide+capture together
+  (8113), so "on screen" = "no 3D card" too. Not a regression in this code (b64e6a07 / 7e6939c 2026-11-22, unchanged). Census: HUD page
+  (384,0), combo palette (448,239), no bank switching seen (2 fights). Surprise: logcat COMBO 2 at 13:52:24 then COMBO 2 at 13:53:59 with no
+  0 between from the plate -> COMBO changed by a path that doesn't print (pause menu 4676-4677 doesn't print) (U what).
+  Unchecked: Quest v0.39 built from this source; HUD location same in every round.
+  NEXT (within skeptic's cap): ONE switch-gated FM573_POP_DIAG=1 build (gpu.c sl_draw, off = no change): 1/s sl_nrules + per textured draw
+  with GOOD palette (480,235) / combo palette (448,239): page, palette, u/v, matched y/n; plus a print on the pause-menu pop change. PC run,
+  one failing mid-round toggle. Then park P1 if not localised.
+- P1 owner: (1) in failing rounds the markers were ALWAYS on the game screen and NEVER as room cards (consistent with "rules not matching
+  those draws" or "rules not in effect"; hide+capture are one step). (2) the unlogged COMBO change was the owner using the pause menu once
+  mid-round to check; changing it there didn't help either -> both paths fail mid-round. Explains the 13:53:59 "COMBO 2" surprise (V).
+- F53 BUILT (UNCOMMITTED, on top of F52): FM573_POP_DIAG=1 (gpu.c +81, off = one cached int test, no output): "POPDIAG 1s:" nrules/epoch/
+  draws_tex/hidden/captured/budget_drops/sl_used/rule_hits + GOODpal(480,235)/COMBOpal(448,239) count/matched, "GOOD/COMBO seen:" page/clut/uv,
+  "POPDIAG rules taken" with the rule list. fm_vr.c: the pause-menu pop/depth changes now print "(menu)". Flat check: 0 lines off; on = 1/s
+  with nrules=0 (rules exist only in VR; sl_draw runs only when rules exist - note for P1). C:\FMtest13: FM cd4fe369511a2d1b3af8d57d88ea6e48,
+  PM2 7777951273d31036306385e95af46c73, launcher a959d13c. NEXT: owner PC VR FM run: pop-outs OFF before the match, ON mid-round via plate.
+- P1 OWNER FINDING (2026-12-22, FMtest13 runs 14:07-14:14 with POPDIAG): the toggles DO work mid-match in normal play; the failing case was
+  the TUTORIAL, which the owner believes may never have worked. => P1 = "pop-out rules don't match the tutorial's marker draws" (U until
+  the POPDIAG log is read). Earlier "used to work mid-match" was about real matches. Owner wants the tutorial fixed, then ship.
+  Evidence: work\pc_tests\fmtest13_popdiag_20261222_1407 (3 FM runs).
+- P1 VERDICT 3 (investigator, FMtest13 POPDIAG): run 140723 is PROBABLY the tutorial (~80%: lamp-paced single pads, then pairs, then a
+  six-pad string; draws_tex ~950-1700/s vs 2800-4200 in real fights). V: there, with rules on (epoch 7, GOOD 2/COMBO 2), ~30 hits and 3 misses
+  gave rule_hits=[0,0,0] GOODpal=0/0 COMBOpal=0/0 -> the tutorial's markers are drawn outside page (384,0) uv(96-255,176-255) and use
+  neither palette. Real fights matched normally (hidden=captured; MISS uv(176,216) caught). Side: real-fight combo digits also on pages
+  (320,0) and (448,0) (caught by rule 1, any page). NEXT: census through the tutorial with the 2026-11-21 port_dbg build
+  (play_vr_census_tutorial.bat, F:\FightingMania, 240 shots 1/s -> repo\logs\census_tutorial, SteamVR runtime set) -> GOOD! sprite's
+  page/palette/uv/OT in the tutorial.
+- P1 census attempt (owner, 2026-12-22 ~14:30 and 14:37, play_vr_census_tutorial.bat, port_dbg 2026-11-21, SteamVR, 1 shot/s): owner:
+  "the census is making it unplayable, the VR crashes". Run 1 left 57 shots (14:29:59-14:31:05) in repo\logs\census_tutorial; run 2 log
+  shows XR hitches ~217+301 ms. The 1 shot/s debug-server census stalls the frame loop too much for VR (U: exact crash). Old build also lacks
+  the F52 restore. Don't repeat at 1/s.
+- P1 VERDICT 4 (investigator): the 57 census shots never reached the tutorial (attract mode only, frame <= 4135). Real-fight census decoded:
+  GOOD! op 0x2C page (384,0) clut (480,235) uv(96,216) 80x40 rank 1013; combo digits clut (448,239) 24x40 rank 1013 on pages (448,0)/(320,0)/
+  (384,0); COMBO label page (384,0) clut (448,212) uv(32,240) 48x16 rank 1011; all rank>=1000 draws from ra 0x8011D684. NEXT: FLAT census
+  through the tutorial (play_flat_census_tutorial.bat, 300 shots 1/s -> repo\logs\census_tutorial_flat; stalls harmless flat). Fallback if
+  flat impossible: POPDIAG "new key" lines (hash of page/clut/uv/WxH/rank, first sighting, cap 2000) in VR.
+- P1 VERDICT 5 (investigator, flat tutorial census logs\census_tutorial_flat, 115 shots; play section = shots 098-115 only): BAD! (uv 176,176)
+  and MISS (uv 176,216) in the tutorial are drawn EXACTLY like real fights (page 384,0, clut 480,235, 80x40, rank 1013, ra 0x8011D684), and
+  rule 0 (fm_vr.c:3994) matches all 10 of them; no false matches against all three censuses (look-alikes: TIME digits clut 448,244 rank 1020;
+  life numerals u<96). GOOD! and combo: none captured in the tutorial. CONTRADICTION: the VR log 140723 (rules loaded) shows GOODpal 0/0 and
+  rule_hits 0 for 130 s = NO judgement markers drawn at all in that log, although the earlier investigator counted ~30 "HIT taken by the game"
+  there and called it the tutorial (~80%). So either 140723 never reached the tutorial's play section, or VR draws differently (U).
+  Owner's "tutorial markers stay on screen" vs "tutorial draws match the rule" = owner/log contradiction -> SKEPTIC checkpoint.
+  P1 has also exceeded the skeptic's budget cap (owner chose to fix the tutorial before shipping).
+- SKEPTIC (P1 contradiction): VERDICT 5 WAS WRONG - shots 098-115 of census_tutorial_flat are a real timed fight vs ZEED (title card 096,
+  GO! 100, TIME 96->83), NOT the tutorial. The tutorial ("Initiation" with the old monk) is before shot 094 ("Initiation complete!"); its
+  judgement feedback is a different set of big centre sprites: LATE (070, 090), EARLY with a big X (088), X/LOTE (086); e.g. shot_090 op 0x2C
+  rank 1020 page (64,256) clut (496,249) (one draw hand-decoded; which sprite is which U). No GOOD!/BAD!/combo HUD in the tutorial seen.
+  => no contradiction: owner right, the rules (page 384,0 / clut 480,235 / 448,239) never covered the tutorial's coaching signs = MISSING
+  FEATURE, not a regression. V: POPDIAG tool + mid-fight toggle work in real fights (141045: hidden=captured, GOODpal 31/31, COMBOpal 64/64
+  right after the switch to move at 42.5 s). 140723 = tutorial PROBABLE (no screenshot). PC run B (133855, 207-210 s) was a REAL fight with
+  depth ON 62-188 s: unexplained, capture-budget (a) still U there; don't chase unless it recurs.
+  PROCESS LESSON (3rd wrong-scope on P1): a verdict about a census window must quote the screenshot it looked at.
+  Skeptic recommends: ask the owner whether the big LATE/EARLY/X signs are what they want popped out; lean: park as known limitation and ship
+  (new rule at rank 1020 risks false matches with TIME digits on ship day; the "success" sign not in the flat census).
+- P1 DECISION (owner, 2026-12-22): SHIP AS IS. The tutorial's (Initiation) coaching signs stay on the game screen = known limitation (README /
+  release notes). Real-fight pop-outs work mid-match (V). P1 CLOSED as a fault hunt. F53 POPDIAG kept behind its switch (off = no change);
+  the "(menu)" pop-out prints kept.
+  REMAINING BEFORE SHIP: S9 same-build check (skeptic): PM2 on Frame/SteamVR with DIAG, run 1 FM573_XR_CTX_RESTORE=0 (expect -2 then black,
+  owner describes the black), run 2 default (expect restore, no black). Use C:\FMtest13 (F52+F53 = the ship code). Then lock-in, Quest
+  APK v0.40 (shared code changed), Linux compile still unchecked.
+- F54 S9 SAME-BUILD CHECK (owner, FMtest13, FM not PM2; evidence work\pc_tests\fmtest13_s9check_20261222; investigator): run 1 restore OFF
+  (V: start-up line OFF): the fault did NOT occur (0 failures, submitted to 22049, normal exit) -> no same-build black shown (not a refutation).
+  Run 2 default ON: 2 failures (my "4" was a grep miscount: 2 lines per failure). Failure 1 mid-play t=20.9 s: -2, cur 0x50000, restored,
+  one frame lost, then ~120/s, ctx_ok=yes, no empty frames. Failure 2 at t=142.3 s during the exit (after SYNCHRONIZED), restored.
+  restore_failures=0, nothing suppressed, no failure with our own context current. Totals with restore: 4 mid-play faults recovered
+  (run B 3 + this 1); without restore: 5/5 black (fmtest9/10, across builds). S9: FIX ACCEPTED for ship (same-build off-black not seen;
+  owner's black description never obtained). Close S9 at lock-in.
+- F55 QUEST/FRAME v0.40 BUILT (UNCOMMITTED version bump: make_manifest.py 40/"0.40", MameFolderActivity log): libs rebuilt on the PC (NDK
+  27.3, work\quest033\qb_fm/qb_pm2, staging work\quest040; RETCOMM_TOOLCHAIN_DIR + retcomm PATH must be unset for the Android build shell).
+  Dev work\quest\FightingManiaVR-v0.40.apk ec5d8174ec4765e9500a30d779c68b03; release FightingManiaVR-release-v0.40.apk
+  0c5231de7a34a5d2511d9aec77e60431 (same signer certs as v0.39). Android: 0 errors, no warnings in psx_openxr.c/gpu_gl_renderer.c/gpu.c/
+  fm_vr.c. Linux/Frame (WSL build_vr.sh): OK, no warnings in those files; work\frame\out\FightingManiaVR_vr 92291cb2... (old kept as .pre040),
+  not run on the Frame. NEXT: install release v0.40 over v0.39 on the Quest (update, data kept) for a smoke test, then lock in.
+- F55 INSTALLED: release v0.40 installed over v0.39 on the Quest (adb install -r, Success; versionCode 40 / 0.40). logcat cleared for the smoke test.
+- F55 SMOKE (owner, Quest release v0.40): both games start and play normally in VR. Logs work\quest\smoke_release040_20261222. READY TO LOCK IN (awaiting owner's word).
+
+## SESSION END 2026-12-22 (afternoon) - lock-in of v0.40
+- CLOSED S9 (SteamVR black headset): cause V = SteamVR xrEndFrame -2 leaving a foreign GL context (0x50000) current on the scene thread;
+  fix = context restore after XR calls, ON by default on Windows (FM573_XR_CTX_RESTORE=0 = off). 4/4 mid-play faults recovered with it,
+  5/5 black without it (across builds). Never seen: same-build black with the switch off; the owner's description of the black. Trigger
+  and the identity of 0x50000 stay U (deliberately not chased). XRDIAG (FM573_XR_DIAG) and FM573_XR_CTX_FAULT kept behind switches; the
+  fork's "no printf debugging" rule is overridden for these switch-gated diagnostics (decision recorded here).
+- CLOSED P1 as a fault: real-fight pop-outs work mid-match (V, 141045 POPDIAG). The tutorial (Initiation) coaching signs (LATE/EARLY/X) were
+  never covered = known limitation, shipped as is (owner). PC run B (133855, real fight, depth ON) unexplained; reopen only if it recurs.
+  FM573_POP_DIAG kept behind its switch; pause-menu pop-out changes now logged.
+- V (side): PC pause-menu game switch FM->PM2 from the launcher works.
+- Shipped: v0.40 (Quest dev ec5d8174..., release 0c5231de..., installed on the headset and smoke-tested; Frame binary built, not run).
+- PROGRESS CHECK: newly known: S9 mechanism and recovery; P1 = tutorial sprites, not a regression. Ruled out: recenter/grips/16x16 as
+  triggers, screen-setting -> matcher, capture budget for the Quest case. Direction: S9 and P1 done; next = open list below.
+- OPEN LIST: (1) C:\FMtest9-style launcher checks (settings kept across restart, Reset VR options); (2) owner's next launcher/builder wishes;
+  (3) Steam Frame README steps end to end + run the v0.40 Frame binary; (4) Quest files/aside_* folders (delete only with owner OK);
+  (5) optional: tutorial coaching-sign pop-out (decode census shots ~050-093, false-match check vs TIME digits at rank 1020);
+  (6) README known-limitations line for the tutorial signs (if not done at release).

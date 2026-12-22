@@ -3521,6 +3521,9 @@ static void perf_rect(int x0, int y0, int x1, int y1, uint8_t r, uint8_t g, uint
 }
 
 /* Collect GPU timings that are ready (never waits). */
+#if defined(_WIN32)
+extern void psx_xrdiag_gpu_note(void);   /* FM573_XR_DIAG=1: counts timer results that came back */
+#endif
 static void perf_gpu_collect(void) {
     if (!p_glGetQueryObjectiv || !p_glGetQueryObjectui64v) return;
     for (int i = 0; i < 8; i++) {
@@ -3532,6 +3535,9 @@ static void perf_gpu_collect(void) {
         p_glGetQueryObjectui64v(s_perf_q[i], 0x8866 /* GL_QUERY_RESULT */, &ns);
         s_perf_gpu_ms += (double)ns * 1e-6;
         s_perf_gpu_frames++;
+#if defined(_WIN32)
+        psx_xrdiag_gpu_note();
+#endif
         if (s_bench_on && s_bench_t > 1.0) { s_bench_gpu += (double)ns * 1e-6; s_bench_gpu_n++; }
         s_perf_q_state[i] = 0;
     }
@@ -4667,9 +4673,9 @@ static int menu_adjust(int id, int dir) {
     }
     case MI_GLOW: s_glow = (s_glow + dir + 3) % 3; break;
     case MI_CABINET: s_cab_on = !s_cab_on; break;
-    case MI_POP_GOOD: s_pop_good = (s_pop_good + dir + 3) % 3; pop_rules_apply(); s_layers_dirty = 1; break;
-    case MI_POP_COMBO: s_pop_combo = (s_pop_combo + dir + 3) % 3; pop_rules_apply(); s_layers_dirty = 1; break;
-    case MI_POP_DEPTH: s_pop_depth = (s_pop_depth + dir + POP_DEPTH_LEVELS) % POP_DEPTH_LEVELS; pop_rules_apply(); s_layers_dirty = 1; break;
+    case MI_POP_GOOD: s_pop_good = (s_pop_good + dir + 3) % 3; printf("[fm_vr] pop-out GOOD %d (menu)\n", s_pop_good); pop_rules_apply(); s_layers_dirty = 1; break;
+    case MI_POP_COMBO: s_pop_combo = (s_pop_combo + dir + 3) % 3; printf("[fm_vr] pop-out COMBO %d (menu)\n", s_pop_combo); pop_rules_apply(); s_layers_dirty = 1; break;
+    case MI_POP_DEPTH: s_pop_depth = (s_pop_depth + dir + POP_DEPTH_LEVELS) % POP_DEPTH_LEVELS; printf("[fm_vr] depth layers %d (menu)\n", s_pop_depth); pop_rules_apply(); s_layers_dirty = 1; break;
     case MI_ROOM: s_room_style = !s_room_style; room_build(); break;
     case MI_LIGHT: slider_set(0, stepf(slider_pos(0), 0.05f, dir, 0.0f, 1.0f)); break;
     case MI_BLACKLIGHT: slider_set(2, stepf(slider_pos(2), 0.05f, dir, 0.0f, 1.0f)); break;

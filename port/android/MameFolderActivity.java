@@ -102,7 +102,7 @@ public class MameFolderActivity extends Activity {
         super.onCreate(b);
         files = getFilesDir().getAbsolutePath();
         String mode = getIntent().getStringExtra("mode");
-        log("MameFolderActivity created (pid " + Process.myPid() + ", mode=" + (mode == null ? "buttons" : mode) + ", version 0.39)");
+        log("MameFolderActivity created (pid " + Process.myPid() + ", mode=" + (mode == null ? "buttons" : mode) + ", version 0.40)");
         log("task id " + getTaskId() + ", isTaskRoot=" + isTaskRoot());
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);

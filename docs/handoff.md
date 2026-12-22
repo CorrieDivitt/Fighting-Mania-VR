@@ -2296,3 +2296,31 @@ NEXT SESSION PLAN:
  2. Finish the C:\FMtest9 launcher checks (VR runtime = SteamVR): settings kept after closing and reopening, Reset VR options, the pause-menu
     switch loop and quit back to the launcher. Why first: they close the launcher test so the next launcher changes start from a known state.
  3. Then ask the owner what to change next on the launcher/builder; after that, the Steam Frame README steps end to end.
+
+### 2026-12-22 (afternoon): SteamVR black headset fixed, pop-out checked, v0.40 released
+- SteamVR black headset (PC VR, Steam Frame via SteamVR): SteamVR's xrEndFrame sometimes fails with -2 and leaves another GL context
+  current on our scene thread; after that every frame was empty. Fix: the scene thread rebinds its own context after each XR call
+  (Windows, on by default; FM573_XR_CTX_RESTORE=0 = off). With it, 4 of 4 mid-play faults cost one frame each; without it 5 of 5 went
+  black. Why SteamVR does it is unknown (not chased). Diagnostics behind switches: FM573_XR_DIAG, FM573_XR_CTX_FAULT, FM573_POP_DIAG.
+- Pop-out: changing GOOD/COMBO mid-match works in fights (proven with FM573_POP_DIAG). The tutorial (Initiation) uses its own big coaching
+  signs (LATE/EARLY/X), which the pop-out never covered: shipped as a known limitation (README). Pause-menu pop-out changes are now logged.
+  Census lesson: a verdict about census shots must quote the picture it looked at (shots 098-115 were a fight, not the tutorial).
+- PC pause-menu game switch FM -> PM2 from the launcher: works.
+- v0.40: Quest native libs rebuilt on the PC (NDK 27.3, work\quest033\qb_fm/qb_pm2; unset RETCOMM_TOOLCHAIN_DIR and the retcomm PATH
+  entry in that shell), staging work\quest040. Linux/Frame build (WSL build_vr.sh) compiles; binary work\frame\out\FightingManiaVR_vr
+  92291cb218fb1a3f10237bb056e53eac (not run on the Frame; old one kept as .pre040).
+
+## SESSION END 2026-12-22 15:45 - state for the next session
+- Commits: fork 351a7712 on sys573 (context restore + switch-gated diagnostics); game repo on main (fm_vr.c menu pop-out logs, v0.40
+  bump, README release/limitations, ledger, this handoff) with the submodule bumped. multitap_analog in game/game.toml left out (local).
+- Pushed and released by the coordinator at the owner's request: GitHub release v0.40 (Windows zip with the Quest APK inside, separate
+  Quest APK, SHA256SUMS). Staging work\release_v0.40.
+- Headset: release v0.40 (0c5231de7a34a5d2511d9aec77e60431), smoke-tested (both games). Dev v0.40 ec5d8174ec4765e9500a30d779c68b03.
+- Test folders: C:\FMtest13 = the shipped PC code (FM cd4fe369511a2d1b3af8d57d88ea6e48, PM2 7777951273d31036306385e95af46c73). Obsolete,
+  the owner may delete: C:\FMtest6_check, C:\FMtest7..C:\FMtest12.
+- Evidence: work\pc_tests\fmtest11_runA/runB, fmtest13_popdiag, fmtest13_s9check; work\quest\p1_popout_release039_20261222,
+  smoke_release040_20261222; repo\logs\census_tutorial_flat (tutorial = shots before 094).
+- NEXT SESSION: read docs\HYPOTHESES.md FIRST (SESSION END 2026-12-22 afternoon, open list). Then: (1) run the v0.40 Steam Frame binary
+  and walk the Frame README steps end to end, because it's the only platform of this release not run; (2) finish the launcher checks
+  (settings across restart, Reset VR options); (3) ask the owner what's next on the launcher/builder. Optional: tutorial coaching-sign
+  pop-out (decode census shots ~050-093; watch the TIME digits at rank 1020).

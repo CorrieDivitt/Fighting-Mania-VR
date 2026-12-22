@@ -8,7 +8,7 @@ THEME_NODISPLAY = 0x01030055   # @android:style/Theme.NoDisplay (a framework res
 PKG = "com.corriedivitt.fightingmaniavr"
 A = True
 cfg = 0x80 | 0x20 | 0x10 | 0x400 | 0x800 | 0x100 | 0x200 | 0x40 | 0x4 | 0x2000 | 0x40000000
-root = Elem("manifest", [(False, "package", T_STRING, PKG), (A, "versionCode", T_DEC, 39), (A, "versionName", T_STRING, "0.39")], [
+root = Elem("manifest", [(False, "package", T_STRING, PKG), (A, "versionCode", T_DEC, 40), (A, "versionName", T_STRING, "0.40")], [
     Elem("uses-sdk", [(A, "minSdkVersion", T_DEC, 32), (A, "targetSdkVersion", T_DEC, 32)]),
     Elem("uses-feature", [(A, "glEsVersion", T_HEX, 0x00030002), (A, "required", T_BOOL, True)]),
     # Meta Quest VR app (2026-11-23): head tracking, and the Khronos OpenXR loader's
