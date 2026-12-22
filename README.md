@@ -1,40 +1,131 @@
 # Fighting Mania VR
 
-A PCVR and Meta Quest port of Konami's arcade game **Fighting Mania: Fist of the North Star** (System 573, 2000), with the cabinet's six punch pads as virtual pads.
+A PCVR, Meta Quest and Valve Steam Frame port of Konami's arcade game **Fighting Mania: Fist of the North Star** (System 573, 2000) and its sequel **Punch Mania 2** (Japan), with the cabinet's six punch pads as virtual pads.
 
-This is a **port of the original game code, not a remake**. The plan is a static recompilation of the game's MIPS executable onto a small System 573 runtime, wrapped in an OpenXR shell, following the same approach as [Birdman64VR](https://github.com/CorrieDivitt/Birdman64VR).
+This is a **port of the original game code, not a remake**. The game's MIPS executable is statically recompiled onto a small System 573 runtime and wrapped in an OpenXR shell, following the same approach as [Birdman64VR](https://github.com/CorrieDivitt/Birdman64VR).
 
-**No game code or data is in this repository.** Players supply their own dump (the `fghtmn` disc CHD and cartridge set); the build reads it on first launch.
+**No game code or data is in this repository.** Players supply their own MAME files. On first launch the PC launcher or the Quest app checks them and makes its own game files from them.
 
-## Status
+## Features
 
-| Phase | State |
-| --- | --- |
-| 0 · Research | Done |
-| 1 · MAME baseline | Done: playable in MAME 0.289, with sound via two in-memory patches |
-| 2 · Disassembly | In progress: hardware map, pad/motor/lamp code, pad state machine and judging decoded; Ghidra import next |
-| 3 · MAME tracing | Not started |
-| 4 · Pad test bench | Not started (optional) |
-| 5 · 573 runtime layer | In progress: all 573 devices done in `runtime573/` and checked against the game's own routines; PSXRecomp hookup next |
-| 6-9 · Recompile, PCVR, Quest, enhancements | In progress: recompiled and playable in PCVR; native Meta Quest build with hand tracking; native Valve Steam Frame (SteamOS arm64) VR build working |
+### Key features
 
-The full findings and progress log are in [docs/handoff.md](docs/handoff.md).
+- A port of the original code: the games' programs are translated by static recompilation, not rewritten or emulated.
+- Two games in one install on PC and Quest: **Fighting Mania** and **Punch Mania 2**, with a switch in the pause menu (GAME page). The Steam Frame build is Fighting Mania only.
+- The cabinet's six punch pads as virtual pads. Pads swing out on their hinges as the game drives them, and a punch or a firm push is a hit. A light tap only moves the pad.
+- Controllers or bare hands (Quest hand tracking). You can hold a controller in one hand and play bare-handed with the other.
+- The cabinet in VR at the real machine's size: pad lamps, the Start and Select buttons, the marquee dot-matrix display, the coin button, and a room around it (a den or a neon arcade).
+- Punch feedback: controller vibration and cabinet sounds made in code.
+- PCVR through OpenXR (Quest Link, Air Link, SteamVR, Virtual Desktop), a native Meta Quest app, and a native Steam Frame build (developer route for now).
+- Flat-screen mode on the PC, with keyboard controls.
+- A VR pause menu with the options listed below, saved as you change them.
+- The PC launcher and the Quest app check your MAME files against MAME's checksums and name any file that is missing or wrong.
+- Optional picture of your own on the sign above the cabinet (PC launcher, VR only).
 
-## Repository layout
+### Opening the pause menu
 
-| Path | Contents |
-| --- | --- |
-| `docs/handoff.md` | Assessment and handoff document (exported from the live project doc) |
-| `docs/commands.md` | Commands used during the project and what they do |
-| `docs/HYPOTHESES.md` | The ledger of open questions, evidence and verdicts |
-| `analysis/` | Static analysis of the main executable: hardware-access scanner, Ghidra label script, results |
-| `mame/` | MAME debugger scripts, the sound-fix launcher and the trace logs from phase 1-2 |
-| `runtime573/` | C99 library for the System 573 hardware (flash banking, inputs, I/O board, RTC, pad ADC, security cartridge), with unit tests and a test that runs the game's own routines |
-| `docs/runtime-plan.md` | How the 573 layer plugs into PSXRecomp, and its milestones |
-| `port/` | The game itself: the board glue, the VR shell (`fm_vr*.c`), the PC launcher (`fm_launcher.cpp`) and the setup that reads your MAME files (`fm_setup*.cpp`, `fm_dump_ids.h`). See [port/README.md](port/README.md) for building |
-| `port/android/` | The Meta Quest build: the activities, the APK packaging scripts and `install/install_to_quest.bat` |
-| `port/frame/` | The Valve Steam Frame (SteamOS arm64) build and run scripts (developer route, see below) |
-| `recomp-ui/` | The UI library the PC launcher is drawn with |
+- Controllers: press the **left Menu button**. Thumbstick up/down chooses a line, left/right changes the value, **A** (or X) opens a page or does an action, **B** goes back or closes the menu from the first page, the Menu button resumes.
+- Bare hands: turn your **left palm towards you and pinch** thumb and index finger. Tap a line, or tap the left or right half of a value to change it. Tap the top bar to go back.
+
+The game pauses while the menu is open. Every change is remembered.
+
+### Options
+
+Defaults are what a new player gets. Values step one at a time. All of these are in the pause menu unless a note says otherwise.
+
+**PICTURE**
+
+| Option | Values | What it does |
+| --- | --- | --- |
+| SCREEN | MONITOR (default), BIG, CLOSE, FLOATING, WALL, PROJECTOR | Where and how big the game's picture is. FLOATING, WALL and PROJECTOR leave the cabinet out |
+| CRT LOOK | OFF, SUBTLE (default), STRONG | Scanlines and tube look |
+| SCREEN GLOW | OFF, SOFT (default), FULL | Glow round the picture |
+| CABINET | ON (default), OFF | Draw the cabinet or not |
+| REFRESH RATE | the rates the headset offers (Quest 3: 72, 80, 90, 120) | Asks the headset for that rate. Shows HEADSET if the headset offers none |
+
+**POP-OUT AND DEPTH**
+
+| Option | Values | What it does |
+| --- | --- | --- |
+| GOOD! BAD! OK! MISS | OFF, COPY, MOVE (default) | The game's hit words float out in front of the screen. COPY keeps them on the screen too |
+| COMBO | OFF, COPY, MOVE (default) | The same for the combo counter |
+| DEPTH LAYERS | OFF (default), 20, 40, 60, 80 MM | Spreads the layers the game draws, one step in front of the last |
+
+**ROOM AND LIGHTS**
+
+| Option | Values | What it does |
+| --- | --- | --- |
+| ROOM | DEN (default), ARCADE | A cosy games room, or a neon arcade |
+| ROOM LIGHTS | 0 to 100% (default 100) | Room light level |
+| BLACKLIGHT | 0 to 100% (default 100) | How strongly the carpet and patterns glow |
+| TOPPER SIGN | OFF, 25% to 200% (default 100) | The lit POP sign on top of the cabinet. Shows NO ART if the picture file is missing |
+| INSTRUCTION CARD | ON (default), OFF | The how-to-play card under the monitor. Shows NO ART if the picture file is missing |
+| MARQUEE BRIGHTNESS | 25% to 200% (default 100) | The marquee's dots and the coloured light they throw |
+
+**HANDS AND GLOVES**
+
+| Option | Values | What it does |
+| --- | --- | --- |
+| HANDS | Boxing gloves (black), Boxing gloves (red, default), more hand models from the assets folder (PC list: leather gloves, fingerless gloves, bare fist, big green fist; the Quest and Steam Frame builds leave out the heavy leather gloves), and "Your hands (hand tracking)" when hand tracking is on | What your fists look like. Each hand punches with the front of its knuckles |
+| FIT THE GLOVES | PRESS A | Closes the menu and starts glove fit: the gloves turn amber, and the sticks tip, slide and raise them to line up with your fists. Press X again to save |
+| GLOVE CORDS | OFF (default), ON | The cords from the glove holders to the gloves |
+| CORD LENGTH | 0.8 to 3.0 M (default 1.6) | How long the cords are |
+
+**PADS**
+
+| Option | Values | What it does |
+| --- | --- | --- |
+| PAD LAMPS | 0 to 100% (default 100) | Brightness of the pad lamps |
+| PADS SEE-THROUGH | 0 to 100% (default 0) | Makes the pads see-through |
+| PAD WEIGHT | 0 to 400% (default 100) | How much a drawn pad eases in and overshoots when its motor starts and stops |
+| PUNCH RULE | PUSH THE PAD (default), TOUCH = PUNCH | Hinge physics, or any touch counts as a full punch |
+| PAD MOTOR SPEED | 60 to 300 (default 120, REAL) | How fast the motors swing the pads, in game units per second. 120 was measured from a real cabinet |
+
+**SOUND AND HAPTICS**
+
+| Option | Values | What it does |
+| --- | --- | --- |
+| VIBRATION | 0 to 100% (default 100) | Controller vibration strength |
+| CABINET SOUNDS | 0 to 200% (default 100) | Volume of punch thuds, pad knocks and button clicks |
+| HIT SOUND | OFF (default), ON | A bright sound when the game takes a hit on a lit pad |
+
+**PLACE AND COMFORT**
+
+| Option | Values | What it does |
+| --- | --- | --- |
+| RECENTRE | PRESS A | Puts the cabinet in front of where you are looking |
+| STAND FROM CABINET | 0 to 1.5 M (default 0.40) | How far your head is from the front of the cabinet |
+| EYE HEIGHT | 1.00 to 2.20 M (default 1.65) | Your eye height; the floor is put this far below your head |
+| FLOOR ADJUST | -1.5 to +1.5 M (default 0) | Raises or lowers the floor and cabinet. You can also hold both grip buttons and move your hands up or down |
+| HEADSET FLOOR | OFF (default), ON | Use the floor level the headset reports |
+| PLATES DISTANCE | 0.5 to 1.5 M (default 0.75) | Distance of the 3D option plates round you |
+| PLATES AROUND YOU | 30 to 140 DEG (default 70) | Where the first plate sits, from straight ahead |
+| UNFOLD ALL PLATES | PRESS A | Opens all folded 3D option plates |
+
+**GAME**
+
+| Option | Values | What it does |
+| --- | --- | --- |
+| FREE PLAY | ON (default), OFF | No coins needed. Both games |
+| INSERT COIN | PRESS A | Puts in a coin and closes the menu |
+| TEST BUTTON | PRESS A | The cabinet's Test button (operator menu) |
+| RECENTRE | PRESS A | As above, here for bare hands |
+| START SKIPS WARNINGS | ON (default), OFF | Start skips the copyright and safety pages. Fighting Mania only |
+| PLAY PUNCH MANIA 2 / PLAY FIGHTING MANIA | press twice | Closes this game and starts the other. Only when the game was started from the PC launcher or the Quest app |
+| CHOOSE MAME FOLDER (Quest only) | press twice | Closes the game and opens the folder picker |
+
+**TESTING**
+
+| Option | Values | What it does |
+| --- | --- | --- |
+| PERFORMANCE MONITOR | OFF (default), ON | Frame rate, frame time and CPU/GPU time on a screen in the room. Holding B for a second does the same |
+| AUTOPLAY | OFF (default), ON | Punches lit pads for you. A testing aid |
+| AUTOPLAY FASTEST / SLOWEST | 0 to 1000 MS (default 60 / 140) | The range of its delay after a pad lights |
+| DROP A LOG MARK | PRESS A | Writes a mark in the play log, for when something looks wrong |
+
+**Controller buttons in the game:** Y = coin, A = Start, push either stick left or right = Select L / Select R, click the right stick = Test, hold the left stick in for a second = recentre, hold X for a second = glove fit, hold B for a second = performance monitor. With bare hands, press the cabinet's Start and Select buttons and the coin button with your hand.
+
+**PC launcher settings** (before the game starts; each is passed to the game, and "Game default" leaves the game's own choice): Refresh rate, Resolution, Supersampling, Dynamic resolution, Mirror window vsync, Free play, Skip warning screens, Fast boot, Marquee image, Eye height, Floor from headset, Gloves. Several are VR only. The launcher also has VR HEADSET / FLAT SCREEN, a PLAY button for each game, RESET VR OPTIONS and OPEN LOGS FOLDER.
 
 ## What you need
 
@@ -141,4 +232,38 @@ English version EAA (`GQ918 EAA`). The main program is the PS-X EXE inside `MAIN
 
 ## Legal
 
-Fighting Mania, its art, audio and code belong to Konami and the Fist of the North Star rights holders. This project ships only original code and builds from each user's own dump.
+- Fighting Mania, Punch Mania 2, and their art, audio and code belong to Konami and the Fist of the North Star rights holders. This is an unofficial fan project. It is not affiliated with or endorsed by Konami.
+- This repository holds only original code (the System 573 runtime, the VR shell, the launcher, tools and docs). It holds no game code and no game data.
+- The builds contain the games' programs, translated by static recompilation into native code. They contain none of the games' data: no flash, BIOS or disc. Each player supplies their own MAME files, and the app checks them before use. Use files from hardware you own.
+- The project's own code is under the MIT licence (see [LICENSE](LICENSE)). The UI library in `recomp-ui/` has its own MIT licence file. The launcher fonts are Lato, under the SIL Open Font License (`port/launcher_assets/FONT-LICENSE-OFL.txt`).
+- Third-party libraries keep their own licences, for example SDL3 (zlib), libchdr and libwebp (BSD-3-Clause), miniz (MIT) and tinyfiledialogs (zlib). Parts of `runtime573/` are ported from MAME device sources (BSD-3-Clause). Notices are in `runtime573/LICENSES/` and `psxrecomp/runtime/licenses/`, and in the fork's `THIRD_PARTY_ATTRIBUTION.md`. The VR models and hand models you may add yourself carry their own licences (see `port/README.md`).
+
+## Status
+
+| Phase | State |
+| --- | --- |
+| 0 · Research | Done |
+| 1 · MAME baseline | Done: playable in MAME 0.289, with sound via two in-memory patches |
+| 2 · Disassembly | In progress: hardware map, pad/motor/lamp code, pad state machine and judging decoded; Ghidra import next |
+| 3 · MAME tracing | Not started |
+| 4 · Pad test bench | Not started (optional) |
+| 5 · 573 runtime layer | In progress: all 573 devices done in `runtime573/` and checked against the game's own routines; PSXRecomp hookup next |
+| 6-9 · Recompile, PCVR, Quest, enhancements | In progress: recompiled and playable in PCVR; native Meta Quest build with hand tracking; native Valve Steam Frame (SteamOS arm64) VR build working |
+
+The full findings and progress log are in [docs/handoff.md](docs/handoff.md).
+
+## Repository layout
+
+| Path | Contents |
+| --- | --- |
+| `docs/handoff.md` | Assessment and handoff document (exported from the live project doc) |
+| `docs/commands.md` | Commands used during the project and what they do |
+| `docs/HYPOTHESES.md` | The ledger of open questions, evidence and verdicts |
+| `analysis/` | Static analysis of the main executable: hardware-access scanner, Ghidra label script, results |
+| `mame/` | MAME debugger scripts, the sound-fix launcher and the trace logs from phase 1-2 |
+| `runtime573/` | C99 library for the System 573 hardware (flash banking, inputs, I/O board, RTC, pad ADC, security cartridge), with unit tests and a test that runs the game's own routines |
+| `docs/runtime-plan.md` | How the 573 layer plugs into PSXRecomp, and its milestones |
+| `port/` | The game itself: the board glue, the VR shell (`fm_vr*.c`), the PC launcher (`fm_launcher.cpp`) and the setup that reads your MAME files (`fm_setup*.cpp`, `fm_dump_ids.h`). See [port/README.md](port/README.md) for building |
+| `port/android/` | The Meta Quest build: the activities, the APK packaging scripts and `install/install_to_quest.bat` |
+| `port/frame/` | The Valve Steam Frame (SteamOS arm64) build and run scripts (developer route, see below) |
+| `recomp-ui/` | The UI library the PC launcher is drawn with |
