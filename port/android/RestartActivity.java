@@ -36,8 +36,10 @@ public class RestartActivity extends Activity {
                 try { Thread.sleep(300); } catch (InterruptedException e) { }
             }
         }
-        Log.i(TAG, "switch: game process ended after " + (System.currentTimeMillis() - t0) + " ms; starting the game again");
-        Intent i = new Intent(this, FightingManiaActivity.class);
+        /* target "folder" (pause menu, CHOOSE MAME FOLDER): the folder window instead of the game */
+        boolean folder = "folder".equals(getIntent().getStringExtra("target"));
+        Log.i(TAG, "switch: game process ended after " + (System.currentTimeMillis() - t0) + " ms; starting " + (folder ? "the folder window" : "the game again"));
+        Intent i = new Intent(this, folder ? MameFolderActivity.class : FightingManiaActivity.class);
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
         startActivity(i);
         finish();

@@ -2171,3 +2171,90 @@ repo stores LF; the Linux git here does not see that setting. A plain `git add` 
 on the command line does not help once the index holds CRLF. Use a normalising add (tr -d '\r' | hash-object) for every
 text file whose committed version is LF. `git status` from here shows ~2,500 files modified (line endings only): ignore
 it; check `git diff --cached --stat` before committing. Delete permission is needed (git's lock files).
+
+## SESSION 2026-12-20: native Valve Steam Frame build (SteamOS, Linux arm64)
+Detail and evidence: docs\HYPOTHESES.md sections S4 (Frame build, flicker) and S5 (slowdown), F1-F27 (the ledger is the record
+for this session; this entry is the summary).
+- PIVOT (owner): a native Steam Frame version of Fighting Mania VR. No Arcade Kit import; F:\ArcadeKit, F:\Keyboardmania and
+  F:\VibRibbonVR were only read.
+- BUILD ROUTE: cross-build in WSL Ubuntu (aarch64 g++ 15.2, arm64 sysroot + SDL 3.4.10 in /root/frame_work), scripts in
+  port\frame\ (untracked): build_vr.sh / check_vr.sh (~8 min), run_frame_vr.bat <mode> (ssh/scp to the headset; the owner types the
+  password; the run is detached and the logs fetched after it), fetch_frame_vr_logs.bat. Logs in work\frame\logs\run_*.
+  C:\Users\corri\.wslconfig limits WSL to memory=16GB (owner approved).
+- FORK (Linux-only, `#if defined(__linux__) && !defined(__ANDROID__)`; Windows/Android preprocess identical apart from __LINE__):
+  openxr_dependency.cmake option PSX_OPENXR_LINUX; psx_openxr.c GLX binding (XrGraphicsBindingOpenGLXlibKHR, GL 4.6 on Zink/Turnip),
+  Valve Frame controller bindings, Touch-profile refusal non-fatal; gpu_gl_renderer.c fence helpers. On the Frame: SteamVR 2.19.7,
+  72 Hz, eyes 1728x1728 with dynamic resolution (floor 0.70).
+- FLICKER SOLVED: the eye released last was shown unfinished (blind test: drawing right first moved it to the left eye). glFinish
+  fixed it but cost too much; glFlush after release failed. FIX: FM573_XR_FENCE, one fence after the last eye's draw, waited
+  (50 ms timeout) before its release; ON by default on Linux (FM573_XR_FENCE=0 turns it off). Owner: "no flicker or anything
+  uncomfortable". Smoke runs: 0 timeouts, clean exits.
+- SLOWDOWN (owner: "game goes slow-motion" in heavy punching): the leather gloves (vr_hand_realistic.fmm) cost ~3 ms and are now
+  skipped on Quest and Frame (port\fm_vr.c, `__ANDROID__||__linux__`; saved hand slots keep the PC's numbering). Ruled out: pad-lamp
+  merge, mirror vsync, game stepped per XR frame. Remaining cost under heavy punching accepted for now; hunt stopped at the skeptic's
+  stop condition. Side finding: the game runs ~74-90 fps for ~30 s after boot (catch-up after boot stalls; owner not yet asked
+  whether it looks fast).
+- PC: FightingManiaVR.exe 99045c8469c5a217657913ad2c1d1175 and PunchMania2VR.exe 92214f8f993706dd49a33eea9ca0ef58 rebuilt; owner
+  smoke runs fine (PC flat, PC VR, Frame). The PM2 switch only works when started from play_vr_games.bat (it sets
+  FM573_SWITCH_FILE): expected, not a fault.
+- QUEST v0.33 (make_manifest.py bumped): built ON THE PC with the Android NDK 27.3.13750724 + build-tools 35.0.1 (no cloud kit),
+  same dev key as v0.32, classes.dex reused from v0.32, staged in work\quest033. work\quest\FightingManiaVR.apk md5
+  2c424cf27a905898aed6a227547e14ec (also -v0.33.apk; v0.32 kept, e2ac99530dcf5f73bca661d8cc96ef71). NOT YET RUN on the headset.
+
+## SESSION END 2026-12-20 - state for the next session (launcher / builder)
+
+RESULTS: native Steam Frame VR build of Fighting Mania works (flicker fixed by the fence, gloves skipped, slowdown accepted).
+PC FM + PM2 exes and Quest v0.33 rebuilt from today's code.
+
+COMMITS: NONE this session. Uncommitted: fork psxrecomp (openxr_dependency.cmake, gpu_gl_renderer.c, psx_openxr.c; all Linux-only),
+game repo port\fm_vr.c (hand skip), port\android\make_manifest.py (0.33). Untracked: port\frame\ (Frame scripts) and
+docs\HYPOTHESES.md (the coordinator ledger): decide at lock-in whether they go in. game/game.toml's multitap_analog line: never.
+
+LATEST PROGRAMS: Frame work\frame\out\FightingManiaVR_vr 9e340a6a7f960fa674a5e701a1d10fac; PC as above; Quest APK v0.33
+2c424cf27a905898aed6a227547e14ec (Windows-NDK route, unproven until run).
+
+OWNER RUNS PENDING (the owner will do them later):
+ a. PC PM2 switch: `& 'F:\FightingMania\play_vr_games.bat'`, pause > GAME > PLAY PUNCH MANIA 2 (twice). Does it switch?
+ b. Quest v0.33: `powershell -ExecutionPolicy Bypass -File F:\FightingMania\work\quest\quest_vr.ps1` (USB). Picture + sound,
+    pads, gloves gone, PM2 switch? Logs (work\quest\console_quest.txt, play_quest.txt, logcat) to a fresh investigator.
+
+NEXT SESSION PLAN:
+ 1. Read docs\HYPOTHESES.md FIRST (open list item 1), then this block.
+ 2. Work on the LAUNCHER / BUILDER (repo\recomp-ui, t1102), the owner's choice. Start by asking the owner what is wrong or wanted
+    in it, then send one investigator on its current state. Why first: the owner chose it; it is also where the new build routes
+    (Frame cross-build, Quest on the PC's NDK) could be offered to players instead of hand-run scripts.
+ 3. Fit in the two owner runs above when the owner has them; then lock in this session's work if they pass.
+
+### 2026-12-21: launcher pickers, Quest MAME-file install, MAME folder window (v0.34-v0.38)
+
+- PC launcher and setup: the MAME and marquee pickers start in the launcher's own folder and use the Explorer folder dialog
+  (port\fm_pick_folder.h, IFileOpenDialog; tinyfd elsewhere). Owner: works. Launcher tested in PCVR on both headsets.
+- Quest prepared-files import (test 1) works. Android fm-setup (libfmsetup.so, JNI nativeSetup over fm_setup_core) gives files
+  md5-identical to the PC setup (FM 1.27 s, PM2 2.77 s).
+- v0.34 raw MAME import: the five MAME files dropped flat into files/import set up BOTH games at start (start blocked 4.3 s, no
+  ANR); outputs match the PC. Owner: "it loaded fast and both games worked".
+- v0.35-0.38 MAME folder window (MameFolderActivity, 2D panel 1024x640dp, process :files): Storage Access Framework folder pick
+  (returns without the Meta button), persisted read grant, complete sets copied to cache/mame, set up, copies deleted. Opens by
+  itself on first start when FM's files are missing (FM573_NO_FOLDER_PROMPT=1 in files/env.txt turns that off), and from the
+  pause menu GAME > CHOOSE MAME FOLDER (press twice). v0.37: two buttons, Start Fighting Mania / Start Punch Mania 2 (write
+  game_choice.txt). v0.38: the window gets its own taskAffinity, so it opens wide from the pause menu too (log: isTaskRoot=true).
+  All confirmed by the owner on the headset.
+- README: install steps per platform and the exact MAME files per game.
+
+## SESSION END 2026-12-21 - state for the next session
+
+RESULTS: Quest players can install from raw MAME files (import folder or any folder via the folder window); launcher pickers fixed.
+COMMITS: this session's lock-in (fork first, then game repo with the submodule bump; game.toml multitap_analog left out);
+includes the 2026-12-20 Frame work, the launcher sources, fm_setup_core, the Android folder window and docs\HYPOTHESES.md.
+LATEST APKs: work\quest\FightingManiaVR-v0.38.apk (dev key) 9f71ea1102d2ff95acd223a333fc74d0;
+FightingManiaVR-release-v0.38.apk (release key) 703e9c67ecbb4a4fbeac7d91b34278cc. Headset runs the v0.38 dev build.
+ON THE HEADSET: files/aside_* folders hold old game folders from the tests; delete only with the owner's OK.
+STILL UNTESTED: the release APK on a fresh install (needs the dev build uninstalled: wipes app data; back up and ask first);
+PC PM2 switch via play_vr_games.bat.
+
+NEXT SESSION PLAN:
+ 1. Read docs\HYPOTHESES.md FIRST, then this block.
+ 2. Release v0.38 fresh-install test (back up, uninstall dev, install release, MAME folder route end to end). Why first: it is the
+    route a new player takes and the only part of the Quest install not yet run.
+ 3. Then the launcher/builder work the owner wants next (ask first).
+

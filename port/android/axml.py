@@ -14,9 +14,12 @@ RES = {  # android:attr -> framework resource id
     "targetSdkVersion": 0x01010270, "glEsVersion": 0x01010281, "required": 0x0101028e,
     "hardwareAccelerated": 0x010102d3, "extractNativeLibs": 0x010104ea,
     "authorities": 0x01010018, "resizeableActivity": 0x010104f6, "icon": 0x01010002,
-    "process": 0x01010011, "excludeFromRecents": 0x01010017, "noHistory": 0x0101022d,
+    "process": 0x01010011, "taskAffinity": 0x01010012, "excludeFromRecents": 0x01010017, "noHistory": 0x0101022d,
+    "defaultWidth": 0x010104f4, "defaultHeight": 0x010104f5,   # <layout> (the window size of a 2D activity, in dp)
 }
 T_REF, T_STRING, T_DEC, T_HEX, T_BOOL = 0x01, 0x03, 0x10, 0x11, 0x12   # T_REF: a resource id (resources.arsc)
+T_DIM = 0x05   # a dimension: value = (number << 8) | unit (dp = 1)
+def dp(n): return (n << 8) | 1
 
 class Elem:
     def __init__(self, tag, attrs=None, children=None):

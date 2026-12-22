@@ -746,6 +746,14 @@ static int s_hand_coasting[2];         /* this frame the hand is coasting (not d
 #define FM_POSE_PALM 2                 /* glove placed from a tracked hand's palm (pose_kind) */
 static float s_hand_front[HAND_MAX];   /* palm to the front of the knuckles, metres (0: GLOVE_FRONT) */
 static int s_hand_n = 2, s_hand = 1;   /* new players start with the red boxing gloves */
+/* The Quest and the Steam Frame build leave the leather gloves (vr_hands.txt entry "realistic", ~307k triangles) out: too heavy
+ * for them (S5). s_hand_skip is the slot that entry would have had, -1 if nothing was skipped. The settings file keeps the full
+ * numbering (as on the PC), so a file moves between builds; hand_saved_index / hand_from_saved map to and from the shorter list. */
+#if defined(__ANDROID__) || defined(__linux__)
+static int s_hand_skip = -1;
+static int s_hand_from_file;           /* s_hand was read from vr_settings.txt (settings_load) */
+static int hand_saved_index(int h) { return s_hand_skip >= 0 && h >= s_hand_skip ? h + 1 : h; }
+#endif
 /* FM573_VR_BENCH=1: the glove benchmark. Every 6 s the next hand option is
  * drawn (all of them, then none at all as the baseline), and the scene's
  * average GPU and CPU time over the last 5 s of each is written to the play
@@ -1135,6 +1143,13 @@ static void hands_load(void) {
         const char *title = line + strlen(name);
         while (*title == ' ' || *title == '\t') title++;
         snprintf(file, sizeof file, "vr_hand_%s.fmm", name);
+#if defined(__ANDROID__) || defined(__linux__)
+        if (!strcmp(name, "realistic")) {
+            if (s_hand_skip < 0) s_hand_skip = s_hand_n;
+            printf("[fm_vr] hand skipped on this build: %s (too heavy); the hand list is one shorter from slot %d\n", name, s_hand_skip);
+            continue;
+        }
+#endif
         float front = hand_load(&s_hand_mesh[s_hand_n][0], &s_hand_mesh[s_hand_n][1], file);
         if (front <= 0.0f) continue;
         snprintf(s_hand_title[s_hand_n], sizeof s_hand_title[0], "%s", title);
@@ -1239,6 +1254,9 @@ static void settings_load(void) {
         if (!strcmp(key, "lamp") && v >= 0.0f && v <= LAMP_MAX) s_lamp = v;
         if (!strcmp(key, "blacklight") && v >= 0.0f) s_blacklight = v > BLACKLIGHT_MAX ? BLACKLIGHT_MAX : v;
         if (!strcmp(key, "hand") && v >= 0.0f && v < (float)HAND_MAX) s_hand = (int)v;
+#if defined(__ANDROID__) || defined(__linux__)
+        if (!strcmp(key, "hand") && v >= 0.0f && v < (float)HAND_MAX) s_hand_from_file = 1;
+#endif
         if (!strcmp(key, "perf")) s_perf_on = v > 0.5f;
         if (!strcmp(key, "screen") && v >= 0.0f && v < (float)SCREEN_MODES) s_screen_mode = (int)v;
         if (!strcmp(key, "cabinet")) { s_cab_on = v > 0.5f; s_cab_saved = 1; }
@@ -1288,10 +1306,17 @@ static void settings_save(void) {
     settings_path(path, sizeof path);
     FILE *f = fopen(path, "w");
     if (!f) return;
+#if defined(__ANDROID__) || defined(__linux__)
+    const int hand_now = s_hand;
+    s_hand = hand_saved_index(s_hand);   /* the file keeps the full list's numbering */
+#endif
     fprintf(f, "floor %.4f\nlight %.4f\nlamp %.4f\nblacklight %.4f\nhand %d\nperf %d\nglove_pitch %.2f\nglove_fwd %.4f\nglove_up %.4f\nscreen %d\ncrt %d\nglow %d\npop_good %d\npop_combo %d\npop_depth %d\ncabinet %d\npad_see %.3f\nplates_folded %u\nplate_r %.3f\n",
             (double)s_floor_adjust, (double)s_light, (double)s_lamp, (double)s_blacklight, s_hand, s_perf_on,
             (double)(s_glove_pitch / 0.0174533f), (double)s_glove_fwd, (double)s_glove_up, s_screen_mode, s_crt, s_glow, s_pop_good, s_pop_combo, s_pop_depth, s_cab_on, (double)s_pad_see,
             (unsigned)s_plates_folded, (double)s_plate_r);
+#if defined(__ANDROID__) || defined(__linux__)
+    s_hand = hand_now;
+#endif
     fprintf(f, "room %d\ntopper %.2f\ncard %d\nmarquee_light %.2f\ndot %d\ncords %d\ncord_len %.2f\npad_flex %.2f\npad_snap %d\n"
                "haptics %.2f\nsfx %.2f\nsuccess_sound %d\nstand %.3f\neye_height %.3f\nheadset_floor %d\nauto_lo %d\nauto_hi %d\n",
             s_room_style, (double)s_topper_gain, s_card_on > 0.5f, (double)s_mq_gain, s_dot_flags, s_cord_on > 0.5f, (double)s_cord_len,
@@ -1637,6 +1662,12 @@ static int gl_setup(void) {
         s_hand_front[s_hand_real] = 0.065f;
         printf("[fm_vr] hand %d: %s\n", s_hand_real, s_hand_title[s_hand_real]);
     }
+#if defined(__ANDROID__) || defined(__linux__)
+    if (s_hand_from_file && s_hand_skip >= 0) {   /* a saved number is in the full list's numbering */
+        if (s_hand == s_hand_skip) { s_hand = 1; log_line("saved hand %d is not on this build; using hand 1", s_hand_skip); printf("[fm_vr] saved hand %d is not on this build; using hand 1\n", s_hand_skip); }
+        else if (s_hand > s_hand_skip) s_hand--;
+    }
+#endif
     if (s_hand >= s_hand_n) s_hand = 0;
     if (s_gloves_red) s_hand = 1;
     s_hand = (int)env_float("FM573_VR_HAND", (float)s_hand, 0.0f, (float)(s_hand_n - 1));
@@ -4388,6 +4419,9 @@ enum {
     MI_RECENTRE, MI_STAND, MI_EYE, MI_FLOOR, MI_HEADSET_FLOOR, MI_PLATE_R, MI_PLATE_A, MI_UNFOLD,
     MI_PERF, MI_AUTOPLAY, MI_AUTO_LO, MI_AUTO_HI, MI_SKIP, MI_VSYNC, MI_MARK,
     MI_FREE_PLAY, MI_COIN, MI_SERVICE, MI_REFRESH, MI_SWITCH_GAME
+#if defined(__ANDROID__)
+    , MI_MAME_FOLDER   /* the Quest: choose the folder with the MAME files (MameFolderActivity) */
+#endif
 };
 #define MENU_ROWS 11
 static const char *const k_mp_title[MP_N] = {
@@ -4403,7 +4437,11 @@ static const signed char k_mp_items[MP_N][MENU_ROWS] = {
     { MI_LAMP, MI_PAD_SEE, MI_PAD_FLEX, MI_PAD_SNAP, MI_PAD_SPEED, MI_END },
     { MI_HAPTICS, MI_SFX, MI_SUCCESS, MI_END },
     { MI_RECENTRE, MI_STAND, MI_EYE, MI_FLOOR, MI_HEADSET_FLOOR, MI_PLATE_R, MI_PLATE_A, MI_UNFOLD, MI_END },
-    { MI_FREE_PLAY, MI_COIN, MI_SERVICE, MI_RECENTRE, MI_SKIP, MI_SWITCH_GAME, MI_END },   /* coin, Test and recentre here too: bare hands have no buttons */
+    { MI_FREE_PLAY, MI_COIN, MI_SERVICE, MI_RECENTRE, MI_SKIP, MI_SWITCH_GAME,
+#if defined(__ANDROID__)
+      MI_MAME_FOLDER,
+#endif
+      MI_END },   /* coin, Test and recentre here too: bare hands have no buttons */
     { MI_PERF, MI_AUTOPLAY, MI_AUTO_LO, MI_AUTO_HI, MI_MARK, MI_END },   /* the A/B mirror-vsync line went for the release (2026-11-22); PSX_OPENXR_MIRROR_VSYNC stays */
 };
 #define MENU_TW 512
@@ -4439,6 +4477,9 @@ static int s_menu_page, s_menu_sel[MP_N], s_menu_dirty = 1, s_mark_n;
 #define FM_OTHER_GAME_LINE "PLAY PUNCH MANIA 2"
 #endif
 static int s_switch_arm;   /* 1 after the first press: the next one restarts */
+#if defined(__ANDROID__)
+static int s_folder_arm;   /* the same for CHOOSE MAME FOLDER */
+#endif
 static volatile int s_paused;                 /* the emulation thread holds in fm_vr_poll */
 static volatile uint32_t s_scene_ms;          /* when the headset last drew (the hold lets go if it stops) */
 static mat4 s_menu_at;
@@ -4517,6 +4558,9 @@ static const char *menu_name(int id) {
     case MI_COIN: return "INSERT COIN";
     case MI_SERVICE: return "TEST BUTTON";
     case MI_SWITCH_GAME: return s_switch_arm ? "SURE? PRESS AGAIN" : FM_OTHER_GAME_LINE;
+#if defined(__ANDROID__)
+    case MI_MAME_FOLDER: return s_folder_arm ? "SURE? PRESS AGAIN" : "CHOOSE MAME FOLDER";
+#endif
     case MI_VSYNC: return "DESKTOP MIRROR VSYNC";
     case MI_MARK: return "DROP A LOG MARK";
     default: return "";
@@ -4562,6 +4606,9 @@ static void menu_value(int id, char *v, size_t n) {
     case MI_HAND: snprintf(v, n, "%s", s_hand_title[s_hand]); break;
     case MI_GLOVE_FIT: case MI_RECENTRE: case MI_COIN: case MI_SERVICE: snprintf(v, n, "PRESS A"); break;
     case MI_SWITCH_GAME: { const char *sw = getenv("FM573_SWITCH_FILE"); snprintf(v, n, "%s", sw && *sw ? "PRESS A" : ""); } break;
+#if defined(__ANDROID__)
+    case MI_MAME_FOLDER: snprintf(v, n, "PRESS A"); break;
+#endif
     case MI_CORDS: snprintf(v, n, "%s", onoff(s_cord_on > 0.5f)); break;
     case MI_CORD_LEN: snprintf(v, n, "%.1f M", (double)s_cord_len); break;
     case MI_LAMP: snprintf(v, n, "%d%%", (int)(slider_pos(1) * 100.0f + 0.5f)); break;
@@ -4684,6 +4731,34 @@ static void menu_close(void) {
 }
 
 static void menu_close(void);
+#if defined(__ANDROID__)
+/* The Quest's CHOOSE MAME FOLDER (2026-12-21): the activity starts RestartActivity with the target "folder"; once this
+ * process has ended (the game quits right after) it opens MameFolderActivity (its own process, a 2D window). */
+static void mame_folder_open(void) {
+    if (!s_folder_arm) { s_folder_arm = 1; s_menu_dirty = 1; return; }
+    s_folder_arm = 0;
+    JNIEnv *env = (JNIEnv *)SDL_GetAndroidJNIEnv();
+    jobject act = env ? (jobject)SDL_GetAndroidActivity() : NULL;
+    jmethodID mid = NULL;
+    if (act) {
+        jclass cls = (*env)->GetObjectClass(env, act);
+        mid = cls ? (*env)->GetMethodID(env, cls, "chooseMameFolder", "()V") : NULL;
+        if (mid) (*env)->CallVoidMethod(env, act, mid);
+        if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); mid = NULL; }
+        if (cls) (*env)->DeleteLocalRef(env, cls);
+        (*env)->DeleteLocalRef(env, act);
+    }
+    if (!mid) { log_line("MAME FOLDER: the activity has no chooseMameFolder (old APK?)"); s_menu_dirty = 1; return; }
+    log_line("MAME FOLDER: closing to choose the folder");
+    printf("[fm_vr] choose MAME folder: closing\n");
+    fflush(stdout);
+    menu_close();
+    SDL_Event ev;
+    memset(&ev, 0, sizeof ev);
+    ev.type = SDL_QUIT;
+    SDL_PushEvent(&ev);
+}
+#endif
 static void game_switch(void) {
     const char *sw = getenv("FM573_SWITCH_FILE");
     if (!sw || !*sw) { log_line("GAME SWITCH: not available (FM573_SWITCH_FILE is not set: start with play_vr_games.bat)"); return; }
@@ -4736,6 +4811,9 @@ static void game_switch(void) {
 /* A (or X) on a line: open its page, do its action, or step a two-way switch. */
 static void menu_press(int id) {
     if (id != MI_SWITCH_GAME && s_switch_arm) { s_switch_arm = 0; s_menu_dirty = 1; }
+#if defined(__ANDROID__)
+    if (id != MI_MAME_FOLDER && s_folder_arm) { s_folder_arm = 0; s_menu_dirty = 1; }
+#endif
     if (id >= MI_GO_PICTURE && id <= MI_GO_TEST) {
         s_menu_page = MP_PICTURE + (id - MI_GO_PICTURE);
         s_menu_sel[s_menu_page] = 0;
@@ -4750,6 +4828,9 @@ static void menu_press(int id) {
         return;
     case MI_RECENTRE: s_recentre_request++; log_line("RECENTRE (pause menu)"); return;
     case MI_SWITCH_GAME: game_switch(); return;
+#if defined(__ANDROID__)
+    case MI_MAME_FOLDER: mame_folder_open(); return;
+#endif
     case MI_COIN: menu_close(); s_coin_request++; log_line("COIN (pause menu)"); return;
     case MI_SERVICE: menu_close(); s_test_request++; log_line("TEST (pause menu)"); return;
     case MI_UNFOLD: s_plates_folded = 0; settings_save(); log_line("PLATES all unfolded (pause menu)"); return;
@@ -4926,6 +5007,9 @@ static void menu_open(const PSXModOpenXRSceneEye *e) {
     s_menu_sel[MP_MAIN] = 0;
     s_menu_dirty = 1;
     s_switch_arm = 0;
+#if defined(__ANDROID__)
+    s_folder_arm = 0;
+#endif
     s_paused = 1;
     log_line("MENU opened, game paused");
     fm_sfx_play(FM_SFX_CLICK, 0.6f, 0.0f);

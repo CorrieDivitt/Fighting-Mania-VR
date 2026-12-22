@@ -89,12 +89,17 @@ psxrecomp_add_runtime_target(fm-runtime
 # First-launch setup (t704): checks the player's own MAME files (fghtmn.zip,
 # sys573.zip, 918xxb02.chd) by hash and writes the board data the game loads.
 # Uses the runtime's CHD/ISO reader and SHA-256, and libchdr's miniz for the zips.
-add_executable(fm-setup
-    ${CMAKE_CURRENT_SOURCE_DIR}/fm_setup.cpp
+# The setup checks and extraction are one source (fm_setup_core.cpp) used by the setup exe and the launcher.
+set(FM_SETUP_CORE_SOURCES
+    ${CMAKE_CURRENT_SOURCE_DIR}/fm_setup_core.cpp
     ${PSXRECOMP_ROOT}/runtime/src/iso_reader.cpp
     ${PSXRECOMP_ROOT}/runtime/src/cue_sheet.cpp
     ${PSXRECOMP_ROOT}/runtime/src/psx_sha256.c
     ${RECOMP_UI_ROOT}/src/third_party/tinyfiledialogs.c   # the folder picker (zlib licence)
+)
+add_executable(fm-setup
+    ${CMAKE_CURRENT_SOURCE_DIR}/fm_setup.cpp
+    ${FM_SETUP_CORE_SOURCES}
 )
 target_include_directories(fm-setup PRIVATE
     ${RECOMP_UI_ROOT}/src/third_party
@@ -107,3 +112,52 @@ if(WIN32)
     target_link_libraries(fm-setup PRIVATE comdlg32 ole32 shell32 user32)
 endif()
 set_target_properties(fm-setup PROPERTIES OUTPUT_NAME "FightingManiaVR-setup")
+
+# Quest app: the same setup core as a JNI library (libfmsetup.so), for the player's raw MAME files in import/.
+# A library of its own, not part of libmain*.so (SDL is linked into each of those; the Activity loads one). Only the
+# JNI entry points are exported. Without the folder picker (tinyfiledialogs).
+if(ANDROID)
+    set(FM_SETUP_JNI_SOURCES ${FM_SETUP_CORE_SOURCES})
+    list(FILTER FM_SETUP_JNI_SOURCES EXCLUDE REGEX "tinyfiledialogs")
+    add_library(fmsetup SHARED ${CMAKE_CURRENT_SOURCE_DIR}/android/fm_setup_jni.cpp ${FM_SETUP_JNI_SOURCES})
+    target_include_directories(fmsetup PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}
+        ${PSXRECOMP_ROOT}/runtime/include
+        ${PSXRECOMP_ROOT}/runtime/src
+        ${PSXRECOMP_ROOT}/recompiler/include
+        $<TARGET_PROPERTY:miniz,SOURCE_DIR>)
+    target_link_libraries(fmsetup PRIVATE chdr-static miniz log)
+    target_link_options(fmsetup PRIVATE -Wl,--exclude-libs,ALL
+        -Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/android/fm_setup_jni.map)
+endif()
+
+# Launcher step 2 (L7): the player's window: MAME folder picker, setup, settings page, play. SDL3 + Dear ImGui (the
+# recomp-ui third_party sources, read only) draw an anime-style window made of our own shapes and text. Sits beside
+# FightingManiaVR.exe and PunchMania2VR.exe in the release folder, with launcher_assets\ (Lato fonts, SIL OFL) beside it.
+if(WIN32)
+    set(FM_LAUNCHER_IMGUI ${RECOMP_UI_ROOT}/src/third_party/imgui)
+    add_executable(fm-launcher WIN32
+        ${CMAKE_CURRENT_SOURCE_DIR}/fm_launcher.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/fm_launcher.rc
+        ${FM_LAUNCHER_IMGUI}/imgui.cpp
+        ${FM_LAUNCHER_IMGUI}/imgui_draw.cpp
+        ${FM_LAUNCHER_IMGUI}/imgui_tables.cpp
+        ${FM_LAUNCHER_IMGUI}/imgui_widgets.cpp
+        ${FM_LAUNCHER_IMGUI}/backends/imgui_impl_sdl3.cpp
+        ${FM_LAUNCHER_IMGUI}/backends/imgui_impl_opengl3.cpp
+        ${FM_SETUP_CORE_SOURCES}
+    )
+    target_include_directories(fm-launcher PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}
+        ${RECOMP_UI_ROOT}/src/third_party
+        ${FM_LAUNCHER_IMGUI}
+        ${PSXRECOMP_ROOT}/runtime/include
+        ${PSXRECOMP_ROOT}/runtime/src
+        ${PSXRECOMP_ROOT}/recompiler/include
+        $<TARGET_PROPERTY:miniz,SOURCE_DIR>)
+    target_link_libraries(fm-launcher PRIVATE chdr-static miniz ${PSX_SDL_LIBRARIES} comdlg32 ole32 shell32 user32 gdi32)
+    set_target_properties(fm-launcher PROPERTIES OUTPUT_NAME "FightingManiaVR-Launcher")
+    # the fonts + their licence go next to the exe
+    add_custom_command(TARGET fm-launcher POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/launcher_assets $<TARGET_FILE_DIR:fm-launcher>/launcher_assets)
+endif()

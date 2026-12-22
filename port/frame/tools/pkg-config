@@ -1,0 +1,76 @@
+#!/usr/bin/env python3
+# Minimal pkg-config for the cross build (the distro has none): reads the arm64 .pc files unpacked in FRAME_SYSROOT.
+# Handles --version, --exists, --modversion, --cflags, --libs, --variable=, --atleast-version, --print-errors (ignored).
+import os, re, sys
+root = os.environ.get("FRAME_SYSROOT", "")
+dirs = [root + "/usr/lib/aarch64-linux-gnu/pkgconfig", root + "/usr/share/pkgconfig", root + "/usr/lib/pkgconfig"]
+dirs += [d for d in os.environ.get("PKG_CONFIG_PATH", "").split(":") if d]
+def find(n):
+    for d in dirs:
+        p = os.path.join(d, n + ".pc")
+        if os.path.exists(p): return p
+def load(n, seen=None):
+    p = find(n)
+    if not p: return None
+    v, f = {}, {}
+    for line in open(p):
+        line = line.rstrip("\n")
+        if not line.strip() or line.lstrip().startswith("#"): continue
+        m = re.match(r"^([A-Za-z0-9_.]+)\s*=\s*(.*)$", line)
+        if m: v[m.group(1)] = m.group(2); continue
+        m = re.match(r"^([A-Za-z0-9_.]+)\s*:\s*(.*)$", line)
+        if m: f[m.group(1)] = m.group(2)
+    def sub(s):
+        for _ in range(10):
+            s2 = re.sub(r"\$\{([^}]+)\}", lambda m: v.get(m.group(1), ""), s)
+            if s2 == s: break
+            s = s2
+        return s
+    for k in list(v): v[k] = sub(v[k])
+    for k in list(f): f[k] = sub(f[k])
+    return v, f
+def fix(s):  # make absolute /usr paths point into the sysroot
+    return re.sub(r"(-I|-L)(/usr)", lambda m: m.group(1) + root + m.group(2), s)
+args = [a for a in sys.argv[1:] if a not in ("--print-errors", "--short-errors", "--silence-errors", "--static")]
+if "--version" in args: print("0.29.2"); sys.exit(0)
+mode = None; var = None; mods = []
+for a in args:
+    if a in ("--exists", "--modversion", "--cflags", "--libs", "--cflags-only-I", "--libs-only-L", "--libs-only-l", "--cflags-only-other", "--libs-only-other"): mode = a
+    elif a.startswith("--variable="): mode = "var"; var = a.split("=", 1)[1]
+    elif a.startswith("--atleast-version") or a.startswith("--max-version") or a.startswith("--exact-version"): mode = "exists"
+    elif a.startswith("-"): pass
+    elif re.match(r"^[<>=]+$", a) or re.match(r"^[0-9][0-9.]*$", a): pass
+    else:
+        t = a.split()
+        if t: mods.append(t[0])
+out = []
+def walk(n, acc, seen):
+    if n in seen: return
+    seen.add(n)
+    d = load(n)
+    if d is None: raise SystemExit(1)
+    acc.append(d)
+    for part in re.split(r"[,\s]+", d[1].get("Requires", "")):
+        if part and not re.match(r"^[<>=]+$|^[0-9]", part): walk(part, acc, seen)
+for m in mods:
+    acc = []; walk(m, acc, set())
+    if mode in ("--exists", "exists"): continue
+    if mode == "--modversion": print(acc[0][1].get("Version", "")); continue
+    if mode == "var": print(acc[0][0].get(var, "")); continue
+    def pick(s, want):  # split a flag string the way pkg-config's --*-only-* options do
+        toks = fix(s).split()
+        if want == "I": return " ".join(t for t in toks if t.startswith("-I"))
+        if want == "otherc": return " ".join(t for t in toks if not t.startswith("-I"))
+        if want == "L": return " ".join(t for t in toks if t.startswith("-L"))
+        if want == "l": return " ".join(t for t in toks if t.startswith("-l"))
+        if want == "otherl": return " ".join(t for t in toks if not t.startswith("-L") and not t.startswith("-l"))
+        return " ".join(toks)
+    for v, f in acc:
+        if mode == "--cflags": out.append(pick(f.get("Cflags", ""), ""))
+        if mode == "--cflags-only-I": out.append(pick(f.get("Cflags", ""), "I"))
+        if mode == "--cflags-only-other": out.append(pick(f.get("Cflags", ""), "otherc"))
+        if mode == "--libs": out.append(pick(f.get("Libs", ""), ""))
+        if mode == "--libs-only-L": out.append(pick(f.get("Libs", ""), "L"))
+        if mode == "--libs-only-l": out.append(pick(f.get("Libs", ""), "l"))
+        if mode == "--libs-only-other": out.append(pick(f.get("Libs", ""), "otherl"))
+if out: print(" ".join(x for x in out if x))

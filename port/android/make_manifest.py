@@ -1,6 +1,6 @@
 import sys
 sys.path.insert(0, sys.path[0])
-from axml import Elem, encode, T_REF, T_STRING, T_DEC, T_HEX, T_BOOL
+from axml import Elem, encode, T_REF, T_STRING, T_DEC, T_HEX, T_BOOL, T_DIM, dp
 # make_manifest.py <out> [--release]: --release = not debuggable (a player build; no run-as).
 RELEASE = "--release" in sys.argv[2:]
 ICON = 0x7f010000   # @mipmap/ic_launcher (arsc.py)
@@ -8,7 +8,7 @@ THEME_NODISPLAY = 0x01030055   # @android:style/Theme.NoDisplay (a framework res
 PKG = "com.corriedivitt.fightingmaniavr"
 A = True
 cfg = 0x80 | 0x20 | 0x10 | 0x400 | 0x800 | 0x100 | 0x200 | 0x40 | 0x4 | 0x2000 | 0x40000000
-root = Elem("manifest", [(False, "package", T_STRING, PKG), (A, "versionCode", T_DEC, 32), (A, "versionName", T_STRING, "0.32-vr")], [
+root = Elem("manifest", [(False, "package", T_STRING, PKG), (A, "versionCode", T_DEC, 38), (A, "versionName", T_STRING, "0.38")], [
     Elem("uses-sdk", [(A, "minSdkVersion", T_DEC, 32), (A, "targetSdkVersion", T_DEC, 32)]),
     Elem("uses-feature", [(A, "glEsVersion", T_HEX, 0x00030002), (A, "required", T_BOOL, True)]),
     # Meta Quest VR app (2026-11-23): head tracking, and the Khronos OpenXR loader's
@@ -46,6 +46,17 @@ root = Elem("manifest", [(False, "package", T_STRING, PKG), (A, "versionCode", T
         Elem("activity", [(A, "theme", T_REF, THEME_NODISPLAY), (A, "name", T_STRING, PKG + ".RestartActivity"),
                           (A, "exported", T_BOOL, False), (A, "process", T_STRING, ":restart"),
                           (A, "excludeFromRecents", T_BOOL, True), (A, "noHistory", T_BOOL, True)]),
+        # The folder window (v0.36): a plain 2D activity in a process of its own where the player picks the folder
+        # with their MAME files (Android's folder picker), set up from there, and starts the game. Exported so that
+        # `adb shell am start` can start it (the shell is not the app's uid). <layout>: the panel size on the Quest
+        # (without it Horizon opens a 400x640dp portrait panel). taskAffinity (v0.38): its own task, so a start from
+        # RestartActivity's task (pause menu path) does not inherit that task's default panel size.
+        Elem("activity", [(A, "name", T_STRING, PKG + ".MameFolderActivity"), (A, "exported", T_BOOL, True),
+                          (A, "label", T_STRING, "MAME folder"), (A, "process", T_STRING, ":files"),
+                          (A, "taskAffinity", T_STRING, PKG + ".files"),
+                          (A, "configChanges", T_HEX, cfg)], [
+            Elem("layout", [(A, "defaultWidth", T_DIM, dp(1024)), (A, "defaultHeight", T_DIM, dp(640))]),
+        ]),
     ]),
 ])
 open(sys.argv[1], "wb").write(encode(root))

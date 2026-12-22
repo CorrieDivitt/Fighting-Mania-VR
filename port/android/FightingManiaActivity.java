@@ -31,7 +31,12 @@
  * start loads; Punch Mania 2's files come in through import/pm2/. If the chosen
  * game's library or files are missing, Fighting Mania starts. The two share
  * assets/ and user/ (settings; Punch Mania 2's RTC is user/m48t58_pm2.bin).
- * The switch itself: switchGame() below and RestartActivity. */
+ * The switch itself: switchGame() below and RestartActivity.
+ *
+ * Raw MAME files (v0.34): if a game's files are still not all in place and its MAME zip (fghtmn.zip / pnchmn2.zip) is
+ * in import/, rawSetup() runs the PC setup's code (libfmsetup.so, nativeSetup) on import/ (sys573.zip and the CHD
+ * too, flat or in a readable subfolder), writing into files/data or files/data_pm2; the game program is then moved
+ * to files/game or files/game_pm2 like the prepared-files import does. The raw files are kept. */
 package com.corriedivitt.fightingmaniavr;
 
 import android.content.Intent;
@@ -84,7 +89,7 @@ public class FightingManiaActivity extends SDLActivity {
         return getFilesDir().getAbsolutePath();
     }
 
-    private static boolean copy(InputStream in, File to) {
+    static boolean copy(InputStream in, File to) {
         File part = new File(to.getPath() + ".part");
         try {
             OutputStream out = new FileOutputStream(part);
@@ -190,6 +195,107 @@ public class FightingManiaActivity extends SDLActivity {
         return missing;
     }
 
+    /* The player's raw MAME files (libfmsetup.so, the PC setup's own code): nativeSetup(game, folder to search,
+     * folder to write) returns "rc\n" + the problems or the log. */
+    private static native String nativeSetup(int game, String src, String out);
+    private static boolean sSetupLoaded;
+
+    /* name (case-insensitive) anywhere under dir, up to 3 folders deep; null if none */
+    private static File findRaw(File dir, String name, int depth) {
+        File[] kids = dir.listFiles();
+        if (kids == null) return null;
+        for (File f : kids) if (f.isFile() && f.getName().equalsIgnoreCase(name)) return f;
+        if (depth < 3) for (File f : kids) if (f.isDirectory()) { File r = findRaw(f, name, depth + 1); if (r != null) return r; }
+        return null;
+    }
+
+    /* The one setup, for both raw routes (import/ here, and the folder window, MameFolderActivity, which runs in
+     * another process). game 0 = Fighting Mania, 1 = Punch Mania 2. src = a folder with the game's MAME files (flat
+     * or up to 3 folders down); setup writes straight into files/data[_pm2] (an existing m48t58.bin is kept), then the
+     * game program is moved to files/game[_pm2] like the prepared-files import does. The result (time + text) is also
+     * written to files/user/setup_<game>.txt, which importAll puts into STATUS.txt. Needs no SDL, no activity. */
+    static final class SetupResult {
+        int rc;          /* 0 = set up */
+        String text;     /* header line + the problems or the log (what STATUS.txt shows) */
+        long ms;
+    }
+
+    static SetupResult runSetup(String d, int game, File src) {
+        final String tag = game == 0 ? "fm" : "pm2";
+        final String exe = game == 0 ? "GQ918_EAA_main.exe" : "GQA09_JAA_main.exe";
+        final String dataDir = game == 0 ? "data" : "data_pm2", gameDir = game == 0 ? "game" : "game_pm2";
+        Log.i(TAG, "setup " + tag + ": running on " + src);
+        long t0 = System.currentTimeMillis();
+        String res;
+        try {
+            if (!sSetupLoaded) { System.loadLibrary("fmsetup"); sSetupLoaded = true; }
+            res = nativeSetup(game, src.getAbsolutePath(), d + "/" + dataDir);
+        } catch (Throwable e) {
+            Log.e(TAG, "setup " + tag + " failed", e);
+            res = "1\nthe setup library could not run: " + e;
+        }
+        int nl = res.indexOf('\n');
+        int rc = 1;
+        try { rc = Integer.parseInt(res.substring(0, nl < 0 ? res.length() : nl).trim()); } catch (Exception e) { }
+        String text = nl < 0 ? "" : res.substring(nl + 1);
+        if (rc == 0) {
+            File from = new File(d + "/" + dataDir + "/" + exe), to = new File(d + "/" + gameDir + "/" + exe);
+            to.getParentFile().mkdirs();
+            boolean ok = false;
+            try { ok = copy(new FileInputStream(from), to); } catch (Exception e) { }
+            if (ok) from.delete();
+            else { rc = 1; text += "\nCould not put " + exe + " into " + gameDir + "\n"; }
+        }
+        SetupResult r = new SetupResult();
+        r.rc = rc;
+        r.ms = System.currentTimeMillis() - t0;
+        Log.i(TAG, "setup " + tag + ": rc=" + rc + " in " + r.ms + " ms");
+        for (String l : text.split("\n")) if (!l.trim().isEmpty()) Log.i(TAG, "setup " + tag + ": " + l);
+        r.text = (rc == 0 ? "Set up from your MAME files (they may be deleted now):\n" : "Setup from your MAME files FAILED (rc=" + rc + "):\n") + text + (text.endsWith("\n") ? "" : "\n");
+        saveSetupText(d, game, r.text);
+        return r;
+    }
+
+    /* files/user/setup_<game>.txt: the time, then the text */
+    static void saveSetupText(String d, int game, String text) {
+        String tag = game == 0 ? "fm" : "pm2";
+        try {
+            new File(d + "/user").mkdirs();
+            FileWriter w = new FileWriter(new File(d + "/user/setup_" + tag + ".txt"));
+            w.write(new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US).format(new java.util.Date()) + "\n" + text);
+            w.close();
+        } catch (Exception e) { Log.w(TAG, "could not write setup_" + tag + ".txt: " + e); }
+    }
+
+    /* All of a game's files (but the RTC, which is made when it is missing) are in files/: the game can start. */
+    static boolean filesInPlace(String d, int game) {
+        for (Object[] pf : game == 0 ? PLAYER_FILES_FM : PLAYER_FILES_PM2) {
+            if (pf[0].equals("m48t58.bin")) continue;
+            if (!new File(d + "/" + pf[1] + "/" + pf[0]).isFile()) return false;
+        }
+        return true;
+    }
+
+    /* The last setup's text (files/user/setup_<game>.txt: time, then the text), or null. */
+    static String lastSetup(String d, int game) {
+        try {
+            java.io.BufferedReader r = new java.io.BufferedReader(new java.io.FileReader(d + "/user/setup_" + (game == 0 ? "fm" : "pm2") + ".txt"));
+            String time = r.readLine();
+            StringBuilder sb = new StringBuilder("Last setup from MAME files, " + (time == null ? "?" : time) + ":\n");
+            String l;
+            while ((l = r.readLine()) != null) sb.append(l).append('\n');
+            r.close();
+            return sb.toString();
+        } catch (Exception e) { return null; }
+    }
+
+    /* Raw route for one game: its MAME zip is in import/ -> runSetup on import/. Returns true if it was tried. */
+    private boolean rawSetup(String d, File imp, int game, String zip) {
+        if (findRaw(imp, zip, 0) == null) return false;
+        runSetup(d, game, imp);
+        return true;
+    }
+
     private void importAll(String d) {
         File imp = getExternalFilesDir("import");
         if (imp == null) { Log.e(TAG, "no import folder (shared storage not mounted?)"); return; }
@@ -197,17 +303,31 @@ public class FightingManiaActivity extends SDLActivity {
         imp2.mkdirs();
         StringBuilder st = new StringBuilder();
         st.append("Fighting Mania VR - game files\n\n");
-        st.append("FIGHTING MANIA: put the eight files that FightingManiaVR-setup made in this folder, then start the game.\n\n");
-        int m1 = importPlayerFiles(d, imp, PLAYER_FILES_FM, st);
+        st.append("Put either the files that FightingManiaVR-setup made, or your own MAME files, in this folder, then start the game.\n");
+        st.append("  Fighting Mania: the eight files from setup, OR fghtmn.zip, sys573.zip and 918xxb02.chd.\n");
+        st.append("  Punch Mania 2 (optional): the nine files from setup --game pm2 (in the pm2 folder here), OR pnchmn2.zip, sys573.zip and a09jaa02.chd.\n");
+        st.append("Copy them flat into this folder (not into a new folder made on the PC).\n\nFIGHTING MANIA\n\n");
+        StringBuilder s1 = new StringBuilder(), s2 = new StringBuilder();
+        int m1 = importPlayerFiles(d, imp, PLAYER_FILES_FM, s1);
+        int m2 = importPlayerFiles(d, imp2, PLAYER_FILES_PM2, s2);
+        if (m1 > 0 && rawSetup(d, imp, 0, "fghtmn.zip")) { s1.setLength(0); m1 = importPlayerFiles(d, imp, PLAYER_FILES_FM, s1); }
+        if (m2 > 0 && rawSetup(d, imp, 1, "pnchmn2.zip")) { s2.setLength(0); m2 = importPlayerFiles(d, imp2, PLAYER_FILES_PM2, s2); }
+        /* the latest setup of each game, from import/ or from the folder window (it is kept between starts) */
+        String raw1 = lastSetup(d, 0), raw2 = lastSetup(d, 1);
+        st.append(s1);
+        if (raw1 != null) st.append("\n").append(raw1);
         st.append(m1 == 0 ? "All Fighting Mania files are in place.\n" : m1 + " Fighting Mania file(s) still missing: it cannot start.\n");
-        st.append("\nPUNCH MANIA 2 (optional): put the nine files that FightingManiaVR-setup --game pm2 made in the pm2 folder here.\n\n");
-        int m2 = importPlayerFiles(d, imp2, PLAYER_FILES_PM2, st);
+        st.append("\nPUNCH MANIA 2 (optional)\n\n");
+        st.append(s2);
+        if (raw2 != null) st.append("\n").append(raw2);
         st.append(m2 == 0 ? "All Punch Mania 2 files are in place.\n" : m2 + " Punch Mania 2 file(s) still missing: it cannot start.\n");
         try { FileWriter w = new FileWriter(new File(imp, "STATUS.txt")); w.write(st.toString()); w.close(); } catch (Exception e) { }
         if (m1 > 0) Log.w(TAG, m1 + " Fighting Mania file(s) missing; see " + imp + "/STATUS.txt");
         mPm2Ready = m2 == 0;
+        mFmMissing = m1;
     }
     private boolean mPm2Ready;
+    private int mFmMissing;   /* Fighting Mania files still missing after importAll */
 
     /* Which game this start runs: user/game_choice.txt, if that game can start. */
     private boolean choosePm2(String d) {
@@ -237,6 +357,29 @@ public class FightingManiaActivity extends SDLActivity {
         startActivity(i);
     }
 
+    /* The pause menu's GAME > CHOOSE MAME FOLDER (fm_vr.c mame_folder_open, from a native thread): as switchGame, but
+     * RestartActivity opens the folder window (MameFolderActivity) instead of the game once this process has ended. */
+    public void chooseMameFolder() {
+        Log.i(TAG, "folder: closing the game to choose the MAME folder");
+        Intent i = new Intent(this, RestartActivity.class);
+        i.putExtra("pid", android.os.Process.myPid());
+        i.putExtra("target", "folder");
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        startActivity(i);
+    }
+
+    /* files/env.txt line NAME=1 (read before the rest of onCreate sets the environment) */
+    private static boolean envFlag(String d, String name) {
+        try {
+            java.io.BufferedReader r = new java.io.BufferedReader(new java.io.FileReader(d + "/env.txt"));
+            String l;
+            boolean on = false;
+            while ((l = r.readLine()) != null) { l = l.trim(); if (l.startsWith(name + "=")) on = l.substring(name.length() + 1).trim().equals("1"); }
+            r.close();
+            return on;
+        } catch (Exception e) { return false; }
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         String d = base();
@@ -244,6 +387,26 @@ public class FightingManiaActivity extends SDLActivity {
             new File(d + "/" + sub).mkdirs();
         unpackBundle(d);
         importAll(d);
+        if (mFmMissing > 0 && !envFlag(d, "FM573_NO_FOLDER_PROMPT")) {
+            /* First start (or the files went): the folder window opens instead of the game. Not before super.onCreate
+             * (an activity that ends without it fails with SuperNotCalledException), so SDLActivity.onCreate runs (it
+             * only loads libmain.so and makes the surface; the game thread starts later, in onResume, which a finished
+             * activity never reaches), the folder window starts in a task of its own, and this process ends after a
+             * moment: SDL does not allow a second start in a process that has been through onCreate. */
+            boolean saved = new File(d + "/user/mame_folder.txt").exists();
+            Log.i(TAG, mFmMissing + " Fighting Mania file(s) missing: opening the folder window (mode " + (saved ? "setup" : "pick") + ")");
+            super.onCreate(savedInstanceState);
+            Intent i = new Intent(this, MameFolderActivity.class);
+            i.putExtra("mode", saved ? "setup" : "pick");
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+            startActivity(i);
+            finish();
+            new Thread(new Runnable() { public void run() {
+                try { Thread.sleep(1500); } catch (InterruptedException e) { }
+                android.os.Process.killProcess(android.os.Process.myPid());
+            } }, "fm-redirect-exit").start();
+            return;
+        }
         mPm2 = choosePm2(d);
         Log.i(TAG, "starting " + (mPm2 ? "Punch Mania 2" : "Fighting Mania"));
         {   /* keep the last run's console (a switch starts a new one) */

@@ -1,0 +1,4 @@
+/* Export nothing: static libstdc++ symbols exported from a program crashed SteamVR's client in the Arcade Kit. */
+{
+  local: *;
+};
