@@ -244,11 +244,11 @@ English version EAA (`GQ918 EAA`). The main program is the PS-X EXE inside `MAIN
 | --- | --- |
 | 0 · Research | Done |
 | 1 · MAME baseline | Done: playable in MAME 0.289, with sound via two in-memory patches |
-| 2 · Disassembly | In progress: hardware map, pad/motor/lamp code, pad state machine and judging decoded; Ghidra import next |
-| 3 · MAME tracing | Not started |
-| 4 · Pad test bench | Not started (optional) |
-| 5 · 573 runtime layer | In progress: all 573 devices done in `runtime573/` and checked against the game's own routines; PSXRecomp hookup next |
-| 6-9 · Recompile, PCVR, Quest, enhancements | In progress: recompiled and playable in PCVR; native Meta Quest build with hand tracking; native Valve Steam Frame (SteamOS arm64) VR build working |
+| 2 · Disassembly | Done: hardware map, pad/motor/lamp code, pad state machine and judging decoded; Ghidra import with labels |
+| 3 · MAME tracing | Not needed: replaced by the running recompile |
+| 4 · Pad test bench | Not needed: the pads were tuned in the recompiled game |
+| 5 · 573 runtime layer | Done: all 573 devices in `runtime573/`, checked against the game's own routines and hooked into the recompiled game |
+| 6-9 · Recompile, PCVR, Quest, enhancements | Playable: Fighting Mania and Punch Mania 2 recompiled, on PC (flat and PCVR) and native Meta Quest with hand tracking and on-headset install from MAME files; native Valve Steam Frame (SteamOS arm64) build working. Polish continues |
 
 The full findings and progress log are in [docs/handoff.md](docs/handoff.md).
 
