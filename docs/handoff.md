@@ -2258,3 +2258,41 @@ NEXT SESSION PLAN:
     route a new player takes and the only part of the Quest install not yet run.
  3. Then the launcher/builder work the owner wants next (ask first).
 
+
+### 2026-12-21/22: release fresh install (v0.39 VR defaults), PC VR runtime choice
+
+- Release v0.38 fresh install on the Quest 3 (dev data backed up first: work\quest\backup_dev038_20261221_224345, md5-checked; owner OK'd the
+  uninstall): the folder window and setup worked, but the game was black with sound. Cause: a fresh install has no files/env.txt (only ever
+  pushed by quest_vr.ps1), so FM573_VR was unset and fm_vr.c:6116 never started OpenXR. Every APK so far needed that file.
+- v0.39 (Java + manifest; libs = v0.38): FightingManiaActivity sets built-in defaults with Os.setenv before env.txt is read (FM573_RENDERER=opengl,
+  PSX_INTERNAL_RESOLUTION=480, PSX_SUPERSAMPLE=1, PSX_HOST_SAMPLER=0, PSX_OPENXR_ENABLE=1, FM573_VR=1, PSX_XR_FOVEATION=3, PSX_XR_EYE_SCALE=1,
+  FM573_VR_REAL_HANDS=0, PSX_XR_SIMULTANEOUS=1; "default K=V" log lines); env.txt still overrides each line. Owner, release v0.39 fresh install
+  (test9): folder window, setup, both start buttons and the in-game switch all in VR. Dev FightingManiaVR-v0.39.apk 477e7b892076f005e3a0d7c322c1539c,
+  release FightingManiaVR-release-v0.39.apk cbc4898d060637ccc8b0ac9d2d970533. The headset runs release v0.39.
+- Tool note: the AudioStreamBuilder "2D activity" logcat line also appears in VR game processes; it is not evidence of a flat start.
+- PC launcher: a full test folder was first staged from an old build (C:\FMtest6/7: launcher before the Explorer picker fix). Stage test folders
+  from build\port. With the Steam Frame on SteamVR, the games started flat: Windows' active OpenXR runtime is Virtual Desktop, which fails at
+  xrGetSystem (XR_ERROR_FORM_FACTOR_UNAVAILABLE, -35) with no VD headset, and the Windows build swallowed the error.
+- Fork psx_openxr.c (_WIN32 only): prints "OpenXR <stage> failed (XrResult N)", "start-up stopped at: <stage>", and "runtime in use: <name>
+  (version); XR_RUNTIME_JSON=...". Launcher: DISPLAY > "VR runtime" (System default, or any runtime from HKLM Khronos AvailableRuntimes) sets
+  XR_RUNTIME_JSON for the game; logged in launcher.txt; saved as set.xr. Owner (C:\FMtest9): both games in VR on the Frame with SteamVR chosen.
+  md5 FM 8ddf0af9aed52ce6fe39bcab504e4667, PM2 70e6f379a1acdc8abc59b15450764b74, launcher a959d13cae58175a15bf319e9e7d1141.
+- Owner decisions: built-in VR defaults on Android; README Legal wording kept as is; VR runtime choice + Windows XR log line.
+- Owner confirmed: release v0.39 "Start Punch Mania 2" from the folder window; PC PM2 from the launcher.
+
+## SESSION END 2026-12-22 - state for the next session
+
+RESULTS: a new Quest player can install the release APK and play both games in VR; PC players with a non-default OpenXR runtime can pick
+SteamVR (or another) in the launcher; Windows logs why VR did not start.
+COMMITS: this lock-in: fork (psx_openxr.c Windows XR log lines) first, then the game repo with the submodule bump (v0.39 Android defaults,
+launcher VR runtime, docs); game.toml multitap_analog left out.
+LATEST APKs: work\quest\FightingManiaVR-v0.39.apk (dev) 477e7b892076f005e3a0d7c322c1539c; FightingManiaVR-release-v0.39.apk (release)
+cbc4898d060637ccc8b0ac9d2d970533. Headset runs release v0.39 (to go back to a dev build: uninstall first; dev data backup above).
+PC test folder: C:\FMtest9 (current builds). Obsolete, owner may delete: C:\FMtest6_check, C:\FMtest7, C:\FMtest8.
+STILL UNTESTED: from the full launcher test: settings kept across restart, Reset VR options, PC pause-menu switch loop. Steam Frame README steps.
+
+NEXT SESSION PLAN:
+ 1. Read docs\HYPOTHESES.md FIRST, then this block.
+ 2. Finish the C:\FMtest9 launcher checks (VR runtime = SteamVR): settings kept after closing and reopening, Reset VR options, the pause-menu
+    switch loop and quit back to the launcher. Why first: they close the launcher test so the next launcher changes start from a known state.
+ 3. Then ask the owner what to change next on the launcher/builder; after that, the Steam Frame README steps end to end.

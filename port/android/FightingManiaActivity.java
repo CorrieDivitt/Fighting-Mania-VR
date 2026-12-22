@@ -22,7 +22,7 @@
  * Our own files ship inside the APK under assets/fm/ and are copied into
  * private storage once per versionCode (files/.bundle_version).
  *
- * files/env.txt (optional, written by quest_vr.ps1): one NAME=VALUE per line,
+ * files/env.txt (optional; overrides the built-in defaults set in onCreate): one NAME=VALUE per line,
  * set before the game starts (renderer, resolution, profiler...).
  *
  * Two games (2026-11-24): Fighting Mania (libmain.so, data/, game/) and Punch
@@ -422,6 +422,18 @@ public class FightingManiaActivity extends SDLActivity {
             /* Fast boot (fm_board.c) stays on: the BIOS boot and the flash check
              * run fast-forwarded. FM573_FAST_BOOT=0 / FM573_BENCH=1 in env.txt
              * for the benchmark. */
+            /* Built-in defaults (v0.39): a fresh install has no env.txt, and without
+             * FM573_VR the game runs as a flat 2D activity (black headset). Every
+             * line of env.txt below overrides these. */
+            final String[][] defs = {
+                {"FM573_RENDERER", "opengl"}, {"PSX_INTERNAL_RESOLUTION", "480"}, {"PSX_SUPERSAMPLE", "1"},
+                {"PSX_HOST_SAMPLER", "0"}, {"PSX_OPENXR_ENABLE", "1"}, {"FM573_VR", "1"},
+                {"PSX_XR_FOVEATION", "3"}, {"PSX_XR_EYE_SCALE", "1"}, {"FM573_VR_REAL_HANDS", "0"},
+                {"PSX_XR_SIMULTANEOUS", "1"} };
+            for (String[] kv : defs) {
+                Os.setenv(kv[0], kv[1], true);
+                Log.i(TAG, "default " + kv[0] + "=" + kv[1]);
+            }
             File env = new File(d + "/env.txt");
             if (env.exists()) {
                 java.io.BufferedReader r = new java.io.BufferedReader(new java.io.FileReader(env));

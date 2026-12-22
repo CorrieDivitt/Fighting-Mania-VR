@@ -42,6 +42,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdio>
+#include <deque>
 #include <cstdarg>
 #include <filesystem>
 #include <fstream>
@@ -184,6 +185,57 @@ struct Setting {
 static std::vector<Setting> g_set;
 static const char *k_group[3] = { "DISPLAY", "GAME", "PLAYER" };
 
+/* "VR runtime": the OpenXR runtimes Windows lists (HKLM\SOFTWARE\Khronos\OpenXR\1\AvailableRuntimes: value name = manifest
+ * path, DWORD 0 = enabled). The value stored is the manifest path, which the game gets as XR_RUNTIME_JSON. "System default"
+ * (option 0) never sets it. */
+static std::string manifest_runtime_name(const fs::path &mf) {
+    std::ifstream f(mf, std::ios::binary);
+    std::string t((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    size_t r = t.find("\"runtime\"");
+    if (r == std::string::npos) return "";
+    size_t n = t.find("\"name\"", r);
+    if (n == std::string::npos) return "";
+    size_t c = t.find(':', n + 6), q1 = c == std::string::npos ? c : t.find('"', c + 1);
+    size_t q2 = q1 == std::string::npos ? q1 : t.find('"', q1 + 1);
+    return q2 == std::string::npos ? "" : t.substr(q1 + 1, q2 - q1 - 1);
+}
+static std::string registry_string(HKEY k, const wchar_t *name) {
+    wchar_t buf[2048]; DWORD sz = sizeof buf - 2, type = 0;
+    if (RegQueryValueExW(k, name, NULL, &type, (LPBYTE)buf, &sz) != ERROR_SUCCESS || type != REG_SZ) return "";
+    buf[sz / 2] = 0;
+    return U(buf);
+}
+static std::vector<Opt> vr_runtime_opts(const Opt &D) {
+    static std::deque<std::string> store;     /* stable storage for the option texts */
+    store.clear();
+    std::vector<Opt> o = { { "System default", "" } };
+    (void)D;
+    HKEY k = NULL;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Khronos\\OpenXR\\1", 0, KEY_READ | KEY_WOW64_64KEY, &k) != ERROR_SUCCESS) { logf("VR runtime: no OpenXR key in the registry"); return o; }
+    std::string active = registry_string(k, L"ActiveRuntime");
+    HKEY a = NULL;
+    if (RegOpenKeyExW(k, L"AvailableRuntimes", 0, KEY_READ | KEY_WOW64_64KEY, &a) == ERROR_SUCCESS) {
+        for (DWORD i = 0;; i++) {
+            wchar_t nm[2048]; DWORD nl = 2048, type = 0, data = 0, ds = sizeof data;
+            LONG rc = RegEnumValueW(a, i, nm, &nl, NULL, &type, (LPBYTE)&data, &ds);
+            if (rc == ERROR_NO_MORE_ITEMS) break;
+            if (rc != ERROR_SUCCESS && rc != ERROR_MORE_DATA) continue;
+            if (type == REG_DWORD && data != 0) continue;           /* disabled */
+            std::error_code ec;
+            fs::path mf(nm);
+            if (!fs::exists(mf, ec)) continue;
+            std::string path = U(mf.wstring()), label = manifest_runtime_name(mf);
+            if (label.empty()) label = U(mf.filename().wstring());
+            if (!active.empty() && _stricmp(active.c_str(), path.c_str()) == 0) label += " (system default)";
+            store.push_back(label); store.push_back(path);
+            o.push_back({ store[store.size() - 2].c_str(), store.back().c_str() });
+        }
+        RegCloseKey(a);
+    }
+    RegCloseKey(k);
+    return o;
+}
+
 static void build_settings() {
     const Opt D = { "Game default", "" }, On = { "On", "1" }, Off = { "Off", "0" };
     std::vector<Opt> heights = { D };
@@ -196,6 +248,7 @@ static void build_settings() {
         htxt.push_back(a); htxt.push_back(b);
     }
     for (size_t i = 0; i < htxt.size(); i += 2) heights.push_back({ htxt[i].c_str(), htxt[i + 1].c_str() });
+    std::vector<Opt> xrOpts = vr_runtime_opts(D);
     g_set = {
         { "hz", "Refresh rate", "Headset refresh rate to ask for at start. The headset must offer it (Quest 3: 72, 80, 90, 120). Replaces the in-game menu choice.",
           "FM573_VR_HZ", 0, true, false, { D, { "72 Hz", "72" }, { "80 Hz", "80" }, { "90 Hz", "90" }, { "120 Hz", "120" } }, 0, "" },
@@ -207,6 +260,8 @@ static void build_settings() {
           "FM573_VR_DYNRES", 0, true, false, { D, On, Off }, 0, "" },
         { "vsync", "Mirror window vsync", "The desktop mirror of the headset picture waits for your monitor. Game default: on. VR only.",
           "PSX_OPENXR_MIRROR_VSYNC", 0, true, false, { D, On, Off }, 0, "" },
+        { "xr", "VR runtime", "Which OpenXR runtime the game uses. System default: whatever Windows has chosen (the game is not told). Pick SteamVR here if Windows points at another one, such as Virtual Desktop, and the game starts flat. VR only.",
+          "XR_RUNTIME_JSON", 0, true, false, xrOpts, 0, "" },
         { "free", "Free play", "No coins needed. Game default: on. Works in Fighting Mania and Punch Mania 2.",
           "FM573_FREE_PLAY", 1, false, false, { D, On, Off }, 0, "" },
         { "skip", "Skip warning screens", "Start skips the copyright and safety pages. Game default: on. Fighting Mania only (no effect in Punch Mania 2).",
@@ -245,7 +300,11 @@ static void load_ini() {
         else if (line.rfind("set.", 0) == 0) {
             size_t eq = line.find('=');
             if (eq == std::string::npos) continue;
-            if (Setting *s = find_set(line.substr(4, eq - 4).c_str())) select_by_value(*s, line.substr(eq + 1));
+            if (Setting *s = find_set(line.substr(4, eq - 4).c_str())) {
+                select_by_value(*s, line.substr(eq + 1));
+                if (!strcmp(s->id, "xr") && s->sel == 0 && eq + 1 < line.size())
+                    logf("VR runtime: saved choice is not available any more (%s); using System default", line.substr(eq + 1).c_str());
+            }
         }
     }
 }
@@ -335,7 +394,7 @@ static int run_game_once(int g, bool vr, DWORD killAfterMs) {
     auto env = current_env();
     env.erase(L"FM573_VR_BENCH");
     /* settings the launcher owns: start from "not set", whatever the launcher itself inherited */
-    for (auto &s : g_set) env.erase(W(s.env));
+    for (auto &s : g_set) if (strcmp(s.id, "xr")) env.erase(W(s.env));   /* "VR runtime" (XR_RUNTIME_JSON) stays as inherited unless a runtime is chosen */
     env[L"FM573_SWITCH_FILE"] = (user / "game_choice.txt").wstring();
     env[L"FM573_ASSETS"] = (g_root / "assets").wstring();
     env[L"FM573_USER"] = user.wstring();
@@ -352,8 +411,19 @@ static int run_game_once(int g, bool vr, DWORD killAfterMs) {
             std::error_code e2;
             if (!fs::exists(fs::path(W(v)), e2)) { logf("setting %s: file not found, ignored: %s", s.id, v.c_str()); continue; }
         }
+        if (!strcmp(s.id, "xr")) {
+            std::error_code e2;
+            if (!fs::exists(fs::path(W(v)), e2)) { logf("VR runtime: %s no longer exists; using System default", v.c_str()); continue; }
+        }
         env[W(s.env)] = W(v);
         logf("setting %s=%s", s.env, v.c_str());
+    }
+    if (vr) {
+        auto it = env.find(L"XR_RUNTIME_JSON");
+        Setting *xs = find_set("xr");
+        bool chosen = xs && it != env.end() && !value_of(*xs).empty() && it->second == W(value_of(*xs));
+        if (!chosen) logf("VR runtime: System default (XR_RUNTIME_JSON %s)", it == env.end() ? "not set" : ("inherited: " + U(it->second)).c_str());
+        else logf("VR runtime: chosen %s", U(it->second).c_str());
     }
     std::wstring block;
     for (auto &kv : env) { block += kv.first + L"=" + kv.second; block.push_back(0); }
@@ -1154,6 +1224,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
         g_vr = !shotFlat;
         select_by_value(*find_set("hz"), "90");
         select_by_value(*find_set("ss"), "1.5");
+        if (find_set("xr")->opts.size() > 2) select_by_value(*find_set("xr"), find_set("xr")->opts[2].val);
         select_by_value(*find_set("free"), "1");
         select_by_value(*find_set("height"), "1.75");
         select_by_value(*find_set("mq"), "C:\\Users\\player\\Pictures\\marquee.png");

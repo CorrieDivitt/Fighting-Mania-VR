@@ -668,3 +668,88 @@ Progress checks:
 - Ruled out: nothing open on the folder window; the small panel was the shared task, not the layout.
 - Direction: lock in; next session the release-APK fresh-install test first, then launcher/builder. Open list: 1 release fresh install, 2 launcher/builder, 3 PC PM2 switch run, 4 Quest aside folders cleanup (owner OK), 5 README Legal wording vs. recompiled code in the APK (owner's call).
 
+
+## S8: release v0.38 fresh install (2026-12-21, open list item 1, ACTIVE)
+Why first: the route a new player takes, and the only Quest install path not yet run.
+- Backup of the dev v0.38 data: work\quest\backup_dev038_20261221_224345 (files/ tar 536 MB, 118 files md5-matched to the headset; import folder tar).
+  Owner OK'd uninstall; dev uninstalled; release v0.38 (md5 703e9c67ecbb4a4fbeac7d91b34278cc) installed: versionCode 38, flags without DEBUGGABLE.
+  Note: the aside_* folders went with the uninstall (they are in the backup tar).
+- F45 test8_release_fresh_20261221 (Quest 3, release v0.38, hands/controllers not noted): V (log + owner): first start opened the folder window;
+  picked primary:MAME; 5 files found; FM set up 1.3 s, PM2 2.8 s, rc=0; cache copies deleted; "Start Fighting Mania" wrote game_choice fm 22:49:41.
+  OWNER: "the screen was black. After about 15 seconds I heard the sound but saw nothing"; a second start the same. FAULT: FM black picture with sound
+  on the fresh release install. PM2 not tried.
+| # | Hypothesis | Test | Budget | Result | Verdict |
+|---|------------|------|--------|--------|---------|
+| H1 | the fresh install lacks a file/setting the long-lived dev install had; rival: a release-only difference (debuggable=false, manifest) | investigator: test8 logs vs the dev backup listing and both APKs | 40 tool calls | 15 calls: no files/env.txt on a fresh install -> FM573_VR unset -> fm_vr.c:6116 never enables OpenXR; game runs as a flat 2D activity (log 22:49:41.651 "2D activity", no OpenXR lines; bios reaches game_entry 45.535) | H1 CONFIRMED; rival refuted (manifests differ in 4 bytes, presumably debuggable; U, not decoded) |
+- V (investigator + coordinator check): the dev install's files/env.txt (written by quest_vr.ps1, FightingManiaActivity.java:25 "optional") held
+  PSX_OPENXR_ENABLE=1, FM573_VR=1 and test switches (FM573_RENDERER=opengl, PSX_INTERNAL_RESOLUTION=480, PSX_SUPERSAMPLE=1, PSX_HOST_SAMPLER=0,
+  FM573_VR_PERF=1, PSX_XR_FOVEATION=3, PSX_XR_EYE_SCALE=1, PSX_XR_SIMULTANEOUS=1, ...). Neither APK ships an env.txt. So every Quest test since v0.5
+  ran with script-set switches; a player's install has none. Every APK so far is broken for a new player (not only release).
+- U: whether the dev-tested values (resolution 480, foveation 3, renderer opengl, ...) are needed for 72 fps; they must become the APK defaults.
+- DECISION NEEDED (owner): how to make VR the default: (a) Java sets the tested defaults unless env.txt overrides each line, or (b) ship a default env.txt in assets/fm.
+- OWNER DECISION: built-in defaults. F46 BUILT v0.39 (Java + manifest only; libs = v0.38): FightingManiaActivity.onCreate sets 10 defaults via
+  Os.setenv (FM573_RENDERER=opengl, PSX_INTERNAL_RESOLUTION=480, PSX_SUPERSAMPLE=1, PSX_HOST_SAMPLER=0, PSX_OPENXR_ENABLE=1, FM573_VR=1,
+  PSX_XR_FOVEATION=3, PSX_XR_EYE_SCALE=1, FM573_VR_REAL_HANDS=0, PSX_XR_SIMULTANEOUS=1), logs "default K=V", then env.txt overrides
+  ("env <line>"). Left out: FM573_VR_PERF (only the perf overlay at start, fm_vr.c:1677), bench/test switches. Dev FightingManiaVR-v0.39.apk
+  477e7b892076f005e3a0d7c322c1539c (debuggable), release cbc4898d060637ccc8b0ac9d2d970533 (not debuggable, aapt2); md5s re-checked by coordinator,
+  diff read. Staging work\quest039. Untested on device.
+- F47 test9_release039_fresh_20261221 (Quest 3, release v0.39 fresh install, uninstall OK'd by owner): OWNER: "everything seems to have worked as
+  expected". LOG: folder window -> FM set up 1.2 s, PM2 2.6 s; "Start Fighting Mania" 22:59:38.505 -> pid 32251 "default FM573_VR=1", "Immersive
+  activity detected"; in-game switch 23:00:23 -> pid 32537 Punch Mania 2, defaults applied. (Owner reached PM2 by the in-game switch, not the window's
+  PM2 button; the window's PM2 button was V on dev v0.37/v0.38.) S8 CLOSED: the new-player route works on the release APK. F46 moves to V.
+- Tool lesson: the AudioStreamBuilder "this is a 2D activity" line appears in the VR game processes too (32251, 32537): not evidence of a flat start.
+  F45's verdict still stands on the missing FM573_VR / no OpenXR lines.
+- Open list now: 1 launcher/builder (ask owner), 2 PC PM2 switch from the launcher, 3 Steam Frame README steps end to end, 4 README Legal wording
+  (owner's call); v0.39 uncommitted (Java + manifest). Quest aside_* folders: gone with the uninstall (copies in backup_dev038_20261221_224345).
+- OWNER 2026-12-21: release v0.39: "Start Punch Mania 2" from the MAME folder window works. PC: PM2 started from the launcher works
+  (owner run, no log read). Both CLOSED. Open list: 1 launcher/builder (ask), 2 Steam Frame README steps end to end, 3 README Legal (owner's call).
+- OWNER DECISION 2026-12-21: README Legal wording kept as is (builds ship the recompiled programs, said plainly; no game data). CLOSED.
+  Open list: 1 launcher/builder (ask owner), 2 Steam Frame README steps end to end.
+- L11 (owner choice 2026-12-21): full launcher test first. C:\FMtest6 was already set up (run 16:28), so the coordinator made a clean
+  C:\FMtest7 (exes, dlls, assets, launcher_assets only; md5s = L10). OWNER TEST NEXT: pickers from empty, settings, Reset VR options, switch loop, quit.
+- L11 OWNER (C:\FMtest7): "It had the old style windows browser and didn't open to the folder it was launched from". CAUSE (coordinator,
+  V by md5/time): wrong build staged. C:\FMtest6/7 hold the L10 launcher 9deade21 (16:13), older than F28/F29's picker fix
+  (fm_pick_folder.h 16:38). build\port launcher 2f63993fe87fef6771474b7d7a43ad37 (17:07, newer than its source; differs from F29's
+  17e456bf: a later rebuild). Lesson: stage test folders from build\port, not from an older test folder. Fresh C:\FMtest8 = build\port
+  launcher + FM 74779e87 / PM2 11e886c9 exes (still newest). C:\FMtest7 is obsolete (owner may delete). OWNER TEST NEXT on FMtest8.
+- L12 (owner 23:33, C:\FMtest8, Steam Frame on SteamVR): "they're not coming up in VR. just loading flat screen". Investigator (H1 runtime vs
+  rival VR-not-on, 2026-12-21): VR WAS requested (fm_launcher.cpp:345 sets PSX_OPENXR_ENABLE=1 + FM573_VR=1; console shows main.cpp:2293 line);
+  no play_*.txt (only written from scene_draw, fm_vr.c:1693/5642) -> no XR frame. Windows OpenXR failures are SILENT: check() and "start-up
+  stopped at" print only on Android/Linux (psx_openxr.c:275-280, 1270-1275); failure -> shutdown -> flat (:1284). HKLM ActiveRuntime =
+  Virtual Desktop (VDXR); SteamVR steamxr_win64.json only in AvailableRuntimes; vrserver.txt shows no connection from our exes 23:33-23:36.
+  Another project on this PC forces SteamVR via XR_RUNTIME_JSON. H1 LIKELY (failing call not proven: guess xrGetSystem in VDXR with no VD headset).
+  NEXT: owner run with XR_RUNTIME_JSON=SteamVR's steamxr_win64.json. Fix to decide after: Windows log line for XR failures + runtime choice.
+- L12 OWNER RUN (XR_RUNTIME_JSON=SteamVR steamxr_win64.json, C:\FMtest8): "Ok it worked that time". H1 -> V (owner): the flat start was the
+  active OpenXR runtime (Virtual Desktop) with the Frame on SteamVR. Rest of the FMtest8 full test (pickers/settings/reset/switch loop): not reported yet.
+  FIX to decide (owner): Windows log line for OpenXR start failures (psx_openxr.c check()/begin, Windows branch) + launcher runtime choice.
+- OWNER DECISION "build both": L13 builder: (1) fork psx_openxr.c Windows prints for XR start failures + runtime name (Android/Linux unchanged);
+  (2) launcher setting "VR runtime" (System default = XR_RUNTIME_JSON untouched; else one per AvailableRuntimes entry) -> XR_RUNTIME_JSON per game start.
+  Skeptic checkpoint not called: shared-runtime change is for both games and logging-only (no behaviour change); no U assumption under it.
+  Stage C:\FMtest9 from build outputs (lesson from L11).
+- L13 BUILT (uncommitted): fork psx_openxr.c +14 lines, all inside #if defined(_WIN32) (coordinator read the diff): "OpenXR <stage> failed
+  (XrResult N)", "start-up stopped at: <stage>", "runtime in use: <name> (version); XR_RUNTIME_JSON=...". fm_launcher.cpp: DISPLAY > "VR runtime"
+  (set.xr; System default leaves XR_RUNTIME_JSON inherited; options from AvailableRuntimes: Oculus, SteamVR, Virtual Desktop here); logs
+  "VR runtime: ..." in launcher.txt; stale path -> System default. Not tied to Reset VR options (that only renames user\vr_settings.txt).
+  Builder check (bench-PC, flat, bad XR_RUNTIME_JSON): "OpenXR extensions failed (XrResult -51)" + "start-up stopped at: extensions". Screenshot
+  work\launcher_vrruntime_shot.png (coordinator viewed: row renders). md5 FM 8ddf0af9aed52ce6fe39bcab504e4667, PM2 70e6f379a1acdc8abc59b15450764b74,
+  launcher a959d13cae58175a15bf319e9e7d1141; C:\FMtest9 staged from build outputs (md5s re-checked). Android/Linux not rebuilt. OWNER TEST NEXT.
+- L13 OWNER RUN 2026-12-22 00:01 (C:\FMtest9, Steam Frame on SteamVR): "it worked when I set the runtime to steam vr". LOG V: 00:01:51 System
+  default -> "runtime in use: VirtualDesktopXR (1.1.0)", "OpenXR system failed (XrResult -35)" (XR_ERROR_FORM_FACTOR_UNAVAILABLE), stopped at:
+  system -> flat (the L12 guess now V: xrGetSystem in VDXR with no VD headset). 00:02:11 FM + 00:02:22 PM2 with SteamVR chosen: "runtime in use:
+  SteamVR/OpenXR (2.19.7)", play_*.txt written for both (XR frames drawn). launcher.ini set.xr saved. L13 CLOSED (V).
+  Still U from the full launcher test: settings kept across restart (only set.xr seen saved), Reset VR options, the pause-menu switch loop on PC
+  (owner started PM2 from the launcher this run). Uncommitted now: v0.39 Java + manifest; fork psx_openxr.c; fm_launcher.cpp.
+- Progress check (5+ reports since the last: F45, F46, F47, L12, L13): KNOWN: new-player routes work on Quest (release v0.39) and PC (with a
+  runtime choice); both silent-failure paths now log. RULED OUT: release-key/debuggable differences; launcher not requesting VR. DIRECTION:
+  continue launcher/builder; finish the rest of the FMtest9 full test, then the owner's next launcher wishes.
+
+## Progress check / session end 2026-12-22 (lock-in)
+- New: release v0.39 fresh install works end to end on the Quest (folder window, both games in VR); PC launcher VR runtime choice fixes
+  VR with a non-default runtime (Frame on SteamVR while Windows points at Virtual Desktop); Windows now logs OpenXR start failures.
+- Ruled out: release-key/debuggable differences (Quest black screen was the missing env.txt defaults); launcher not requesting VR.
+- Closed this session: S8 release fresh install; PC PM2 switch from the launcher (owner); README Legal (kept); Quest aside_* folders (gone with the
+  uninstall; copies in work\quest\backup_dev038_20261221_224345).
+- OPEN LIST (next session): 1 finish the C:\FMtest9 launcher checks (settings kept across restart, Reset VR options, PC pause-menu switch loop,
+  in VR with the runtime set to SteamVR); 2 then the owner's next launcher/builder wishes (ask); 3 Steam Frame README steps end to end;
+  (The psx_openxr.c change is _WIN32-only: Quest and Frame builds need no rebuild for it.)
+- Obsolete test folders the owner may delete: C:\FMtest6_check, C:\FMtest7, C:\FMtest8.
