@@ -995,3 +995,166 @@ Why first: the route a new player takes, and the only Quest install path not yet
   (3) Steam Frame README steps end to end + run the v0.40 Frame binary; (4) Quest files/aside_* folders (delete only with owner OK);
   (5) optional: tutorial coaching-sign pop-out (decode census shots ~050-093, false-match check vs TIME digits at rank 1020);
   (6) README known-limitations line for the tutorial signs (if not done at release).
+- CLEAN-UP 2026-12-22 (owner-approved, sent to the Recycle Bin, ~10 GB): tools\mame\snap\iocheck.avi, Ghidra zip, work\tmp, work\quest033r/034/034r/035/036/037/038, old APKs (kept v0.39 + v0.40 dev/release), work\quest test1-7/bench/backup_user_*/user_backup, work\quest\backup_dev038 (dev data backup; older handoff entries still name it), old Frame builds f5-f21 + frame_probe*, repo psx_freeze_* dumps. Kept: quest033 (build dirs), quest039/040, keys, release_v0.40, evidence folders. C:\FMtest6-12 not touched. (Uncommitted.)
+- 2026-12-22 late: owner made the game repo PUBLIC (fork psxrecomp573 also public). Checked: no keys/secrets/game files in either repo's tree or history; fork history holds upstream psxrecomp's generated/SCPH1001_full.c (recompiled PS1 BIOS, added by the upstream author 2026-04-12, removed upstream 2026-10-07; not in HEAD). Only a history rewrite would remove it: owner's call, not done.
+
+## S10: LIGHTER ON LOW-END QUEST (owner 2026-12-31, ACTIVE; owner away 8 h from ~02:20)
+Report from a player: the game runs poorly on a Quest 2. Which game, room and refresh rate: not known (asked the owner).
+Owner wants: (1) a plain room with one light, (2) a black void room, (3) graphics settings lower than today's defaults, (4) more
+optimisation; focus on Quest standalone, carry over to PC/Frame where it fits. Why first: owner's choice.
+- V: no Quest attached to the PC at the start (adb devices empty), so nothing can be measured on a headset until one is.
+- U: where a Quest 2's frame time goes (GPU pixels, triangles, or the game's CPU thread). No Quest 2 log exists in this project so far.
+- RULES: every change gets a setting or switch; no commit, no release; today's defaults on Quest 3 / PC / Frame stay as they are.
+| # | Question | Budget | Verdict |
+|---|----------|--------|---------|
+| L1 | what does each scene part and setting cost in our own logs/code, and what lower setting is missing? | read only, 45 calls | running |
+| L2 | what is slow on a Quest 2 compared with a Quest 3, and which OpenXR/GLES/CPU levers do we not use yet? | read + web, 45 calls | running |
+- L2 REPORT (investigator, read only + web). Player's bottleneck: INCONCLUSIVE (no Quest 2 log). R = psxrecomp gpu_gl_renderer.c,
+  X = psx_openxr.c, V = port/fm_vr.c, A = port/android/FightingManiaActivity.java.
+  V (code + logcat): the hidden flat window is full size on Quest 3 (4128x2208, no setFixedSize). Per game frame: picture drawn into it
+  (R:10505-10520), letterbox copy for VR (R:9079), whole window copied to a hold texture (R:1351 at R:10522). U: its cost (never
+  measured; ~22 Mpixel is arithmetic). U: window size on a Quest 2.
+  V (code): dynamic resolution learns the display period from recent intervals (V:2231, 2245). CALCULATED, not seen: at a steady 36 fps
+  on 72 Hz the period drifts, misses stop counting after ~7 s and the image GROWS. LATE uses the median (V:3569), reads 0 at a steady
+  half rate too. Use "xr fps", not LATE.
+  V: no MSAA; two passes, no multiview; foveation level 3 on; no frustum cull (V:1866-1880); ~177k triangles per eye; draw calls not counted.
+  V: release players cannot use env switches or fetch the play log: every lever for them needs a MENU entry.
+  U: game CPU on Quest 2 ~1.05-1.3x real time (Quest 3 benchmark / 33%): borderline.
+  Not chosen now: dual-core mode, LTO/PGO, multiview, AppSW (build-time or high risk, need a headset to judge).
+| L3 | PLAN UNDER REVIEW (skeptic): (a) small fixed window on Quest, (b) skip the hold copy when nothing reads it, (c) dynres period from the
+known refresh rate + lower optional floor, (d) frustum cull of chunks + draw-call count; each with an off switch, unmeasured until a headset is attached | review | running |
+- L1 REPORT (investigator, read only). V (file headers): the 6 pads are ~156k of ~177k triangles per eye (shell 24,278 x6, LED 860 x12);
+  see-through pads draw them twice. So plain/void rooms remove few triangles; the den was ~1 ms on a Quest 3 in the v0.27 profile.
+  V (code): speed settings a player cannot reach today: eye scale, dynres floor, foveation, game resolution, pad detail, preset.
+  Independent second reading agrees on the dynres period fault (still CALCULATED, not seen). V: PERF gpu under-reports (4.48 vs VrApi App
+  6-9 ms, same run): judge a Quest by VrApi App. tools/vr_preview.c does not link today (6 stubs missing).
+  Room sites assuming two styles listed in the report: fm_vr.c 1268 1354 1393 1622 1955 1982 2314 2444 2450 4602 4679 4976.
+  ADDED TO THE PLAN: (e) low-detail pad shell as a setting, (f) pads/gloves on the lean shader, (g) menu settings + LOW preset.
+- Base copies of the files before S10: work\lowend\base (nothing committed; each stage saved as a patch in work\lowend).
+| L4 | builder: repair tools/vr_preview.c, per-part triangle/draw counts, offline dynres simulation | 40 calls | running |
+| L5 | builder: low-detail pad shell mesh, files and pictures only | 40 calls | running |
+- L3 SKEPTIC (followed): (a) small window GO with conditions: only when FM573_VR=1, override createSDLSurface, exactly 1280x960 first, log
+  the drawable size; the window size sets the VR picture's resolution (visual risk). (b) hold copy: the pause menu DOES read it, but only
+  into the hidden window; gate in hold_capture_drawable, Android + XR scene thread only, never fall back to present_blank. (c) period fix GO,
+  0.5 s grace after a rate change; lower floor only as a menu choice. (d) counter GO; cull GO last, chunk loop only, per eye.
+  NEW (e2): screen-light readback stall. V: correlation in work\quest\play_quest.txt 291-313 (scr 0.5 -> 5.8-8.1 ms, fps 90 -> 86, gpu
+  flat). U: cause (wait on GPU work). Fix: ring of 3-4 buffers with a zero-timeout fence, keep old light values if not ready.
+  STILL U: that a Quest 2 is short of GPU at all; nothing in L3 helps if the game's CPU thread is the limit. No more speculative items.
+  DECISION (coordinator): all changes default OFF / today's look; players reach them through a menu preset; the window size is read by the
+  activity from the saved settings at the next start.
+| L6 | builder: plain + void rooms in fm_vr.c, then readback ring, dynres period, draw counter, cull (switches) | 80 calls | running |
+| L7 | builder: small window (activity) + hold-copy gate (gpu_gl_renderer.c), default off | 40 calls | running |
+- L4 DONE: tools/vr_preview.c builds and runs in WSL off-screen (command in docs/commands.md; pictures + sims in work\lowend\preview).
+  V (desktop GL, per eye, no gloves): DEN 637 draws / 175,243 tris; ARCADE 619 / 165,456; same in every view (no cull).
+  V (simulation of the copied logic, not a headset): 27.8 ms from the start at 72 Hz -> today's dynres never leaves 1.00; after 2 s of good
+  frames it falls to 0.70 and grows back (0.875 at 30 s). With period = 1/rate: 0.70 and stays. Rate 0 = unchanged.
+  NEW: ~1,270 draws per frame over two eyes against Meta's 80-300 guidance (L2). U: what that costs on a Quest 2 (Quest 3 cpu ~2 ms).
+- L7 DONE (uncommitted, default off): FightingManiaActivity.java:464 createSDLSurface / :496 savedWindowPx; gpu_gl_renderer.c:1359 hold gate,
+  :6737 drawable line, both Android only. Compiles (Java, Windows, Android syntax); Windows/Linux preprocessed output unchanged.
+  Patches work\lowend\stage3_*. OWED: headset proof that the drawable shrinks. The menu stage must make settings_save write window_px.
+  U: rewind_pause_present could fall back to present_blank if hold_invalidate runs in XR (check whether our menu ever reaches it).
+- L5 DONE: tools/make_vr_pads_low.py (Blender) -> work\lowend\pads\vr_pad_shell_low.fmm 4,000 tris (from 24,278), vr_pad_led_low.fmm 430
+  (from 860): pads 156k -> ~29k per eye. Bounds within 0.05 mm. Flaws (bench pictures): polygonal outline at 25 cm, slightly lumpy rim
+  highlight at arm's length. Not in the game yet. To ship: work\assets_test, stage_release_test.bat:18, push_frame_vr_assets.ps1:10.
+- L6 DONE (uncommitted; patches stage1_rooms, stage2_opt in work\lowend). PLAIN and VOID rooms; switches FM573_VR_SCRRING, _DYNPERIOD,
+  _CULL (all default 0); draw counter on PERF and the monitor. V (preview, not a headset): DEN and ARCADE identical to the base in 20
+  views; cull and ring on/off identical in four rooms. Draws per eye, view 0: DEN 650 -> 368 with cull, PLAIN 580 -> 342, VOID 568 -> 330.
+  V: most main-program draws come from splitting small unit boxes (one draw per triangle, 273) and cylinders (158) into light chunks.
+  OWED: live room switching and freed memory, menu in VOID, everything on a headset.
+| L8 | builder: menu page GRAPHICS + preset, low pads, lamp cap, no-highlight, dynres floor, window_px, small meshes in one draw | 90 calls | running |
+| L9 | is the game's CPU thread the likely limit on a Quest 2, and what cuts it cheaply? (investigator, reading + at most 2 short PC runs) | 35 calls | running |
+- PROGRESS CHECK (S10, 7 reports): NEW: pads are ~88% of triangles; draws ~650 per eye; dynres fault confirmed in simulation; hidden window
+  full size; readback stall correlation. RULED OUT: "a lighter room alone fixes it" (few triangles; ~1 ms on Quest 3). DIRECTION: finish the
+  menu + presets, build, then stop adding optimisations until a headset or the player's monitor photo gives numbers.
+- L9 REPORT: INCONCLUSIVE for a Quest 2, CPU limit plausible (INFERRED 12-15 of 16.7 ms per game frame). V (PC profile, busy PC, 2 runs):
+  the vsync wait loop is fully emulated; idle_skip with store-counter site 0x80135014 (FM) skipped 73% of guest cycles, our code
+  1.98 -> 1.74 ms/frame. U: identical timing. PM2 has the same loop at 0x800C1C30, not run. Evidence work\lowend\cpu.
+  Parked (owner/headset needed): compile out store tracing (shared fork, guess 3-8%), -mcpu/no stack protector (guess 2-5%), IPO/PGO.
+| L10 | is the game's output identical with idle skip on (frames, sound, pads), FM and PM2? Spare PCs; if yes, add it as a default-off switch | 50 calls | running |
+- L8 DONE (uncommitted, patch stage4_menu): pause-menu page GRAPHICS (PRESET STANDARD/LOW/LOWEST/CUSTOM, RENDER SCALE, LOWEST SCALE, PAD
+  DETAIL, LIGHTING, SPEED FIXES incl. FM573_VR_ONEDRAW, GAME WINDOW, GAME RESOLUTION). V (preview): defaults = base pixel for pixel, DEN
+  and ARCADE. Per eye DEN: STANDARD 605 draws / 189k tris, LOW 222 / 47k, LOWEST 221 / 47k; VOID LOW 184 / 45k.
+  Flaw: SIMPLE lighting + six lit pads in VOID = fine dark lines on the orange posts (cause U). Nothing measured on a headset.
+| L11 | builder: dark lines under SIMPLE lighting; a speed report file that Quest players can copy off; staging lists for the low pad files | 50 calls | running |
+| L12 | independent code review of all S10 code from a frozen copy (work\lowend\review\all.diff) | 45 calls | running |
+- L12 REVIEW: no crash, GL error or default-look change found (reading only). Fixes sent to L11: PERF line broke analyse_play_log.py; LOW
+  preset heavier than STANDARD at 110+ Hz; simple shader failure path; stale cull planes; fence error path; hand-set window_px.
+  OPEN, OLDER, owner decides: env overrides (room, CRT, glow) get saved over the player's own choice when any menu line changes.
+- L10 VERDICT (spare PCs, lock-step compare at every vblank: RAM, VRAM, SPU, IRQs, pad lamps, cycles; OFF vs OFF = 0 differences):
+  V: plain idle skip CHANGES FM (from vblank 2430, one IRQ early/late): do not use PSX_IDLE_SKIP=1. V: audited-only mode with BOTH loop
+  sites is identical: FM 0x80135014 + 0x8013505C, 15,000 vblanks (fight with Zeed), 70% of guest cycles skipped; PM2 0x800C1C30 +
+  0x800C1C78, 20,500 vblanks (fight with Paloma), 75.5%. Live toggling identical too. Evidence work\lowend\idle.
+  U: gain on a Quest, ARM build, VR pacing, how it feels. NOT the shared fork: fits in fm_board.c. NEXT: build it, default off (L13).
+- L11 DONE (patch stage5_report_lines): post lines fixed (cause V: a facet's two triangles in different light chunks); SPEED_REPORT.txt in
+  the import folder on Quest; low pads staged; six review fixes in; version bumped 41/0.41 (not built yet). OPEN: PLAIN + SIMPLE = black
+  floor and ceiling.
+| L13 | builder: fix PLAIN + SIMPLE, idle skip in fm_board.c behind SPEED FIXES, then build v0.41 Quest dev+release, PC, Frame; start check on a spare PC | 90 calls | running |
+- L13 DONE: PLAIN + SIMPLE fixed; fm_board_idle_skip (fm_board.c:565) behind SPEED FIXES. V (real function, spare PCs): FM 15,000 and PM2
+  20,500 vblanks, 0 differences, 70.3% / 75.5% of cycles skipped. BUILDS v0.41 (md5 checked by the coordinator): dev APK ce1703b1..., release APK
+  7283460d..., C:\FMtest14 FM dd8774e9..., PM2 b6e6aba5..., Frame 1d791708... (old kept as .v040). V: FM and PM2 start flat on IDPC with default
+  settings. NOT run: Quest, Frame, PC VR.
+- V: the published v0.40 "Windows.zip" on GitHub is a TAR archive (magic, digest equal to the local file, 133 downloads on 2026-12-31).
+  A real zip with identical contents is prepared in work\release_v0.40_fixed, NOT uploaded: owner's OK needed (public file).
+| L14 | second code review: speed report thread, idle skip, second chunking, review fixes | 30 calls | running |
+- L14 REVIEW: no crash, growth or save damage found (reading only). BUG: SPEED_REPORT.txt would show ~95% game speed at a true 100%. Being
+  fixed + v0.41 rebuilt (L15); the md5s under L13 are then void.
+- L15 DONE, FINAL v0.41 TEST BUILDS (uncommitted, not installed, not released; md5 checked by the coordinator): Quest release 4a647eaa6fc0008a1b60de9357369de9,
+  Quest dev 56da1777a51d331d1666d3fa7c9a3e92, C:\FMtest14 FM 8adf9c78115753a7104bc0489488eac3, PM2 070f82642cfa140dcf414451961fcefc,
+  Frame f6012ece182710d61ef3a168e5aff978. V: report speed 100% at 60 fps, 50% at 30; defaults = base pixel for pixel (preview); idle skip
+  0 differences again (12,000 vblanks per game). One DEN + SIMPLE view differs from the eager copy by 62 pixels, at most 7/255 (accepted).
+- PROGRESS CHECK (S10, 15 reports): KNOWN: what the scene draws, the dynres fault, a safe idle skip. RULED OUT: plain idle skip; rooms alone
+  as the cure. U: every speed gain on every headset. DIRECTION: STOP building; next step is numbers from a headset.
+- OWNER CHECKS WAITING: (1) Quest 3 with release v0.41: STANDARD vs LOW vs LOWEST, PLAIN, VOID, small window; (2) PC VR quick look
+  (play_fmtest14.bat fm vr); (3) OK to replace the broken v0.40 Windows zip on GitHub; (4) questions for the player with the Quest 2.
+- OWNER DECIDES: default preset on a Quest 2 (nothing is automatic now), brightness of PLAIN, env overrides being saved, commit.
+- PARKED (need headset numbers first): store tracing compile-out, -mcpu, IPO/PGO, dual-core mode, multiview, AppSW, lean shader for pads.
+- Disk: about 1 GB kept (lowend 63 MB, quest041 432 MB, FMtest14 269 MB, fixed zip 73 MB, farm data 164 MB).
+- OWNER TEST 2026-12-31 12:08-12:10 (Quest 3, release v0.41, ~2:19 of use incl. one restart): "felt good but hard to tell", "kept 72fps and as far as I
+  could tell never lost a frame", PLAIN and VOID "fine". NOT confirmed by logs: logcat had wrapped (256 KB), SPEED_REPORT.txt missing.
+  V (code): report path = $FM573_USER/../import = PRIVATE storage in the app, not getExternalFilesDir("import"). Our bug (L11; "report visible
+  over USB" was listed as not checked). The numbers and play logs should still be in private storage.
+- OWNER DECISION: a Quest 2 starts on LOWEST.
+| L16 | builder: v0.42: report in the right folder, copy the lost v0.41 report and play logs out, Quest 2 first start = LOWEST | 60 calls | running |
+- L16 DONE (v0.42): report folder fixed, SEND_LOGS.txt export works on the release build (V, Quest 3), Quest 3 left alone ("not a Quest 2"),
+  Quest 2 = LOWEST once (logic tested off-headset only). Moved report files are mode 0600 = unreadable: fix + rebuild running (L17).
+- OWNER TEST NUMBERS (Quest 3, 72 Hz, arcade room, Meta hands; work\quest\s10_quest3_20261231_1212, an.py on the PERF lines):
+  | stretch | fps avg / lowest window | late | cpu | scr | res | tris, draws per eye |
+  | v0.40 STANDARD, 22 Dec, game running, 35-57 s | 70.2 / 64.0 | 39 in 22 s | 2.45 | 1.01 | 0.70 (floor) | 168k |
+  | v0.41 LOWEST, arcade room, incl. a fight, 58-85.5 s | 72.0 / 72.0 | 0, worst 13.9 ms | 1.00 | 0.00 | 0.80 | 38k, 208 |
+  | v0.41 LOWEST, VOID, fight, 93-108 s | 72.0 / 72.0 | 0 | 0.81 | 0.00 | 0.80 | 24k, 146 |
+  Boot (fast-forward), game fps: v0.40 84-114, v0.41 STANDARD ~78, LOWEST 182-192: about 2x. INFERRED: idle skip.
+  CAVEATS: one run each, different days and moments; res 0.80 is LOWEST's ceiling; v0.42's small window and 240 lines were NOT active in this
+  test (need a restart); LOW never tried; PLAIN only shown in the menu; no Quest 2 numbers.
+- L17 DONE: v0.42 rebuilt and INSTALLED on the Quest 3 by the coordinator (install -r, data kept): release f060b4e20247da805a6d444bed2c36a1, dev
+  a90e65ab08e0df22667a42614f42425e. V: old reports now 0660, pulled over adb; they agree with the play log (72.0 fps from 0.5 min on).
+  NOTE: the report's "game %" drops while the pause menu is open (26-80% lines above are menus, not slowness): say so in the file, or skip that time.
+  U: a NEW SPEED_REPORT.txt being readable; small window really in effect ("window drawable 1280x960" not seen: headset asleep).
+- OWNER CHECK WAITING: one fight on LOWEST with v0.42 (small window + 240 lines active for the first time): sharp enough or too blocky?
+- PC (C:\FMtest14) and Frame are v0.41 code: rebuild before a release. The v0.40 Windows zip on GitHub is still the broken one.
+- OWNER CHECK (v0.42, Quest 3, full LOWEST after a restart, PLAIN, ~2.5 min; work\quest\s10_quest3_v042_1237): "I think it's sharp enough" -> 240 lines stay in
+  LOWEST. V: window drawable 1280x960, NOHOLD active, idle skip on, SPEED_REPORT.txt readable; 72.0 fps from 0.7 min on.
+- OWNER QUESTION: what would turning off extra lights (marquee etc.) save on LOWEST? By lamps in the scene (same run, res 0.80, game running): 4 lamps gpu
+  4.79 ms (n=148), 5: 5.42 (23), 6: 5.34 (9), 10: 6.28 (8). CONFOUNDED (lit pads = different moments). SIMPLE shades at most 4 lamps per surface.
+  Always on in PLAIN/VOID: room lamp, screen glow, marquee. Small ones: hand-panel window, START/SELECT, autoplay button, 2 topper lamps.
+  Marquee lamp alone: U, GUESS 0.2-1 ms of ~5 (Quest 3). Measure by switching it inside one run (S5 lesson: separate runs cannot show it).
+- OWNER DECISION: extra lights off in LOWEST, each as a menu option so players can turn them back on. Pad lights, room lamp and screen glow stay.
+| L18 | builder: EXTRA LIGHTS page (marquee, topper, buttons, hand panel, TV), LOWEST turns them off, one-run A/B by marker file, report pause fix, v0.43 for Quest, PC, Frame | 80 calls | running |
+- L18 DONE, v0.43 INSTALLED on the Quest 3 (release 2f6e733d434188c42febc4fd322f588d, data kept; dev 3a038971...). PC C:\FMtest14 FM 9668612074846fe9bf20934fbfe4e9a3,
+  PM2 3d1f43be3e7439fd42ec5ba322e7df5e; Frame 42a4c2ee45699e9fdbd794a8c45e5f1d. EXTRA LIGHTS page (5 switches + ALL), LOWEST = all off, defaults identical
+  (preview). LIGHT_TEST.txt placed: the next start runs the A/B once. Coordinator saw the pictures: gloves clearly darker without the marquee
+  light, most in VOID; pads still lit. A v0.42 LOWEST file reads as CUSTOM with lights on: select LOWEST again.
+  U: PopnPC screenshots black (cause unknown; IDPC fine). "Garbled" How to Play text on IDPC looks like the box's opening animation (guess).
+- OWNER CHECK WAITING: light test run (~100 s of play after boot, menu shut), then LOWEST again: are the gloves too dark?
+- OWNER CHECK (v0.43, Quest 3): "Gloves look fine" -> all five extra lights stay off in LOWEST.
+- LIGHT TEST RESULT (one run, PLAIN, LOWEST, 72 Hz, eye scale fixed 80%, 8 rounds; work\quest\s10_quest3_v043_1409): gpu mean A all on 5.19, B marquee off 4.61,
+  C all off 4.20 ms. Per round C-A -0.99 ms (sd 1.13, standard error ~0.40): probably real, size uncertain. B-A -0.58 (sd 1.07, se ~0.38): NOT proven alone.
+  CPU no change. 72.0 fps in all states, so no visible gain on a Quest 3. Quest 2: U. Marker file deleted itself, "menu open"/"starting" marks work (V).
+- PROGRESS CHECK: known: LOWEST holds 72 fps on the Quest 3 with ~4 ms of scene GPU; extra lights ~1 ms (~19%). Ruled out: CPU cost of the lights.
+  Direction: stop tuning on the Quest 3; the next useful fact is a SPEED_REPORT.txt from a real Quest 2.
+
+### SESSION END 2026-12-31 (locked in at v0.43)
+- V: LOWEST 72 fps on the Quest 3; defaults unchanged (preview, pixel compare); audited idle skip identical in both games; 240 lines sharp
+  enough and gloves fine with the extra lights off (owner); small window, SPEED_REPORT.txt, SEND_LOGS.txt and the light test work on the headset.
+- OPEN, in order: (1) real Quest 2 numbers and its model string (U); (2) black screenshots on PopnPC (U: capture or a real fault); (3) Frame build
+  never run; (4) PC VR with v0.43; (5) LOW on a headset; (6) pause menu and sleep/resume with the small window; (7) release as real zips.
+- PARKED until Quest 2 numbers ask for them: store tracing compile-out, -mcpu, IPO/PGO, dual-core, multiview, AppSW.

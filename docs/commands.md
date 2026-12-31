@@ -130,6 +130,14 @@ VR settings (type before `play_vr.bat` in the same Command Prompt, or add to the
 | `set FM573_VR_SUCCESS_SOUND=1` | Turn on the bright success sound when the game takes a hit on a lit pad (default off; `=0` or unset = off) |
 | `set FM573_VR_SFX=1.5` | Volume of the cabinet's own sounds (punch thuds, pad clacks, button clicks): 0 off to 2 (default 1) |
 | `set FM573_VR_ROOM=arcade` | The neon arcade room instead of the den (the cosy games room with the arcade carpet and pot lights, default) |
+| `set FM573_VR_SCRRING=1` / `set FM573_VR_DYNPERIOD=1` / `set FM573_VR_CULL=1` | The speed switches for one run (pause menu, GRAPHICS, SPEED FIXES turns all four on; a set variable wins, `=0` forces off): screen-light read-back that never waits; dynamic resolution takes the frame time from the refresh rate; parts outside the view are not drawn |
+| `set FM573_VR_ONEDRAW=1` | The fourth speed switch: a lit box, cylinder or prism under 0.6 m is one draw call, not one per light chunk |
+| `set FM573_IDLE_SKIP=1` / `=0` | The game's wait for the next video frame is jumped over (audited sites only, both games); part of SPEED FIXES, the variable wins. Prints `[fm573] idle skip on: ...` |
+| `FM573_REPORT_DIR` | Quest only, set by the activity: the app's `import` folder that players and adb can see, where SPEED_REPORT.txt goes. Unset: no report |
+| `FM573_TEST_MODEL=Quest 2` | Quest only (env.txt, testing): treat the headset as this model for the once-only Quest 2 default (preset LOWEST). The default is marked in vr_settings.txt as `gfx_default 1`; remove that line to get it again |
+| file `import/LIGHT_TEST.txt` | Quest only, works on the release build: at the next start the marker is deleted and that one run measures what the extra lights cost (it sets `FM573_LIGHT_TEST=1`). Once the game runs, with the menu shut: 8 rounds of 4 s each of all on, marquee off, all off, at a fixed eye scale, about 100 s. The performance monitor shows `LIGHT TEST 3/8 B` and then `LIGHT TEST DONE`; the result (`LIGHT TEST ...` lines) is in the play log and SPEED_REPORT.txt. The settings are not changed. Opening the menu pauses it and the round is done again |
+| file `import/SEND_LOGS.txt` | Quest only: at the next start the two console files and the newest 4 play logs are copied to `import/logs` (20 MB at most) and the marker is deleted. Works on the release build |
+| `set FM573_SPEED_REPORT=0` | Quest only (env.txt): no SPEED_REPORT.txt. On by default: one line per 10 s of play in the `import` folder, last 15 minutes, the session before as SPEED_REPORT_PREVIOUS.txt. A line marked `menu open` leaves the paused time out of game %; `starting` is the fast-forwarded start |
 | `set FM573_VR_BLACKLIGHT=0.5` | How strongly the carpet (and in the arcade room the wall patterns) glow under the blacklight: 0 off, 1 normal (default), up to 1.4. Normally set in the headset with the violet slider beside the pad lamp slider; this wins over the saved value |
 | `set FM573_VR_TOPPER=0` | The lit POP topper sign on top of the cabinet: 0 hides it, 1 normal (default), up to 2 brighter. Needs `data573\vr_art_topper.fmt` |
 | `set FM573_VR_CARD=0` | Hide the instruction card under the monitor (default 1 = shown, if `data573\vr_art_card.fmt` is there) |
@@ -152,11 +160,13 @@ VR settings (type before `play_vr.bat` in the same Command Prompt, or add to the
 Virtual Desktop: Streaming -> **Track Controllers** must be on, or the game gets no controllers.
 
 ```sh
-gcc -std=gnu99 -O1 -o /tmp/vr_preview tools/vr_preview.c port/fm_vr.c port/fm_vr_model.c -Iport -Iruntime573/include -Ipsxrecomp/runtime/include $(sdl2-config --cflags --libs) -lGL -lm
-FM573_DATA=data573 xvfb-run -a /tmp/vr_preview /tmp/pv 1.0 05 1
+# repo root; data573 is copied because some paths write vr_settings.txt there
+cp -r data573 /tmp/data573_pv
+gcc -std=gnu99 -O1 -o /tmp/vr_preview tools/vr_preview.c port/fm_vr.c port/fm_vr_model.c port/fm_sfx.c -Iport -Iruntime573/include -Ipsxrecomp/runtime/include $(sdl2-config --cflags --libs) -lGL -lm -Wl,--wrap=glDrawArrays,--wrap=glDrawElements,--wrap=SDL_GL_GetProcAddress
+SDL_VIDEODRIVER=offscreen SDL_AUDIODRIVER=dummy FM573_LOG_DIR=/tmp/pv_logs FM573_DATA=/tmp/data573_pv /tmp/vr_preview /tmp/pv 1.0 05 1
 ```
 
-Linux only (development; needs `libsdl2-dev`): draws the VR scene with no headset to `/tmp/pv_0.ppm` ... `_14.ppm` (player's eye, front right, into the recess, control panel, left side, marquee, the room, looking down at the gloves, a pad close up, the two sliders, the back of a pad, the POP topper, the instruction card, the whole machine). Arguments: output prefix, pad extension 0 to 1, lamp byte in hex (bits 0-5 pads, 40 Start, 80 Select), 1 to add the gloves (left on Start, right on the top right pad), 1 to run the self-test of the grip and slider controls instead (point `FM573_DATA` at a scratch copy of the .fmm files: it writes `vr_settings.txt` there).
+Linux or WSL only (development; needs `libsdl2-dev`); each view also prints `COUNT view N: draws, triangles` (one eye) split by shader program. `FM573_VR_ROOM=den|arcade|plain|void` picks the room, `FM573_VR_MENU_OPEN=10` opens the pause menu's GRAPHICS page (add `-DFM_VR_QUEST_MENU` to the compile line for its two Quest lines), `FM573_VR_LAMPS_LITE=1 FM573_VR_BAKE=1 FM573_VR_CARPET_TEX=1` give the Quest's defaults for those; without a display, the offscreen driver as above: draws the VR scene with no headset to `/tmp/pv_0.ppm` ... `_19.ppm` (player's eye, front right, into the recess, control panel, left side, marquee, the room, looking down at the gloves, a pad close up, the two sliders, the back of a pad, the POP topper, the instruction card, the whole machine). Arguments: output prefix, pad extension 0 to 1, lamp byte in hex (bits 0-5 pads, 40 Start, 80 Select), 1 to add the gloves (left on Start, right on the top right pad), 1 to run the self-test of the grip and slider controls instead (point `FM573_DATA` at a scratch copy of the .fmm files: it writes `vr_settings.txt` there).
 
 ## fm-runtime (the recompiled game; full steps in port/README.md)
 

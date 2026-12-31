@@ -26,6 +26,10 @@ int fm_board_skip_warnings(int set);
 void fm_vr_marquee_image(const char *path);
 /* fm_board.c: free play, on by default (set >= 0 to change, < 0 to ask). */
 int fm_board_free_play(int set);
+/* SPEED FIXES' idle skip (fm_board.c): set >= 0 records the menu's choice,
+ * negative only asks. FM573_IDLE_SKIP=0/1 wins. */
+int fm_board_idle_skip(int set);
+int fm_board_fast_booting(void);   /* 1 while the start is fast forwarded */
 
 /* Test hook (tools/vr_preview.c): draw one eye of the cabinet scene into the
  * bound framebuffer with no headset. */

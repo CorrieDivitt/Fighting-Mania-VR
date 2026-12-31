@@ -31,7 +31,8 @@ import statistics as st
 
 PERF = re.compile(r"\s*([\d.]+) f(\d+)\s+PERF xr ([\d.]+) fps ([\d.]+) ms late (\d+) worst ([\d.]+) ms "
                   r"cpu ([\d.]+) gpu ([-\d.]+) ms game ([\d.]+) fps emu_\w+ ([\d.]+) ms emu_stalls (\d+) "
-                  r"tris (\d+) lamps (\d+)(?: hand (\d+))?(?: ab (\w+|-))?")
+                  r"tris (\d+)(?: draws \d+)? lamps (\d+)(?: hand (\d+))?(?: ab (\w+|-))?"
+                  r"(?:.*? draws (\d+))?")   # draws: at the line's end (the first S10 builds had it after tris)
 LINE = re.compile(r"\s*([\d.]+) f(\d+)\s+(\S+)")
 AB = re.compile(r"\s*([\d.]+) f\d+\s+AB (fix|old) \(([^)]*)\)")
 LATE = re.compile(r"\s*([\d.]+) f\d+\s+LATE frame ([\d.]+) ms \(display period ([\d.]+) ms\)")
@@ -94,7 +95,8 @@ def windows(log, skip):
             continue
         out.append(dict(start=start, end=t, mode=m1 or (g[14] if g[14] not in (None, "-") else None), block=b1,
                         fps=float(g[2]), late=int(g[4]), worst=float(g[5]), cpu=float(g[6]), gpu=float(g[7]),
-                        speed=float(g[8]), gap=float(g[9]), hand=int(g[13]) if g[13] else -1))
+                        speed=float(g[8]), gap=float(g[9]), hand=int(g[13]) if g[13] else -1,
+                        draws=int(g[15]) if g[15] else None))
     return out
 
 

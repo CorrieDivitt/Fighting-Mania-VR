@@ -5,7 +5,8 @@
  * Linux, SDL2 (a hidden window; under Xvfb if there is no display):
  *   gcc -std=gnu99 -O1 -o /tmp/vr_preview tools/vr_preview.c port/fm_vr.c port/fm_vr_model.c port/fm_sfx.c \
  *       -Iport -Iruntime573/include -Ipsxrecomp/runtime/include \
- *       $(sdl2-config --cflags --libs) -lGL -lm
+ *       $(sdl2-config --cflags --libs) -lGL -lm \
+ *       -Wl,--wrap=glDrawArrays,--wrap=glDrawElements,--wrap=SDL_GL_GetProcAddress
  *   FM573_DATA=data573 /tmp/vr_preview out_prefix [pad_out 0..1] [lamps hex] [gloves 0/1] [selftest 0/1]
  * Writes out_prefix_0.ppm ... _14.ppm: player's eye, front right, down into the
  * recess, the control panel, the left side, the marquee, the room from behind
@@ -20,6 +21,12 @@
  * With selftest = 1 it instead drives the floor grab, the light slider and
  * the glove fit with made-up controller input and checks what was saved.
  * The board and OpenXR calls fm_vr.c makes are replaced by the stubs below.
+ * Each saved view also prints "COUNT view N: D draws, T triangles" (one eye),
+ * split by shader program; the linker --wrap options above do the counting.
+ * RENDER SCALE makes the saved views smaller, as the headset's eye image.
+ * FM573_VR_MENU_OPEN=10 opens the pause menu's GRAPHICS page; compile with
+ * -DFM_VR_QUEST_MENU to show the Quest's two extra lines on it.
+ * FM573_PREVIEW_KEYS=... then presses the menu's buttons (see main).
  */
 #include "fm_vr.h"
 #include "sys573.h"
@@ -46,6 +53,8 @@ void sys573_set_pad_speed(sys573 *s, double units) { (void)s; (void)units; }
 int fm_board_skip_warnings(int set) { static int on = 1; if (set >= 0) on = set; return on; }
 int fm_image_load_fit(const char *path, float aspect, int max_w, unsigned char **out, int *w, int *h) { (void)path; (void)aspect; (void)max_w; *out = 0; *w = *h = 0; return 0; }
 int fm_board_free_play(int set) { static int on = 1; if (set >= 0) on = set; return on; }
+int fm_board_idle_skip(int set) { static int on; if (set >= 0) on = set; return on; }
+int fm_board_fast_booting(void) { return 0; }
 /* Sprite layers: FM573_PREVIEW_SPRITES=file gives the game's sprites
  * (int32 count; per sprite int32 layer, w, h, float x0, y0, x1, y1 on the
  * picture, then w*h RGBA). Made from a census with your own game; never commit one. */
@@ -89,6 +98,58 @@ int psx_mod_sprite_frame(PSXModSprite *out, int max, uint8_t *pool, uint32_t poo
 }
 static int s_mirror_keep;
 int psx_mod_openxr_mirror_vsync(int keep) { if (keep >= 0) s_mirror_keep = keep ? 1 : 0; return s_mirror_keep; }
+int psx_mod_openxr_hand_joints(PSXModOpenXRHandJoints *j) { (void)j; return 0; }
+int psx_mod_openxr_hand_mesh(uint32_t hand, PSXModOpenXRHandMesh *m) { (void)hand; (void)m; return 0; }
+int psx_mod_openxr_refresh_rates(float *out, int max) { (void)out; (void)max; return 0; }
+float psx_mod_openxr_refresh_rate(void) { return 0.0f; }
+void psx_mod_openxr_request_refresh_rate(float hz) { (void)hz; }
+static float s_render_scale = 1.0f;   /* as the runtime: the views are drawn (and saved) that much smaller */
+void psx_mod_openxr_render_scale(float scale) { s_render_scale = scale < 0.5f ? 0.5f : scale > 1.0f ? 1.0f : scale; }
+
+/* ------------------------------------------------- draw and triangle counts */
+/* The draws are GL 1.1 calls fm_vr.c links to directly, glUseProgram and
+ * glCreateProgram come through SDL_GL_GetProcAddress: all wrapped here.
+ * Programs are named by the order fm_vr.c creates them. */
+#define NPROG 8
+static const char *const k_prog[NPROG] = { "main", "hands", "skinned", "room", "carpet-bake", "prog6", "prog7", "other" };
+static GLuint s_prog_id[NPROG - 1];
+static int s_nprog, s_cur = NPROG - 1;
+static long s_draws[NPROG], s_tris[NPROG];
+static PFNGLUSEPROGRAMPROC s_real_use;
+static PFNGLCREATEPROGRAMPROC s_real_create;
+static GLuint APIENTRY count_create(void) {
+    GLuint p = s_real_create();
+    if (s_nprog < NPROG - 1) s_prog_id[s_nprog++] = p;
+    return p;
+}
+static void APIENTRY count_use(GLuint p) {
+    s_cur = NPROG - 1;
+    for (int i = 0; i < s_nprog; i++) if (s_prog_id[i] == p) s_cur = i;
+    s_real_use(p);
+}
+void *__real_SDL_GL_GetProcAddress(const char *name);
+void *__wrap_SDL_GL_GetProcAddress(const char *name) {
+    void *p = __real_SDL_GL_GetProcAddress(name);
+    if (p && !strcmp(name, "glUseProgram")) { s_real_use = (PFNGLUSEPROGRAMPROC)p; return (void *)count_use; }
+    if (p && !strcmp(name, "glCreateProgram")) { s_real_create = (PFNGLCREATEPROGRAMPROC)p; return (void *)count_create; }
+    return p;
+}
+static void count_add(GLenum mode, GLsizei n) {
+    s_draws[s_cur]++;
+    if (mode == GL_TRIANGLES) s_tris[s_cur] += n / 3;
+    else if ((mode == GL_TRIANGLE_STRIP || mode == GL_TRIANGLE_FAN) && n > 2) s_tris[s_cur] += n - 2;
+}
+void __real_glDrawArrays(GLenum mode, GLint first, GLsizei n);
+void __wrap_glDrawArrays(GLenum mode, GLint first, GLsizei n) { count_add(mode, n); __real_glDrawArrays(mode, first, n); }
+void __real_glDrawElements(GLenum mode, GLsizei n, GLenum type, const void *idx);
+void __wrap_glDrawElements(GLenum mode, GLsizei n, GLenum type, const void *idx) { count_add(mode, n); __real_glDrawElements(mode, n, type, idx); }
+static void count_print(int view) {
+    long d = 0, t = 0;
+    for (int i = 0; i < NPROG; i++) { d += s_draws[i]; t += s_tris[i]; }
+    printf("COUNT view %d: %ld draws, %ld triangles |", view, d, t);
+    for (int i = 0; i < NPROG; i++) if (s_draws[i]) printf(" %s %ld/%ld", k_prog[i], s_draws[i], s_tris[i]);
+    printf("\n");
+}
 
 static void look_at(float *m, const float *eye, const float *at) {
     float f[3] = { at[0] - eye[0], at[1] - eye[1], at[2] - eye[2] };
@@ -111,7 +172,7 @@ int main(int argc, char **argv) {
     const char *prefix = argc > 1 ? argv[1] : "vr_preview";
     if (argc > 2) s_pos = 50.0 + 100.0 * atof(argv[2]);
     s_out.lamps = argc > 3 ? (uint8_t)strtoul(argv[3], NULL, 16) : 0;
-    const int W = 900, H = 900;
+    const int W0 = 900, W = W0, H = W0;
     if (SDL_Init(SDL_INIT_VIDEO) != 0) { fprintf(stderr, "SDL: %s\n", SDL_GetError()); return 1; }
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
@@ -278,8 +339,35 @@ int main(int argc, char **argv) {
      * performance monitor has something to show in the views. */
     uint64_t when = 1000000000ull;
     const char *perf = getenv("FM573_VR_PERF");
-    int warm = perf && *perf && *perf != '0' ? 60 : 0;
+    int warm = perf && *perf && *perf != '0' ? 60 : 2;   /* 2: one-time setup draws stay out of the counts */
+    /* FM573_PREVIEW_KEYS=udlrab...: the pause menu driven with made-up sticks
+     * and buttons before the views (with FM573_VR_MENU_OPEN): u/d/l/r the
+     * right stick, a the A button, b the B button. One frame each, then one
+     * with nothing held. */
+    const char *keys = getenv("FM573_PREVIEW_KEYS");
+    for (int i = 0, n = keys ? (int)strlen(keys) * 2 + 2 : 0; i < n; i++) {
+        PSXModOpenXRSceneEye e;
+        memset(&e, 0, sizeof e);
+        when += 11111111ull;
+        e.predicted_time = when; e.struct_size = sizeof e; e.width = W0; e.height = W0;
+        look_at(e.view, views[0], views[0] + 3);
+        e.projection[0] = e.projection[5] = 1; e.projection[10] = -1; e.projection[11] = -1; e.projection[14] = -0.1f;
+        e.hands.struct_size = sizeof e.hands; e.hands.focused = 1;
+        e.input.struct_size = sizeof e.input; e.input.focused = 1;
+        e.input.active[0] = e.input.active[1] = 1;
+        e.game_texture = tex; e.game_width = 64; e.game_height = 48;
+        const char k = i >= 2 && !(i & 1) ? keys[i / 2 - 1] : 0;
+        if (k == 'u') e.input.stick[1][1] = 1.0f;
+        if (k == 'd') e.input.stick[1][1] = -1.0f;
+        if (k == 'l') e.input.stick[1][0] = -1.0f;
+        if (k == 'r') e.input.stick[1][0] = 1.0f;
+        if (k == 'a') e.input.buttons[1] = PSX_MOD_XR_PRIMARY;
+        if (k == 'b') e.input.buttons[1] = PSX_MOD_XR_SECONDARY;
+        glViewport(0, 0, W0, W0);
+        if (!fm_vr_debug_draw(&e)) { fprintf(stderr, "scene_draw failed\n"); return 1; }
+    }
     for (int v = -warm; v < NVIEWS; v++) {
+        const int W = (int)((float)W0 * s_render_scale + 0.5f) & ~1, H = W;
         PSXModOpenXRSceneEye e;
         memset(&e, 0, sizeof e);
         when += 11111111ull;
@@ -311,8 +399,11 @@ int main(int argc, char **argv) {
                 }
         }
         glViewport(0, 0, W, H);
+        memset(s_draws, 0, sizeof s_draws);
+        memset(s_tris, 0, sizeof s_tris);
         if (!fm_vr_debug_draw(&e)) { fprintf(stderr, "scene_draw failed\n"); return 1; }
         if (v < 0) continue;
+        count_print(v);
         glFinish();
         glPixelStorei(GL_PACK_ALIGNMENT, 1);
         glReadPixels(0, 0, W, H, GL_RGB, GL_UNSIGNED_BYTE, px);

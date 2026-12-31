@@ -15,6 +15,7 @@
  * eight files there. On every start each known file found there is checked by
  * size and SHA-256 (the same pins setup checks, port/fm_dump_ids.h), copied
  * into private storage (.part, then rename) and removed from import/.
+ * import/SEND_LOGS.txt (any content) asks for the logs: they are copied to import/logs at start (QuestFiles).
  * import/STATUS.txt says what is there, what was taken and what is still
  * missing or wrong. m48t58.bin (the RTC) is taken as it is; a missing one is
  * made all zeros (the game boots from a blank RTC, checked 2026-11-22).
@@ -39,6 +40,7 @@
  * to files/game or files/game_pm2 like the prepared-files import does. The raw files are kept. */
 package com.corriedivitt.fightingmaniavr;
 
+import android.content.Context;
 import android.content.Intent;
 import android.content.res.AssetManager;
 import android.os.Bundle;
@@ -52,6 +54,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.security.MessageDigest;
 import org.libsdl.app.SDLActivity;
+import org.libsdl.app.SDLSurface;
 
 public class FightingManiaActivity extends SDLActivity {
     private static final String TAG = "FightingManiaVR";
@@ -368,6 +371,18 @@ public class FightingManiaActivity extends SDLActivity {
         startActivity(i);
     }
 
+    /* files/env.txt's value for NAME, or null (the last line wins) */
+    private static String envValue(String d, String name) {
+        String v = null;
+        try {
+            java.io.BufferedReader r = new java.io.BufferedReader(new java.io.FileReader(d + "/env.txt"));
+            String l;
+            while ((l = r.readLine()) != null) { l = l.trim(); if (l.startsWith(name + "=")) v = l.substring(name.length() + 1).trim(); }
+            r.close();
+        } catch (Exception e) { }
+        return v;
+    }
+
     /* files/env.txt line NAME=1 (read before the rest of onCreate sets the environment) */
     private static boolean envFlag(String d, String name) {
         try {
@@ -387,6 +402,14 @@ public class FightingManiaActivity extends SDLActivity {
             new File(d + "/" + sub).mkdirs();
         unpackBundle(d);
         importAll(d);
+        /* Before the native code is loaded and before the console files rotate. */
+        File imp = getExternalFilesDir("import");
+        if (imp != null) {
+            String said = QuestFiles.recoverReports(new File(d + "/import"), imp);
+            if (said != null) Log.i(TAG, said);
+            said = QuestFiles.sendLogs(new File(d + "/logs"), imp);
+            if (said != null) Log.i(TAG, said);
+        }
         if (mFmMissing > 0 && !envFlag(d, "FM573_NO_FOLDER_PROMPT")) {
             /* First start (or the files went): the folder window opens instead of the game. Not before super.onCreate
              * (an activity that ends without it fails with SuperNotCalledException), so SDLActivity.onCreate runs (it
@@ -419,6 +442,13 @@ public class FightingManiaActivity extends SDLActivity {
             Os.setenv("FM573_ASSETS", d + "/assets", true);
             Os.setenv("FM573_USER", d + "/user", true);
             Os.setenv("FM573_LOG_DIR", d + "/logs", true);
+            /* Where the speed report goes (fm_vr.c): the folder the player can reach. None: no report. */
+            if (imp != null) Os.setenv("FM573_REPORT_DIR", imp.getAbsolutePath(), true);
+            /* The head of the speed report (fm_vr.c): what runs, on what. No serial number, no names. */
+            String version = "?";
+            try { version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (Exception e) { }
+            Os.setenv("FM573_REPORT_INFO", "app " + version + ", " + (mPm2 ? "Punch Mania 2" : "Fighting Mania")
+                    + "\nheadset " + android.os.Build.MODEL + " (" + android.os.Build.DEVICE + ")\nAndroid " + android.os.Build.VERSION.RELEASE, true);
             /* Fast boot (fm_board.c) stays on: the BIOS boot and the flash check
              * run fast-forwarded. FM573_FAST_BOOT=0 / FM573_BENCH=1 in env.txt
              * for the benchmark. */
@@ -433,6 +463,20 @@ public class FightingManiaActivity extends SDLActivity {
             for (String[] kv : defs) {
                 Os.setenv(kv[0], kv[1], true);
                 Log.i(TAG, "default " + kv[0] + "=" + kv[1]);
+            }
+            /* A file LIGHT_TEST.txt in the import folder: the light test (fm_vr_lighttest.h) for this run only. */
+            if (QuestFiles.takeMarker(imp, "LIGHT_TEST.txt")) {
+                Os.setenv("FM573_LIGHT_TEST", "1", true);
+                Log.i(TAG, "LIGHT_TEST.txt found and removed: the light test runs this time");
+            } else Os.unsetenv("FM573_LIGHT_TEST");
+            /* A Quest 2 starts on preset LOWEST, once; before game_res and window_px are read. */
+            Log.i(TAG, QuestDefaults.apply(new File(d + "/user/vr_settings.txt"), android.os.Build.MODEL,
+                    android.os.Build.DEVICE, envValue(d, "FM573_TEST_MODEL")));
+            /* Pause menu, GRAPHICS, GAME RESOLUTION LOW ("game_res 240" in user/vr_settings.txt): the game
+             * draws the PS1's own 240 lines. env.txt's PSX_INTERNAL_RESOLUTION, below, still wins. */
+            if ("240".equals(savedSetting("game_res"))) {
+                Os.setenv("PSX_INTERNAL_RESOLUTION", "native", true);
+                Log.i(TAG, "PSX_INTERNAL_RESOLUTION=native (from vr_settings.txt game_res 240)");
             }
             File env = new File(d + "/env.txt");
             if (env.exists()) {
@@ -452,6 +496,57 @@ public class FightingManiaActivity extends SDLActivity {
         }
         Log.i(TAG, "files in " + d);
         super.onCreate(savedInstanceState);
+    }
+
+    /* A smaller window surface (off by default). In VR nobody sees the flat window, but the game draws and copies it
+     * every frame at the display's full size. FM573_VR_WINDOW (env.txt: "0" = off, "1280x960") or else the saved
+     * "window_px <height>" line in user/vr_settings.txt (960 = 1280x960; 0 or missing = off). The holder keeps the size
+     * across sleep/resume; a game switch is a new process, which comes through here again. */
+    @Override
+    protected SDLSurface createSDLSurface(Context context) {
+        SDLSurface s = super.createSDLSurface(context);
+        if (!"1".equals(Os.getenv("FM573_VR"))) return s;
+        String env = Os.getenv("FM573_VR_WINDOW");
+        boolean saved = env == null || env.trim().isEmpty();
+        String want = saved ? savedSetting("window_px") : env.trim();
+        if (want == null || want.equals("0")) return s;
+        int w = 0, h = 0;
+        try {
+            if (saved) {
+                float v = Float.parseFloat(want);
+                if (v == 0f) return s;
+                if (v == (int) v) { h = (int) v; w = h * 4 / 3; }
+            } else {
+                int x = want.indexOf('x');
+                if (x > 0) { w = Integer.parseInt(want.substring(0, x)); h = Integer.parseInt(want.substring(x + 1)); }
+            }
+        } catch (NumberFormatException e) { }
+        if (w < 640 || w > 1920 || h < 480 || h > 1440 || w * 3 != h * 4) {
+            Log.w(TAG, "window: ignoring " + (saved ? "window_px " : "FM573_VR_WINDOW=") + want
+                    + " (4:3 from 640x480 to 1920x1440 only)");
+            return s;
+        }
+        s.getHolder().setFixedSize(w, h);
+        Log.i(TAG, "window: requested " + w + "x" + h + " (from " + (saved ? "vr_settings.txt" : "FM573_VR_WINDOW") + ")");
+        if (saved && Os.getenv("FM573_XR_NOHOLD") == null) {   /* env.txt's own line wins */
+            try { Os.setenv("FM573_XR_NOHOLD", "1", true); } catch (Exception e) { Log.w(TAG, "window: setenv failed: " + e); }
+        }
+        return s;
+    }
+
+    /* A value in user/vr_settings.txt ("name value" pairs, as fm_vr.c reads it), or null. */
+    private String savedSetting(String name) {
+        String px = null;
+        try {
+            java.io.BufferedReader r = new java.io.BufferedReader(new java.io.FileReader(base() + "/user/vr_settings.txt"));
+            String l;
+            while ((l = r.readLine()) != null) {
+                String[] t = l.trim().split("\\s+");
+                for (int i = 0; i + 1 < t.length; i += 2) if (t[i].equals(name)) px = t[i + 1];
+            }
+            r.close();
+        } catch (Exception e) { }
+        return px;
     }
 
     @Override

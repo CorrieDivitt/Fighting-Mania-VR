@@ -706,6 +706,22 @@ void fm_model_room_walls(fm_vbuf *b) {
             (float[8]){ 2 * w + d, 0, 2 * w + 2 * d, 0, 2 * w + 2 * d, h, 2 * w + d, h }); /* left */
 }
 
+/* The plain room (FM573_VR_ROOM=plain): the same box as the others, each
+ * surface one flat colour, twelve triangles in all. */
+void fm_model_room_plain(fm_vbuf *b) {
+    float x0 = -ROOM_HALF_W, x1 = ROOM_HALF_W, z0 = -ROOM_BACK, z1 = ROOM_FRONT, h = ROOM_H;
+    set_identity(b);
+    colour(b, 0.240f, 0.210f, 0.190f);   /* floor */
+    quad_n(b, P(x0, 0, z1), P(x1, 0, z1), P(x1, 0, z0), P(x0, 0, z0), (float[3]){ 0, 1, 0 });
+    colour(b, 0.420f, 0.420f, 0.430f);   /* ceiling */
+    quad_n(b, P(x0, h, z0), P(x1, h, z0), P(x1, h, z1), P(x0, h, z1), (float[3]){ 0, -1, 0 });
+    colour(b, 0.450f, 0.475f, 0.520f);   /* walls */
+    quad_n(b, P(x0, 0, z0), P(x1, 0, z0), P(x1, h, z0), P(x0, h, z0), (float[3]){ 0, 0, 1 });
+    quad_n(b, P(x1, 0, z0), P(x1, 0, z1), P(x1, h, z1), P(x1, h, z0), (float[3]){ -1, 0, 0 });
+    quad_n(b, P(x1, 0, z1), P(x0, 0, z1), P(x0, h, z1), P(x1, h, z1), (float[3]){ 0, 0, -1 });
+    quad_n(b, P(x0, 0, z1), P(x0, 0, z0), P(x0, h, z0), P(x0, h, z1), (float[3]){ 1, 0, 0 });
+}
+
 void fm_model_glove(fm_vbuf *b) {
     set_identity(b);
     colour(b, 1.0f, 1.0f, 1.0f);

@@ -111,6 +111,8 @@ This route sets up Fighting Mania. Add Punch Mania 2 with either of the two rout
 4. In SideQuest, open **Manage files on the headset** and go to `Android/data/com.corriedivitt.fightingmaniavr/files/import`. Upload the eight Fighting Mania files into that folder, and the nine Punch Mania 2 files into its `pm2` sub-folder (`import/pm2`).
 5. Start **Fighting Mania VR** again. It checks each file, moves it into its own storage and starts the game. `STATUS.txt` in the `import` folder says what was taken, and names any file that is missing or is not the right one.
 
+**If the game runs slowly on a Quest**, send us its speed report. Play for a few minutes, plug the headset into a PC and copy `SPEED_REPORT.txt` from `Android/data/com.corriedivitt.fightingmaniavr/files/import` (`SPEED_REPORT_PREVIOUS.txt` is the session before). Copy it straight after the slow session: a restart or two replaces it. It is a short text file with the headset model, the graphics settings and the frame rate every 10 seconds; it holds nothing personal and the game never sends it anywhere.
+
 ### Playing with your hands
 
 Put the controllers down and the game switches to hand tracking. Punch the pads with your fists, and press the cabinet's Start and Select buttons with your hand. To open the pause menu, turn your left palm towards you and pinch your thumb and index finger. The menu works by touch: tap a line, or tap the left or right half of a value to change it. **Insert coin**, **Test button**, **Recentre**, the game switch and **Choose MAME folder** are on its **Game** page. You can also hold a controller in one hand and play bare-handed with the other.
@@ -129,6 +131,35 @@ Defaults are what a new player gets. Values step one at a time. All of these are
 | CABINET | ON (default), OFF | Draw the cabinet or not |
 | REFRESH RATE | the rates the headset offers (Quest 3: 72, 80, 90, 120) | Asks the headset for that rate. Shows HEADSET if the headset offers none |
 
+**GRAPHICS**
+
+Settings for when the game runs poorly, mostly on a Quest 2. All defaults are the full picture, except that a Quest 2 starts on the LOWEST preset (once); change it here whenever you like.
+
+| Option | Values | What it does |
+| --- | --- | --- |
+| PRESET | STANDARD (default), LOW, LOWEST | Sets the lines below, the EXTRA LIGHTS, CRT LOOK and SCREEN GLOW in one go. Shows CUSTOM after you change one. Room, cabinet, pop-outs, hands and refresh rate are not touched |
+| RENDER SCALE | 100% (default) down to 50% | How sharp the headset picture is. Lower is blurrier and faster |
+| LOWEST SCALE | AUTO (default), 70, 60, 50% | How far the game may lower the sharpness by itself. Only shown where it does so (Quest) |
+| PAD DETAIL | FULL (default), LOW | Simpler pad models |
+| LIGHTING | FULL (default), SIMPLE | No shine, and fewer lamps on each surface |
+| SPEED FIXES | OFF (default), ON | Draws the same picture with less work |
+| EXTRA LIGHTS | a page of its own | The lamps that only light the surroundings (below) |
+| GAME WINDOW (Quest only) | FULL (default), SMALL | A smaller hidden window behind the headset picture. Takes effect at the next start |
+| GAME RESOLUTION (Quest only) | NORMAL (default), LOW | The game's own picture at the PlayStation's 240 lines. Takes effect at the next start |
+
+**GRAPHICS > EXTRA LIGHTS**
+
+Each switches off only the light thrown on the surroundings; the marquee, topper, buttons and TV screen themselves stay lit. STANDARD and LOW have them all on, LOWEST all off. A line with nothing to light just now says why, for example `(NO TV)`.
+
+| Option | Values | What it does |
+| --- | --- | --- |
+| ALL | ON (default), OFF | All five at once. Shows MIXED when they differ |
+| MARQUEE LIGHT | ON (default), OFF | The dot display's red, green and orange light on the cabinet and gloves |
+| TOPPER LIGHT | ON (default), OFF | The topper sign's light |
+| BUTTON LIGHTS | ON (default), OFF | The light of START, SELECT and the autoplay button |
+| HAND PANEL LIGHT | ON (default), OFF | The small lamp in the hand panel's window |
+| TV LIGHT | ON (default), OFF | The TV's glow in the den |
+
 **POP-OUT AND DEPTH**
 
 | Option | Values | What it does |
@@ -141,7 +172,7 @@ Defaults are what a new player gets. Values step one at a time. All of these are
 
 | Option | Values | What it does |
 | --- | --- | --- |
-| ROOM | DEN (default), ARCADE | A cosy games room, or a neon arcade |
+| ROOM | DEN (default), ARCADE, PLAIN, VOID | A cosy games room, a neon arcade, a plain room with one light, or nothing but black. PLAIN and VOID are lighter to draw |
 | ROOM LIGHTS | 0 to 100% (default 100) | Room light level |
 | BLACKLIGHT | 0 to 100% (default 100) | How strongly the carpet and patterns glow |
 | TOPPER SIGN | OFF, 25% to 200% (default 100) | The lit POP sign on top of the cabinet. Shows NO ART if the picture file is missing |
@@ -248,7 +279,7 @@ English version EAA (`GQ918 EAA`). The main program is the PS-X EXE inside `MAIN
 | 3 · MAME tracing | Not needed: replaced by the running recompile |
 | 4 · Pad test bench | Not needed: the pads were tuned in the recompiled game |
 | 5 · 573 runtime layer | Done: all 573 devices in `runtime573/`, checked against the game's own routines and hooked into the recompiled game |
-| 6-9 · Recompile, PCVR, Quest, enhancements | Playable: Fighting Mania and Punch Mania 2 recompiled, on PC (flat and PCVR) and native Meta Quest with hand tracking and on-headset install from MAME files; native Valve Steam Frame (SteamOS arm64) build working. Polish continues |
+| 6-9 · Recompile, PCVR, Quest, enhancements | Playable: Fighting Mania and Punch Mania 2 recompiled, on PC (flat and PCVR) and native Meta Quest with hand tracking and on-headset install from MAME files; native Valve Steam Frame (SteamOS arm64) build working. Lighter graphics options for low-end headsets are in the code (v0.43, not released yet). Polish continues |
 
 First public release: **v0.40** (2026-12-22), see the repository's Releases page.
 

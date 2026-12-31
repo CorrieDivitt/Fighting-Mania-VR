@@ -63,6 +63,7 @@
 #include "psx_exp1.h"
 #include "sio.h"
 #include "psx_cycles.h"
+#include "psx_native_idle_wait.h"
 #include "crash_trace.h"
 #include "mod_plugins.h"
 #include "psx_sha256.h"
@@ -446,6 +447,10 @@ static void fast_boot(uint64_t frame) {
     }
 }
 
+/* 1 while the start is still being fast forwarded (or has not begun): the VR
+ * speed report marks it, and the light test waits for it. */
+int fm_board_fast_booting(void) { return s_fast_boot != 0; }
+
 /* FM573_BENCH=1: the Quest benchmark (2026-11-23). The game runs flat-out
  * (fast-forward) for FM573_BENCH_FF_S seconds (default 60), then at normal
  * speed for as long again, and logs every 2 s how many game frames went by
@@ -567,6 +572,62 @@ int fm_board_skip_warnings(int set) {
 }
 static int s_start_was, s_start_eaten;
 
+/* Idle skip (SPEED FIXES): the runtime jumps over the game's wait for the next
+ * video frame. Only the audited mode with both of that loop's sites per game:
+ * compared identical at every vblank (ledger S10 L10). The general detector
+ * changes Fighting Mania's timing and is never turned on from here. Off by
+ * default; FM573_IDLE_SKIP=0/1 wins over the menu. The pause menu only records
+ * the wish (fm_vr.c); it is applied here, on the emulation thread. */
+#if defined(FM_GAME_PM2)
+static const uint32_t k_idle_sites[2] = { 0x800C1C30u, 0x800C1C78u };
+#else
+static const uint32_t k_idle_sites[2] = { 0x80135014u, 0x8013505Cu };
+#endif
+static volatile int s_idle_menu;   /* the pause menu's wish */
+static int s_idle_env = -2;        /* -2 not read yet, -1 not set, else 0 / 1 */
+
+int fm_board_idle_skip(int set) {   /* set >= 0: the menu's wish; negative: ask */
+    if (s_idle_env == -2) {
+        const char *e = getenv("FM573_IDLE_SKIP");
+        s_idle_env = e && *e ? *e != '0' : -1;
+    }
+    if (set >= 0) s_idle_menu = set != 0;
+    return s_idle_env >= 0 ? s_idle_env : s_idle_menu;
+}
+
+static void idle_skip_apply(void) {
+    static int on, own_enabled, own_ext;   /* own_*: what game.toml / PSX_IDLE_SKIP had set */
+    static int forced_off;
+    const int want = fm_board_idle_skip(-1);
+    if (!forced_off && s_idle_env == 0) {   /* FM573_IDLE_SKIP=0 is off, whoever had turned it on */
+        forced_off = 1;
+        if (psx_idle_skip_is_enabled()) {
+            g_idle_skip_enabled = 0;
+            psx_idle_skip_set_audited_only(1);   /* stops the store tracking */
+            printf("[fm573] idle skip off: FM573_IDLE_SKIP=0 (game.toml or PSX_IDLE_SKIP had it on)\n");
+            fflush(stdout);
+        }
+    }
+    if (want == on) return;
+    on = want;
+    if (on) {
+        own_enabled = psx_idle_skip_is_enabled();
+        own_ext = g_idle_skip_ext;
+        psx_idle_skip_set_store_counter_sites(k_idle_sites, 2);
+        g_idle_skip_ext = 1;
+        psx_idle_skip_set_audited_only(1);
+        g_idle_skip_enabled = 1;
+        printf("[fm573] idle skip on: the frame wait at 0x%08X and 0x%08X only\n",
+               (unsigned)k_idle_sites[0], (unsigned)k_idle_sites[1]);
+    } else {
+        g_idle_skip_enabled = own_enabled;
+        g_idle_skip_ext = own_ext;
+        psx_idle_skip_set_audited_only(!own_enabled);   /* 1 also stops the store tracking */
+        printf("[fm573] idle skip off (%llu skips so far)\n", (unsigned long long)g_idle_skip_count);
+    }
+    fflush(stdout);
+}
+
 static uint32_t skip_warnings(uint32_t held) {
     if (s_skip_on < 0) { const char *e = getenv("FM573_SKIP_WARNINGS"); s_skip_on = !(e && *e == '0'); }
     int start = (held & SYS573_BTN_START) != 0;
@@ -617,6 +678,7 @@ static void input_poll(sys573 *b) {
     fast_boot(frame);
     bench_poll(frame);
     fm_vr_poll(b, frame);
+    idle_skip_apply();
     uint32_t held = input_held(frame) | (fm_vr_pads() << 16) | fm_vr_buttons();
     if (held & (SYS573_BTN_COIN | SYS573_BTN_START | SYS573_BTN_TEST)) fast_boot_cancel();
     held = skip_warnings(held);

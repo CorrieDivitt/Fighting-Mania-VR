@@ -2293,9 +2293,10 @@ STILL UNTESTED: from the full launcher test: settings kept across restart, Reset
 
 NEXT SESSION PLAN:
  1. Read docs\HYPOTHESES.md FIRST, then this block.
- 2. Finish the C:\FMtest9 launcher checks (VR runtime = SteamVR): settings kept after closing and reopening, Reset VR options, the pause-menu
+ 2. Ask the user if there is anything else they want to do first. If not then go to the next two steps.
+ 3. Finish the C:\FMtest9 launcher checks (VR runtime = SteamVR): settings kept after closing and reopening, Reset VR options, the pause-menu
     switch loop and quit back to the launcher. Why first: they close the launcher test so the next launcher changes start from a known state.
- 3. Then ask the owner what to change next on the launcher/builder; after that, the Steam Frame README steps end to end.
+ 4. Then ask the owner what to change next on the launcher/builder; after that, the Steam Frame README steps end to end.
 
 ### 2026-12-22 (afternoon): SteamVR black headset fixed, pop-out checked, v0.40 released
 - SteamVR black headset (PC VR, Steam Frame via SteamVR): SteamVR's xrEndFrame sometimes fails with -2 and leaves another GL context
@@ -2324,3 +2325,43 @@ NEXT SESSION PLAN:
   and walk the Frame README steps end to end, because it's the only platform of this release not run; (2) finish the launcher checks
   (settings across restart, Reset VR options); (3) ask the owner what's next on the launcher/builder. Optional: tutorial coaching-sign
   pop-out (decode census shots ~050-093; watch the TIME digits at rank 1020).
+
+### 2026-12-22 late: after the v0.40 lock-in
+- Clean-up (owner-approved, Recycle Bin, ~10 GB): old Quest stagings quest033r-038, APKs before v0.39, Quest test logs test1-7, the
+  dev038 data backup, old Frame builds, work\tmp, the Ghidra zip, MAME's iocheck.avi, repo freeze dumps. Details in HYPOTHESES.md.
+- The game repo is now public (the fork already was). No secrets or game files in either history; the fork's history keeps upstream's
+  recompiled PS1 BIOS files (removed upstream in October; not in HEAD).
+- Uncommitted: these two notes (HYPOTHESES.md, handoff.md) and game/game.toml's multitap_analog (never committed). Commit the docs with
+  the next lock-in.
+- NEXT SESSION is unchanged: read docs\HYPOTHESES.md first, then run the v0.40 Steam Frame build and walk the Frame README steps (the only
+  platform in v0.40 not run), then the launcher checks, then ask the owner what's next. Small README fix: add install_to_quest.ps1 to
+  the release file table.
+
+### 2026-12-31: lighter on low-end Quest headsets (S10, v0.41 test builds, uncommitted)
+- Why: a player reports the game runs poorly on a Quest 2. No numbers from that headset yet; the owner was away, no headset attached.
+- New: rooms PLAIN (one light) and VOID; pause-menu page GRAPHICS (PRESET STANDARD/LOW/LOWEST, RENDER SCALE, LOWEST SCALE, PAD DETAIL,
+  LIGHTING, SPEED FIXES, GAME WINDOW, GAME RESOLUTION); SPEED_REPORT.txt in the Quest's import folder. Defaults look as before.
+- SPEED FIXES = non-blocking screen-light readback, dynamic resolution that uses the real refresh rate, view culling, small meshes in one
+  draw, audited idle skip (identical output in both games). Never use PSX_IDLE_SKIP=1: it changes Fighting Mania's timing.
+- Per eye in the den: STANDARD 605 draws / 189k triangles, LOW 222 / 47k. No speed gain is measured on any headset yet.
+- The published v0.40 Windows zip is a tar archive; a real zip with the same files is in work\release_v0.40_fixed (not uploaded).
+- Builds, md5s, patches and open checks: HYPOTHESES.md S10. Patches: work\lowend\s10_game_repo.patch and s10_fork.patch.
+- NEXT: read HYPOTHESES.md S10, then the owner checks listed there, before any more optimisation.
+- 2026-12-31 later: owner's Quest 3 run on LOWEST: 72.0 fps, 0 late frames in two fights (v0.40 STANDARD on 22 Dec: 70.2 avg, 39 late in 22 s;
+  different moments). Owner: a Quest 2 starts on LOWEST (once, the player's choice is kept). v0.42 installed on the Quest 3; release APK
+  f060b4e20247da805a6d444bed2c36a1. Put SEND_LOGS.txt in the import folder to get the play logs out of a release build. Uncommitted.
+- 2026-12-31 v0.43 (on the owner's Quest 3; release APK 2f6e733d434188c42febc4fd322f588d): GRAPHICS > EXTRA LIGHTS, five switches, all off in LOWEST; owner: gloves
+  look fine. Light test: all off saves ~1 ms GPU a frame on the Quest 3 (5.19 -> 4.20, noisy). PC and Frame builds match. Before a release:
+  black screenshots on PopnPC, run the Frame build, a real Quest 2. Uncommitted.
+
+## SESSION END 2026-12-31 - state for the next session
+- Locked in at v0.43: fork commit on sys573 (Quest only: FM573_XR_NOHOLD and a drawable-size log line), then the game repo on main with the
+  submodule bumped. multitap_analog in game/game.toml left out (local). The entries of 2026-12-31 above that say "uncommitted" are in it.
+- Results: S10 in HYPOTHESES.md. LOWEST holds 72 fps on the owner's Quest 3; the extra lights cost ~1 ms GPU a frame (noisy, one run).
+- Builds: Quest release v0.43 2f6e733d434188c42febc4fd322f588d (installed), dev 3a038971b5371c0d4729fcee6c016f5a; PC C:\FMtest14 FM
+  9668612074846fe9bf20934fbfe4e9a3, PM2 3d1f43be3e7439fd42ec5ba322e7df5e; Frame 42a4c2ee45699e9fdbd794a8c45e5f1d (never run).
+- The low-detail pads (vr_pad_shell_low.fmm, vr_pad_led_low.fmm) are git-ignored: tools/make_vr_pads_low.py makes them from the full pads.
+- Not released. The v0.40 Windows zip on GitHub is really a tar archive; a real zip and checksum are in work\release_v0.40_fixed, not uploaded.
+- NEXT SESSION: read docs\HYPOTHESES.md FIRST (S10 and SESSION END 2026-12-31). Then (1) a SPEED_REPORT.txt from a real Quest 2, because every
+  number so far is from a Quest 3; (2) why PopnPC's screenshots are black, because it is the low-end PC and may show a real fault; (3) run the
+  Frame build; (4) PC VR quick look with C:\FMtest14; (5) release files as REAL zips, tested with Expand-Archive.

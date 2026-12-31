@@ -7,7 +7,7 @@ $ErrorActionPreference = "Stop"
 $src = "F:\FightingMania\repo\data573"
 # what fm_vr.c reads from $FM573_ASSETS: vr_pad_shell/vr_pad_led/vr_glove .fmm, vr_art_topper/vr_art_card .fmt, vr_hands.txt and the
 # vr_hand_<name>.fmm files that vr_hands.txt lists. (vr_settings.txt and the logs are the player's own and stay in user/.)
-$names = @("vr_pad_shell.fmm", "vr_pad_led.fmm", "vr_glove.fmm", "vr_art_topper.fmt", "vr_art_card.fmt", "vr_hands.txt")
+$names = @("vr_pad_shell.fmm", "vr_pad_led.fmm", "vr_pad_shell_low.fmm", "vr_pad_led_low.fmm", "vr_glove.fmm", "vr_art_topper.fmt", "vr_art_card.fmt", "vr_hands.txt")
 foreach ($l in (Get-Content -LiteralPath (Join-Path $src "vr_hands.txt"))) { if ($l -match '^\s*(\S+)\s') { $names += "vr_hand_$($Matches[1]).fmm" } }
 foreach ($n in $names) { if (-not (Test-Path (Join-Path $src $n))) { Write-Host "MISSING: $src\$n"; exit 1 } }
 if (-not (Get-Command ssh -ErrorAction SilentlyContinue)) { Write-Host "ssh was not found."; exit 1 }
