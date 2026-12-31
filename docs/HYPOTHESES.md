@@ -1158,3 +1158,9 @@ known refresh rate + lower optional floor, (d) frustum cull of chunks + draw-cal
 - OPEN, in order: (1) real Quest 2 numbers and its model string (U); (2) black screenshots on PopnPC (U: capture or a real fault); (3) Frame build
   never run; (4) PC VR with v0.43; (5) LOW on a headset; (6) pause menu and sleep/resume with the small window; (7) release as real zips.
 - PARKED until Quest 2 numbers ask for them: store tracing compile-out, -mcpu, IPO/PGO, dual-core, multiview, AppSW.
+
+- RELEASED v0.43 on GitHub 2026-12-31 at the owner's request (tag at 634fc67), with a note: untested on Quest 2, feedback appreciated. Windows zip is
+  a real zip (36 files, Expand-Archive works). Clean install from the zip on IDPC and PopnPC: launcher setup from MAME files ok, FM and PM2
+  run; IDPC pictures correct and like v0.40.
+- V: PopnPC's black pictures are the capture, not the game: CopyFromScreen fails there with "The handle is invalid" and v0.40 is black too
+  (cause: U, probably a locked or switched-off screen). Farm open point (2) of the SESSION END list is closed.

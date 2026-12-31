@@ -2365,3 +2365,8 @@ NEXT SESSION PLAN:
 - NEXT SESSION: read docs\HYPOTHESES.md FIRST (S10 and SESSION END 2026-12-31). Then (1) a SPEED_REPORT.txt from a real Quest 2, because every
   number so far is from a Quest 3; (2) why PopnPC's screenshots are black, because it is the low-end PC and may show a real fault; (3) run the
   Frame build; (4) PC VR quick look with C:\FMtest14; (5) release files as REAL zips, tested with Expand-Archive.
+
+### 2026-12-31 after the lock-in: v0.43 released
+- GitHub release v0.43 (Windows zip, Quest APK, SHA256SUMS) with the note "untested on Quest 2, feedback appreciated". Staging work\release_v0.43.
+- PopnPC's black screenshots were a capture fault there, not the game. Next: wait for the Quest 2 player's SPEED_REPORT.txt.
+- These notes, the ledger and the README status line were committed and pushed after the release.

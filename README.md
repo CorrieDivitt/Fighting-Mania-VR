@@ -279,9 +279,9 @@ English version EAA (`GQ918 EAA`). The main program is the PS-X EXE inside `MAIN
 | 3 · MAME tracing | Not needed: replaced by the running recompile |
 | 4 · Pad test bench | Not needed: the pads were tuned in the recompiled game |
 | 5 · 573 runtime layer | Done: all 573 devices in `runtime573/`, checked against the game's own routines and hooked into the recompiled game |
-| 6-9 · Recompile, PCVR, Quest, enhancements | Playable: Fighting Mania and Punch Mania 2 recompiled, on PC (flat and PCVR) and native Meta Quest with hand tracking and on-headset install from MAME files; native Valve Steam Frame (SteamOS arm64) build working. Lighter graphics options for low-end headsets are in the code (v0.43, not released yet). Polish continues |
+| 6-9 · Recompile, PCVR, Quest, enhancements | Playable: Fighting Mania and Punch Mania 2 recompiled, on PC (flat and PCVR) and native Meta Quest with hand tracking and on-headset install from MAME files; native Valve Steam Frame (SteamOS arm64) build working. Lighter graphics options for low-end headsets came with v0.43 (not tested on a Quest 2 yet). Polish continues |
 
-First public release: **v0.40** (2026-12-22), see the repository's Releases page.
+Latest release: **v0.43** (2026-12-31), see the repository's Releases page. First public release: v0.40 (2026-12-22).
 
 Known limitations:
 - The pop-out options (GOOD!, BAD!/MISS and combo markers into the room) cover the fights. The tutorial's big coaching signs (LATE, EARLY and the like) stay on the game screen.
